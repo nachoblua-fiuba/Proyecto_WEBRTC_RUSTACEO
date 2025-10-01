@@ -1,0 +1,10 @@
+[package]
+name = "roomrtc"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "roomrtc"
+path = "src/lib.rs"
+
+[dependencies]

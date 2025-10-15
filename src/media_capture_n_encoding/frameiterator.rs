@@ -13,8 +13,6 @@ impl<T: GenerateFrameRgb8> Iterator for FrameIterator<T> {
     type Item = Result<FrameRgb8, T::Error>;
     
     fn next(&mut self) -> Option<Self::Item> {
-        // Always returns Some - camera streams don't really "end"
-        // Users can use .take(n) or break to stop
         Some(self.source.next_frame())
     }
 }

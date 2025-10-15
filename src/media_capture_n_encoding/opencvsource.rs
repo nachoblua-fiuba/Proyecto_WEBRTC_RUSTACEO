@@ -64,7 +64,6 @@ impl GenerateFrameRgb8 for OpencvSource {
         let frame_start = std::time::Instant::now();
         println!("OpenCV next_frame starting...");
         
-        // Read frame from camera (BGR format)
         if !self.camera.read(&mut self.bgr_frame)? {
             return Err(OpencvError::FailedToReadFrame);
         }
@@ -73,22 +72,18 @@ impl GenerateFrameRgb8 for OpencvSource {
             return Err(OpencvError::FailedToReadFrame);
         }
         
-        // Convert BGR to RGB
+        // BGR=>RGB
         imgproc::cvt_color(&self.bgr_frame, &mut self.rgb_frame, imgproc::COLOR_BGR2RGB, 0)?;
         
-        // Camera frames should always be continuous
         if !self.rgb_frame.is_continuous() {
             return Err(OpencvError::NonContinuousMatrix);
         }
         
-        // Get dimensions
         let width = self.rgb_frame.cols() as usize;
         let height = self.rgb_frame.rows() as usize;
         
-        // Extract data as Vec<u8>
         let data = self.rgb_frame.data_bytes()?.to_vec();
         
-        // Create FrameRgb8 (this will validate the size)
         let result = FrameRgb8::new(data, width, height)
             .map_err(|_| OpencvError::ConversionFailed);
         
@@ -99,7 +94,6 @@ impl GenerateFrameRgb8 for OpencvSource {
     }
 }
 
-// Helper implementation for CaptureError
 impl From<OpencvError> for CaptureError<OpencvError> {
     fn from(err: OpencvError) -> Self {
         CaptureError::GenerationError(err)

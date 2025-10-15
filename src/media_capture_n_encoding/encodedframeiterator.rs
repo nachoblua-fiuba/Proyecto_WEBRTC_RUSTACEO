@@ -65,10 +65,8 @@ impl<S: GenerateFrameRgb8, E: EncodeFrame> Iterator for EncodedFrameIterator<S,E
         let iterator_start = std::time::Instant::now();
         println!("EncodedFrameIterator next() starting...");
         
-        // Get the next frame from the frame iterator
         let result = match self.frame_iterator.next()? {
             Ok(frame) => {
-                // Encode the frame using the encoder
                 match self.encoder.encode(&frame) {
                     Ok(encoded_frame) => Some(Ok(encoded_frame)),
                     Err(_e) => Some(Err(EncodingError::EncoderError("Encoding failed".to_string()))),
@@ -84,7 +82,6 @@ impl<S: GenerateFrameRgb8, E: EncodeFrame> Iterator for EncodedFrameIterator<S,E
     }
 }
 
-// Concrete H.264 encoder implementation
 use openh264::{encoder, formats};
 
 pub struct H264Encoder {
@@ -105,11 +102,10 @@ impl EncodeFrame for H264Encoder {
     fn encode(&mut self, frame: &FrameRgb8) -> Result<EncodedFrame, Self::Error> {
         let (width, height) = frame.dimensions();
         
-        // Convert RGB to YUV
+        // RGB => YUV
         let rgb_source = formats::RgbSliceU8::new(frame.data(), (width, height));
         let yuv_source = formats::YUVBuffer::from_rgb8_source(rgb_source);
         
-        // Encode with H.264
         let encoded = self.encoder.encode(&yuv_source)
             .map_err(|e| format!("H.264 encoding failed: {:?}", e))?;
         

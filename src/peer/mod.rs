@@ -1,5 +1,5 @@
-pub mod connection_p2p;
 pub mod errors;
+pub mod utils;
 pub mod identity;
 pub mod peer;
 pub mod peer_state;

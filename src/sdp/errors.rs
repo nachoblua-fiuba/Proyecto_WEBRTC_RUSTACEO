@@ -36,4 +36,10 @@ impl fmt::Display for ErrorSDP {
     }
 }
 
+impl From<std::num::ParseIntError> for ErrorSDP {
+    fn from(e: std::num::ParseIntError) -> Self {
+        ErrorSDP::NumeroInvalido(format!("Número inválido: {}", e))
+    }
+}
+
 impl std::error::Error for ErrorSDP {}

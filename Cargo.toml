@@ -8,3 +8,4 @@ name = "roomrtc"
 path = "src/lib.rs"
 
 [dependencies]
+rand = "0.9"

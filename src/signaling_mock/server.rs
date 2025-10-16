@@ -1,6 +1,4 @@
-use crate::protocol::peer_server::{
-    Message, encode_message, make_list_calls_reply_message,
-};
+use crate::protocol::peer_server::{Message, encode_message, make_list_calls_reply_message};
 use std::collections::HashMap;
 use std::io::Write;
 use std::net::TcpStream;
@@ -52,14 +50,14 @@ impl SignalingServer {
         self.calls.insert(call_id.clone(), call_info);
 
         // Comentamos la parte que enviaba el mensaje al host
-    // if let Some(stream) = self.connections.get_mut(sender_addr) {
-    //     let reply_msg = make_call_created_reply_message(&call_id, sender_addr);
-    //     if let Ok(reply) = encode_message(&reply_msg) {
-    //         stream.write_all(reply.as_bytes())?;
-    //     } else {
-    //         eprintln!("Error codificando reply create_call");
-    //     }
-    // }
+        // if let Some(stream) = self.connections.get_mut(sender_addr) {
+        //     let reply_msg = make_call_created_reply_message(&call_id, sender_addr);
+        //     if let Ok(reply) = encode_message(&reply_msg) {
+        //         stream.write_all(reply.as_bytes())?;
+        //     } else {
+        //         eprintln!("Error codificando reply create_call");
+        //     }
+        // }
         Ok(())
     }
 

@@ -1,3 +1,4 @@
+use crate::ice::errors::IceError;
 use crate::sdp::ErrorSDP;
 
 #[derive(Debug)]
@@ -18,6 +19,8 @@ pub enum PeerError {
     GeneralError(String),
 
     TransportNotConnected,
+
+    IceError(IceError),
 }
 
 impl std::fmt::Display for PeerError {
@@ -29,6 +32,7 @@ impl std::fmt::Display for PeerError {
             PeerError::SignalingError(msg) => write!(f, "SignalingError: {}", msg),
             PeerError::GeneralError(msg) => write!(f, "GeneralError: {}", msg),
             PeerError::TransportNotConnected => write!(f, "Error: Transport not connected\n"),
+            PeerError::IceError(err) => write!(f, "{}", err),
         }
     }
 }
@@ -36,5 +40,11 @@ impl std::fmt::Display for PeerError {
 impl From<ErrorSDP> for PeerError {
     fn from(e: ErrorSDP) -> Self {
         PeerError::SdpError(e)
+    }
+}
+
+impl From<IceError> for PeerError {
+    fn from(e: IceError) -> Self {
+        PeerError::IceError(e)
     }
 }

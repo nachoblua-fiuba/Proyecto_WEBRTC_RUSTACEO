@@ -41,7 +41,13 @@ impl<T: Transport> Signaling<T> {
         let offer: SessionDescription =
             SessionDescription::nueva_oferta(session_id, version, medias);
         self.sdp_local = Some(offer);
+        let texto = self.get_local_sdp_text()?;
+        println!("PEER B TEXT:\n{}", texto);
         Ok(())
+    }
+
+    pub fn set_local_sdp(&mut self, sdp: SessionDescription) {
+        self.sdp_local = Some(sdp);
     }
 
     pub fn validate_remote_sdp(&self) -> Result<(), PeerError> {
@@ -82,8 +88,9 @@ impl<T: Transport> Signaling<T> {
         let raw_text = String::from_utf8(bytes).map_err(|_| {
             PeerError::SdpError(ErrorSDP::FormatoInvalido("No se pudo parsear UTF-8".into()))
         })?;
-        let msg = decode_message(&raw_text)
-        .map_err(|_| PeerError::SdpError(ErrorSDP::FormatoInvalido("Mensaje mal formado".into())))?;
+        let msg = decode_message(&raw_text).map_err(|_| {
+            PeerError::SdpError(ErrorSDP::FormatoInvalido("Mensaje mal formado".into()))
+        })?;
         let sdp_text = msg.payload.trim_end_matches(|c| c == '|' || c == '\n');
         self.sdp_remote = Some(SessionDescription::parsear_cadena(&sdp_text)?);
         Ok(())

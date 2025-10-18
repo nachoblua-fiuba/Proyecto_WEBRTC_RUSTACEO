@@ -63,7 +63,7 @@ fn handle_client(
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Starting H.264 sender with OpenCV...");
     
-    let camera_index = 0;
+    let camera_index = 1;
     
     let listener = TcpListener::bind("127.0.0.1:8080")?;
     println!("Sender listening on 127.0.0.1:8080");

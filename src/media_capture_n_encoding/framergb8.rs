@@ -72,7 +72,7 @@ impl FrameRgb8 {
         mat_rgb.data_bytes_mut()?.copy_from_slice(self.data());
 
         let mut mat_bgr = core::Mat::default();
-        imgproc::cvt_color(&mat_rgb, &mut mat_bgr, imgproc::COLOR_RGB2BGR, 0)?;
+        imgproc::cvt_color_def(&mat_rgb, &mut mat_bgr, imgproc::COLOR_RGB2BGR)?;
         highgui::imshow(window_name, &mat_bgr)?;
         Ok(())
     }

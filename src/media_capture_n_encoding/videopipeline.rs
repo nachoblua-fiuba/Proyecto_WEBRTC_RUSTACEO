@@ -1,0 +1,140 @@
+use super::encodedframeiterator::{EncodeFrame, EncodedFrame, H264Encoder};
+use super::framergb8::{GenerateFrameRgb8,FrameRgb8};
+use super::{framergb8, opencvsource};
+
+
+use crate:: media_capture_n_encoding::opencvsource::OpencvSource;
+use std::net::TcpStream;
+use std::sync::{Arc, RwLock};
+use std::thread;
+use std::sync::mpsc::{self, Receiver, SyncSender};
+
+use std::net::TcpListener;
+
+use std::io::Write;
+
+pub fn main_thread() {
+    // Create shared frame buffer - start with None
+    let buffer = Arc::new(RwLock::new(None::<FrameRgb8>));
+    
+    // Create channel for encoded frames
+    let (tx, rx) = mpsc::sync_channel(1);
+    
+    // Spawn capture thread
+    let buffer_clone = Arc::clone(&buffer);
+    let capture_handle = thread::spawn(move || {
+        capture_loop(buffer_clone);
+    });
+    
+    // Spawn encoding thread
+    let buffer_clone = Arc::clone(&buffer);
+    let tx_clone = tx.clone();
+    let encoding_handle = thread::spawn(move || {
+        encoding_loop(buffer_clone, tx_clone);
+    });
+    
+    drop(tx);
+    
+    // Set up TCP listener
+    let listener = TcpListener::bind("127.0.0.1:8080")
+        .expect("Failed to bind to address");
+    println!("Sender listening on 127.0.0.1:8080");
+    println!("Waiting for receiver to connect...");
+    
+    for stream in listener.incoming() {
+        match stream {
+            Ok(stream) => {
+                println!("Client connected!");
+                
+                let sending_handle = thread::spawn(move || {
+                    sending_loop(rx, stream);
+                });
+                
+                if let Err(e) = sending_handle.join() {
+                    eprintln!("Sending thread panicked: {:?}", e);
+                }
+                
+                break;
+            }
+            Err(e) => {
+                eprintln!("Connection failed: {}", e);
+            }
+        }
+    }
+}
+
+// Updated capture loop to work with Option<FrameRgb8>
+pub fn capture_loop(buffer: Arc<RwLock<Option<FrameRgb8>>>) {
+    let mut source = opencvsource::OpencvSource::new(1)
+        .expect("no se pudo abrir la camara");
+    
+    loop {
+        let nuevo_frame = source.next_frame()
+            .expect("no se pudo conseguir un nuevo frame");
+        
+        let mut writer = buffer.write()
+            .expect("hubo un error al tratar de obtener el lock");
+        *writer = Some(nuevo_frame);
+    }
+}
+
+// Updated encoding loop to wait for valid frames
+pub fn encoding_loop(buffer: Arc<RwLock<Option<FrameRgb8>>>, sender: SyncSender<EncodedFrame>) {
+    let mut encoder = H264Encoder::new()
+        .expect("No se pudo crear el encoder");
+    
+    loop {
+        let encoded = {
+            let reader = buffer.read()
+                .expect("no se pudo adquirir el frame actual para leer");
+            
+            // Wait until we have a valid frame
+            match reader.as_ref() {
+                Some(frame) => encoder.encode(frame)
+                    .expect("Failed to encode frame"),
+                None => {
+                    // Release lock and wait a bit before trying again
+                    drop(reader);
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    continue;
+                }
+            }
+        };
+        
+        if let Err(e) = sender.send(encoded) {
+            eprintln!("Failed to send encoded frame: {}", e);
+            break;
+        }
+    }
+}
+
+pub fn sending_loop(receiver: Receiver<EncodedFrame>, mut stream : TcpStream){
+    let mut i = 0;
+    loop{
+        let mut encoded_result = receiver.recv();
+        match encoded_result {
+            Ok(encoded_frame) => {
+                let (width, height) = encoded_frame.dimensions();
+                println!("Frame {}: {}x{} - {} bytes", i + 1, width, height, encoded_frame.len());
+                
+                let frame_info = format!("{}x{}\n", width, height);
+                stream.write_all(frame_info.as_bytes()).expect("error");
+                
+                let size_info = format!("{}\n", encoded_frame.len());
+                stream.write_all(size_info.as_bytes()).expect("error");
+                
+                stream.write_all(encoded_frame.data()).expect("error");
+                stream.flush().expect("error");
+                
+                //let frame_iter_time = frame_iter_start.elapsed();
+                //println!("Frame {} iteration took: {:?}", i + 1, frame_iter_time);
+                println!("Sent frame {} to receiver", i + 1);
+            }
+            Err(e) => {
+                eprintln!("Encoding failed: {:?}", e);
+                break;
+            }
+        }
+        i += 1;
+    }
+}

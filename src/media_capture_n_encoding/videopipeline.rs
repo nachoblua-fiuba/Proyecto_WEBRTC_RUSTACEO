@@ -12,33 +12,30 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::net::TcpListener;
 
 use std::io::Write;
-use std::time::Duration;
 use std::sync::atomic::{fence, Ordering};
 
 pub fn main_thread() {
-    // Create shared frame buffer - start with None
+    // create shared latest available frame buffer with RwLock - start with None
     let buffer = Arc::new(RwLock::new(None::<FrameRgb8>));
     
-    // Create channel for encoded frames
+    // create channel for encoded frames from encoding_frame to sending_thread
     let (tx, rx) = mpsc::sync_channel(0);
+    // create channel for messages from sending_threads to encoding_thread
     let (ready_tx, ready_rx) = mpsc::sync_channel(0);
     
-    // Spawn capture thread
+    // create capture thread
     let buffer_clone = Arc::clone(&buffer);
     let capture_handle = thread::spawn(move || {
         capture_loop(buffer_clone);
     });
     
-    // Spawn encoding thread
+    // create encoding thread
     let buffer_clone = Arc::clone(&buffer);
-    let tx_clone = tx.clone();
     let encoding_handle = thread::spawn(move || {
-        encoding_loop(buffer_clone, tx_clone, ready_rx);
+        encoding_loop(buffer_clone, tx, ready_rx);
     });
     
-    drop(tx);
-    
-    // Set up TCP listener
+    // TCP Listener
     let listener = TcpListener::bind("127.0.0.1:8080")
         .expect("Failed to bind to address");
     println!("Sender listening on 127.0.0.1:8080");
@@ -66,7 +63,7 @@ pub fn main_thread() {
     }
 }
 
-// Updated capture loop to work with Option<FrameRgb8>
+// Se encarga de constantemente updatear el buffer de ultimo frame con el ultimo frame disponible
 pub fn capture_loop(buffer: Arc<RwLock<Option<FrameRgb8>>>) {
     let mut source = opencvsource::OpencvSource::new(1)
         .expect("no se pudo abrir la camara");

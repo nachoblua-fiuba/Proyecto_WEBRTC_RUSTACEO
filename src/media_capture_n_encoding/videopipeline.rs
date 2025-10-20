@@ -12,13 +12,16 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::net::TcpListener;
 
 use std::io::Write;
+use std::time::Duration;
+use std::sync::atomic::{fence, Ordering};
 
 pub fn main_thread() {
     // Create shared frame buffer - start with None
     let buffer = Arc::new(RwLock::new(None::<FrameRgb8>));
     
     // Create channel for encoded frames
-    let (tx, rx) = mpsc::sync_channel(1);
+    let (tx, rx) = mpsc::sync_channel(0);
+    let (ready_tx, ready_rx) = mpsc::sync_channel(0);
     
     // Spawn capture thread
     let buffer_clone = Arc::clone(&buffer);
@@ -30,7 +33,7 @@ pub fn main_thread() {
     let buffer_clone = Arc::clone(&buffer);
     let tx_clone = tx.clone();
     let encoding_handle = thread::spawn(move || {
-        encoding_loop(buffer_clone, tx_clone);
+        encoding_loop(buffer_clone, tx_clone, ready_rx);
     });
     
     drop(tx);
@@ -47,7 +50,7 @@ pub fn main_thread() {
                 println!("Client connected!");
                 
                 let sending_handle = thread::spawn(move || {
-                    sending_loop(rx, stream);
+                    sending_loop(rx,ready_tx, stream,);
                 });
                 
                 if let Err(e) = sending_handle.join() {
@@ -75,11 +78,12 @@ pub fn capture_loop(buffer: Arc<RwLock<Option<FrameRgb8>>>) {
         let mut writer = buffer.write()
             .expect("hubo un error al tratar de obtener el lock");
         *writer = Some(nuevo_frame);
+        //println!("[CAPUTRE_THREAD] pude sobreescribir el frame buffer");
     }
 }
 
 // Updated encoding loop to wait for valid frames
-pub fn encoding_loop(buffer: Arc<RwLock<Option<FrameRgb8>>>, sender: SyncSender<EncodedFrame>) {
+pub fn encoding_loop(buffer: Arc<RwLock<Option<FrameRgb8>>>, sender: SyncSender<EncodedFrame>, receiver: Receiver<SendingMessages>) {
     let mut encoder = H264Encoder::new()
         .expect("No se pudo crear el encoder");
     
@@ -95,27 +99,38 @@ pub fn encoding_loop(buffer: Arc<RwLock<Option<FrameRgb8>>>, sender: SyncSender<
                 None => {
                     // Release lock and wait a bit before trying again
                     drop(reader);
-                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    //std::thread::sleep(std::time::Duration::from_millis(10));
                     continue;
                 }
             }
         };
         
+        //println!("[ENCODING_THREAD] pude codificar un frame, por enviarlo"); WORKS
+        //std::thread::sleep(Duration::from_micros(10)); WORKS
+        //std::thread::yield_now(); WORKS
+        //std::hint::black_box(()); DOESNT WORK
+        //fence(Ordering::SeqCst); DOESNT WORK
         if let Err(e) = sender.send(encoded) {
             eprintln!("Failed to send encoded frame: {}", e);
             break;
         }
+        match receiver.recv(){
+            Ok(SendingMessages::Ok) => continue,
+            Ok(SendingMessages::NewKeyframe) => continue,
+            Ok(SendingMessages::Fin) => break, 
+            Err(_) => {println!("No pude recivir de sending_loop")}
+        }
     }
 }
 
-pub fn sending_loop(receiver: Receiver<EncodedFrame>, mut stream : TcpStream){
+pub fn sending_loop(receiver: Receiver<EncodedFrame>, sender: SyncSender<SendingMessages>, mut stream : TcpStream){
     let mut i = 0;
     loop{
         let mut encoded_result = receiver.recv();
         match encoded_result {
             Ok(encoded_frame) => {
                 let (width, height) = encoded_frame.dimensions();
-                println!("Frame {}: {}x{} - {} bytes", i + 1, width, height, encoded_frame.len());
+                //println!("Frame {}: {}x{} - {} bytes", i + 1, width, height, encoded_frame.len());
                 
                 let frame_info = format!("{}x{}\n", width, height);
                 stream.write_all(frame_info.as_bytes()).expect("error");
@@ -128,7 +143,7 @@ pub fn sending_loop(receiver: Receiver<EncodedFrame>, mut stream : TcpStream){
                 
                 //let frame_iter_time = frame_iter_start.elapsed();
                 //println!("Frame {} iteration took: {:?}", i + 1, frame_iter_time);
-                println!("Sent frame {} to receiver", i + 1);
+                //println!("[SENDING_TREAD]Sent frame {} to receiver", i + 1);
             }
             Err(e) => {
                 eprintln!("Encoding failed: {:?}", e);
@@ -136,5 +151,12 @@ pub fn sending_loop(receiver: Receiver<EncodedFrame>, mut stream : TcpStream){
             }
         }
         i += 1;
+        sender.send(SendingMessages::Ok);
     }
+}
+
+enum SendingMessages{
+    Ok,
+    NewKeyframe,
+    Fin,
 }

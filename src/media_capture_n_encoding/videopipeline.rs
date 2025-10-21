@@ -1,6 +1,6 @@
 use super::encodedframergb8::{EncodeFrame, EncodedFrame, H264Encoder};
 use super::framergb8::{GenerateFrameRgb8,FrameRgb8};
-use super::{framergb8, opencvsource};
+use super::{decodedframeiterator, framergb8, opencvsource};
 
 
 use crate:: media_capture_n_encoding::opencvsource::OpencvSource;
@@ -13,6 +13,12 @@ use std::net::TcpListener;
 
 use std::io::Write;
 use std::sync::atomic::{fence, Ordering};
+
+use super::decodedframeiterator::{DecodeFrame,H264Decoder};
+
+use opencv::highgui;
+
+use std::io::{BufReader,Read,BufRead};
 
 pub fn main_thread() {
     // create shared latest available frame buffer with RwLock - start with None
@@ -61,6 +67,18 @@ pub fn main_thread() {
             }
         }
     }
+}
+
+pub fn main_thread_receiver(stream: TcpStream){
+    let (tx, rx) = mpsc::sync_channel(0);
+    let (tx1, rx1) = mpsc::sync_channel(0);
+    let receiving_handle = thread::spawn(move || {
+        receiving_loop(stream,tx);
+    });
+    let decoding_handle = thread::spawn(move || {
+        decoding_loop(rx,tx1);
+    });
+    displaying_loop(rx1);
 }
 
 // Se encarga de constantemente updatear el buffer de ultimo frame con el ultimo frame disponible
@@ -152,17 +170,97 @@ pub fn sending_loop(receiver: Receiver<EncodedFrame>, sender: SyncSender<Sending
     }
 }
 
-// pub fn receiving_loop(){
+pub fn receiving_loop(stream: TcpStream, sender: SyncSender<Option<EncodedFrame>>){
+    let mut frame_count = 0;
+    let mut reader = BufReader::new(stream);
 
-// }
+    loop{
+        let mut line = String::new();
+        let bytes_read = reader.read_line(&mut line).expect("no pude leer una linea");
+        
+        if bytes_read == 0 {
+            println!("Connection closed by sender");
+            break;
+        }
+        
+        let line = line.trim();
+        if line == "END" {
+            println!("Received end signal from sender");
+            break;
+        }
+        
+        let dimensions: Vec<&str> = line.split('x').collect();
+        if dimensions.len() != 2 {
+            // return Err(NetworkFrameSourceError::new(
+            //     format!("Invalid dimension format: {}", line)
+            // ));
+            break;
+        }
+        
+        let width: u32 = dimensions[0].parse().expect("no se pudo parsear correctamente");
+        let height: u32 = dimensions[1].parse().expect("no se pudo parsear correctamente");
+        
+        let mut size_line = String::new();
+        reader.read_line(&mut size_line).expect("no se pudo leer la linea correctamente");
+        let data_size: usize = size_line.trim().parse().expect("no se pudo parsear correctamente");
+        
+        let mut encoded_data = vec![0u8; data_size];
+        reader.read_exact(&mut encoded_data).expect("No se pudo leer correctamente");
+        
+        frame_count += 1;
+        println!("Received frame {} ({}x{}, {} bytes)", 
+                 frame_count, width, height, data_size);
+        
+        if data_size == 0 {
+            println!("Skipping empty frame {}",frame_count);
+            // get the next non-empty frame
+            continue;
+        }
 
-// pub fn decoding_loop(){
+        sender.send(Some(EncodedFrame {
+            data: encoded_data,
+            dimensions: (width as usize, height as usize),
+        }));
+    }
 
-// }
+}
 
-// pub fn displaying_loop(){
+pub fn decoding_loop(receiver: Receiver<Option<EncodedFrame>>, sender: SyncSender<FrameRgb8>){
+    let mut decoder = decodedframeiterator::H264Decoder::new().expect("no se pudo crear el decoder");
+    loop{
+        let mut encoded_option = receiver.recv().expect("no se pudo leer del channel recv->decoder");
+        match encoded_option {
+            Some(encoded_frame) => {
+                match decoder.decode(&encoded_frame){
+                    Ok(Some(frame)) => {sender.send(frame).expect("no se pudo usar el canal");},
+                    _ => continue,
+                }
+            }
+            None => {
+                eprintln!("Encoding yielded nothing");
+                continue;
+            }
+        }
+    }
+}
 
-// }
+pub fn displaying_loop(receiver: Receiver<FrameRgb8>){
+    println!("Starting H.264 receiver with OpenCV display...");
+    
+    let window_name = "H.264 Video Stream";
+    highgui::named_window(window_name, highgui::WINDOW_AUTOSIZE).expect("god only knows");
+    loop{
+        let frame =  receiver.recv().expect("no se pudo sacar un frame correctamente del channel");
+        frame.display_opencv(&window_name);
+        let key = highgui::wait_key(1).expect("dios sabe que paso aca");
+                if key == 27 { // ESC
+                    println!("ESC pressed - stopping receiver");
+                    break;
+                }
+    }
+    highgui::destroy_all_windows().expect("Hubo un problema al cerrar la ventana");
+
+}
 enum SendingMessages{
     Ok,
     NewKeyframe,

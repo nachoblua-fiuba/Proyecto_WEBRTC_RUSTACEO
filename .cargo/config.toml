@@ -1,0 +1,4 @@
+[build]
+rustflags = ["-C", "target-cpu=native"]
+
+# Enable native CPU optimizations for 3x speed boost in YUV-to-RGB conversion

@@ -3,7 +3,7 @@ use std::fmt;
 use openh264::{decoder, formats::YUVSource};
 
 use crate::media_capture_n_encoding::{
-    encodedframeiterator::EncodedFrame,
+    encodedframergb8::EncodedFrame,
     framergb8::FrameRgb8,
     networkframesource::GenerateEncodedFrame,
 };

@@ -61,9 +61,7 @@ impl GenerateFrameRgb8 for OpencvSource {
     type Error = OpencvError;
     
     fn next_frame(&mut self) -> Result<FrameRgb8, Self::Error> {
-        let frame_start = std::time::Instant::now();
-        //println!("OpenCV next_frame starting...");
-        
+
         if !self.camera.read(&mut self.bgr_frame)? {
             return Err(OpencvError::FailedToReadFrame);
         }
@@ -84,13 +82,8 @@ impl GenerateFrameRgb8 for OpencvSource {
         
         let data = self.rgb_frame.data_bytes()?.to_vec();
         
-        let result = FrameRgb8::new(data, width, height)
-            .map_err(|_| OpencvError::ConversionFailed);
-        
-        let frame_time = frame_start.elapsed();
-        //println!("OpenCV next_frame took: {:?}", frame_time);
-        
-        result
+        FrameRgb8::new(data, width, height)
+            .map_err(|_| OpencvError::ConversionFailed)
     }
 }
 

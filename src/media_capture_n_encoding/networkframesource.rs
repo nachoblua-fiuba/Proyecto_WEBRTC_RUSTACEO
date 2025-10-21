@@ -1,4 +1,4 @@
-use crate::media_capture_n_encoding::encodedframeiterator::EncodedFrame;
+use crate::media_capture_n_encoding::encodedframergb8::EncodedFrame;
 use std::io::{BufRead, BufReader, Read};
 use std::net::TcpStream;
 

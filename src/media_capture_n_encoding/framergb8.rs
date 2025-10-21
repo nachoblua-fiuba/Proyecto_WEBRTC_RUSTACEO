@@ -4,7 +4,7 @@ pub trait GenerateFrameRgb8 {
     fn next_frame(&mut self) -> Result<FrameRgb8, Self::Error>;
 }
 
-// Frame-specific errors
+// frame-specific errors
 #[derive(Debug)]
 pub enum FrameError {
     IncompatibleSizes { expected: usize, got: usize },

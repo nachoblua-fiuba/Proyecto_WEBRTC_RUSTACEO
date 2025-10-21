@@ -6,3 +6,4 @@ pub mod opencvsource;
 pub mod networkframesource;
 pub mod decodedframeiterator;
 pub mod videopipeline;
+pub mod encodedframergb8;

@@ -1,4 +1,4 @@
-use super::encodedframeiterator::{EncodeFrame, EncodedFrame, H264Encoder};
+use super::encodedframergb8::{EncodeFrame, EncodedFrame, H264Encoder};
 use super::framergb8::{GenerateFrameRgb8,FrameRgb8};
 use super::{framergb8, opencvsource};
 
@@ -65,7 +65,7 @@ pub fn main_thread() {
 
 // Se encarga de constantemente updatear el buffer de ultimo frame con el ultimo frame disponible
 pub fn capture_loop(buffer: Arc<RwLock<Option<FrameRgb8>>>) {
-    let mut source = opencvsource::OpencvSource::new(1)
+    let mut source = opencvsource::OpencvSource::new(0)
         .expect("no se pudo abrir la camara");
     
     loop {
@@ -152,6 +152,17 @@ pub fn sending_loop(receiver: Receiver<EncodedFrame>, sender: SyncSender<Sending
     }
 }
 
+// pub fn receiving_loop(){
+
+// }
+
+// pub fn decoding_loop(){
+
+// }
+
+// pub fn displaying_loop(){
+
+// }
 enum SendingMessages{
     Ok,
     NewKeyframe,

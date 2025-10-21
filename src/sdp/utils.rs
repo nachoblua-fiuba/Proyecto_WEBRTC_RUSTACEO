@@ -1,6 +1,7 @@
 use crate::sdp::errors::ErrorSDP;
-use crate::sdp::sdp::{MediaDescription, SessionDescription};
-use std::collections::HashMap;
+use crate::sdp::media_attribute::MediaAttribute;
+use crate::sdp::media_description::MediaDescription;
+use crate::sdp::session_description::SessionDescription;
 
 /// Parsea una línea de texto SDP y la divide en clave=valor.
 pub fn parsear_linea(linea: &str) -> Result<(&str, &str), ErrorSDP> {
@@ -19,69 +20,164 @@ pub fn parsear_linea_origen(
     valor: &str,
     info_sesion: &mut SessionDescription,
 ) -> Result<(), ErrorSDP> {
-    let partes: Vec<&str> = valor.split_whitespace().collect();
-    if partes.len() < 3 {
-        return Err(ErrorSDP::EstructuraInvalida(format!(
-            "Línea 'o=' debe tener al menos 3 campos: {}",
-            valor
-        )));
-    }
+    let mut it = valor.split_whitespace();
 
-    info_sesion.session_id = partes[1].to_string();
-    info_sesion.session_version = partes[2]
-        .parse::<u32>()
-        .map_err(|_| ErrorSDP::NumeroInvalido(format!("Versión inválida: {}", partes[2])))?;
+    let _username = it
+        .next()
+        .ok_or_else(|| ErrorSDP::EstructuraInvalida(format!("Línea 'o=' incompleta: {}", valor)))?;
+
+    let session_id = it.next().ok_or_else(|| {
+        ErrorSDP::EstructuraInvalida(format!("Falta session_id en línea 'o=': {}", valor))
+    })?;
+
+    let session_version = it.next().ok_or_else(|| {
+        ErrorSDP::EstructuraInvalida(format!("Falta session_version en línea 'o=': {}", valor))
+    })?;
+
+    info_sesion.set_session_id(session_id.to_string());
+    info_sesion.set_session_version(session_version.parse::<u32>()?);
+
     Ok(())
 }
 
-/// Parsea una línea 'm=' y sus atributos 'a='.
+/// Parsea una línea 'm=' y sus atributos asociados 'a='
 pub fn parsear_medio(
     valor: &str,
-    lineas: &mut std::str::Lines,
+    lineas: &mut std::iter::Peekable<std::str::Lines>,
 ) -> Result<MediaDescription, ErrorSDP> {
-    let partes_m: Vec<&str> = valor.split_whitespace().collect();
-    if partes_m.len() < 4 {
+    let (media_type, puerto, protocolo, formatos) = parsear_cabecera_m(valor)?;
+    let atributos = parsear_atributos_medio(lineas)?; // <-- YA ES PEEKABLE
+
+    MediaDescription::new(media_type, puerto, protocolo, formatos, atributos)
+}
+
+/// Parsea la línea principal 'm=' (media line)
+fn parsear_cabecera_m(valor: &str) -> Result<(String, u16, String, Vec<u8>), ErrorSDP> {
+    let partes: Vec<&str> = valor.split_whitespace().collect();
+    if partes.len() < 4 {
         return Err(ErrorSDP::EstructuraInvalida(format!(
             "Línea 'm=' incompleta: {}",
             valor
         )));
     }
-
-    let media_type = partes_m[0].to_string();
-    let puerto = partes_m[1]
+    let media_type = partes[0].to_string();
+    let puerto = partes[1]
         .parse::<u16>()
-        .map_err(|_| ErrorSDP::NumeroInvalido(format!("Puerto inválido: {}", partes_m[1])))?;
-    let protocolo = partes_m[2].to_string();
-    let formatos = partes_m[3].to_string();
+        .map_err(|_| ErrorSDP::NumeroInvalido(format!("Puerto inválido: {}", partes[1])))?;
+    let protocolo = partes[2].to_string();
 
-    let mut atributos = HashMap::new();
-    let mut lineas_temp = lineas.clone();
+    let mut formatos = Vec::new();
+    for f in &partes[3..] {
+        if let Ok(num) = f.parse::<u8>() {
+            formatos.push(num);
+        } else {
+            return Err(ErrorSDP::NumeroInvalido(format!("Formato inválido: {}", f)));
+        }
+    }
+    Ok((media_type, puerto, protocolo, formatos))
+}
 
-    while let Some(linea) = lineas_temp.next() {
+/// Parsea todas las líneas 'a=' hasta encontrar otra 'm=' o el fin.
+/// Parsea todas las líneas 'a=' hasta encontrar otra 'm=' o el fin.
+fn parsear_atributos_medio(
+    lineas: &mut std::iter::Peekable<std::str::Lines<'_>>,
+) -> Result<Vec<MediaAttribute>, ErrorSDP>{
+    let mut atributos = Vec::new();
+
+    while let Some(&linea) = lineas.peek() {
+        let linea = linea.trim();
+        if linea.is_empty() {
+            lineas.next();
+            continue;
+    }
         if linea.starts_with("m=") {
             break;
         }
+        lineas.next();
         let (clave, valor_attr) = parsear_linea(linea)?;
-        if clave == "a" {
-            let partes_a: Vec<&str> = valor_attr.splitn(2, ':').collect();
-            let clave_final = format!("a={}", partes_a[0]);
-            let valor_final = if partes_a.len() >= 2 {
-                partes_a[1].to_string()
-            } else {
-                "".to_string()
-            };
-            atributos.insert(clave_final, valor_final);
+        if clave != "a" {
+            continue;
         }
-        lineas.next(); // consumir
+        let attr = parsear_atributo(valor_attr)?;
+        atributos.push(attr);
     }
 
-    Ok(MediaDescription {
-        media_type,
-        puerto,
-        protocolo,
-        formatos,
-        atributos,
-    })
+    Ok(atributos)
+}
+
+/// Parsea una sola línea 'a=' y la convierte en un [`MediaAttribute`].
+fn parsear_atributo(valor_attr: &str) -> Result<MediaAttribute, ErrorSDP> {
+    if valor_attr.starts_with("rtpmap:") {
+        return parsear_rtpmap(valor_attr);
+    }
+
+    if valor_attr.starts_with("fmtp:") {
+        return parsear_fmtp(valor_attr);
+    }
+
+    if valor_attr.starts_with("candidate:") {
+        return Ok(MediaAttribute::Candidate(valor_attr.to_string()));
+    }
+
+    if es_direccion(valor_attr) {
+        return Ok(MediaAttribute::Direction(valor_attr.to_string()));
+    }
+
+    Ok(parsear_generico(valor_attr))
+}
+
+/// Parsea una línea 'a=rtpmap:' y devuelve [`MediaAttribute::RtpMap`].
+fn parsear_rtpmap(valor_attr: &str) -> Result<MediaAttribute, ErrorSDP> {
+    let partes: Vec<&str> = valor_attr["rtpmap:".len()..].split_whitespace().collect();
+    if partes.len() == 2 {
+        if let Ok(payload) = partes[0].parse::<u8>() {
+            return Ok(MediaAttribute::RtpMap {
+                payload,
+                codec: partes[1].to_string(),
+            });
+        }
+    }
+    Err(ErrorSDP::EstructuraInvalida(format!(
+        "Línea 'a=rtpmap' inválida: {}",
+        valor_attr
+    )))
+}
+
+/// Parsea una línea 'a=fmtp:' y devuelve [`MediaAttribute::Fmtp`].
+fn parsear_fmtp(valor_attr: &str) -> Result<MediaAttribute, ErrorSDP> {
+    let partes: Vec<&str> = valor_attr["fmtp:".len()..].splitn(2, ' ').collect();
+    if partes.len() == 2 {
+        if let Ok(payload) = partes[0].parse::<u8>() {
+            return Ok(MediaAttribute::Fmtp {
+                payload,
+                params: partes[1].to_string(),
+            });
+        }
+    }
+    Err(ErrorSDP::EstructuraInvalida(format!(
+        "Línea 'a=fmtp' inválida: {}",
+        valor_attr
+    )))
+}
+
+/// Determina si el atributo representa una dirección (sendrecv, sendonly, etc.).
+fn es_direccion(valor_attr: &str) -> bool {
+    matches!(
+        valor_attr,
+        "sendrecv" | "sendonly" | "recvonly" | "inactive"
+    )
+}
+
+/// Parsea un atributo genérico 'a=clave:valor' o 'a=clave'.
+fn parsear_generico(valor_attr: &str) -> MediaAttribute {
+    let partes: Vec<&str> = valor_attr.splitn(2, ':').collect();
+    let key = partes[0].to_string();
+    let value = if partes.len() == 2 {
+        partes[1].to_string()
+    } else {
+        "".to_string()
+    };
+    MediaAttribute::Generic { key, value }
 }
 
 /// Valida que el número de descripciones de medios coincida
@@ -91,7 +187,7 @@ pub fn validar_numero_medios(
 ) -> Result<(), ErrorSDP> {
     if medios_actual.len() != medios_otra.len() {
         return Err(ErrorSDP::Incompatibilidad(format!(
-            "El número de descripciones de medios no coincide: {} vs {}",
+            "Número de medios incompatible: {} vs {}",
             medios_actual.len(),
             medios_otra.len()
         )));
@@ -99,111 +195,188 @@ pub fn validar_numero_medios(
     Ok(())
 }
 
-/// Valida que un par de medias sean compatibles
+/// Valida que dos medias sean compatibles
 pub fn validar_media_compatible(
-    media_actual: &MediaDescription,
-    media_otra: &MediaDescription,
+    medio_actual: &MediaDescription,
+    medio_otra: &MediaDescription,
     indice: usize,
 ) -> Result<(), ErrorSDP> {
-    if media_actual.media_type != media_otra.media_type {
-        return Err(ErrorSDP::Incompatibilidad(format!(
-            "Tipo de medio incompatible en la posición {}: '{}' vs '{}'",
-            indice, media_actual.media_type, media_otra.media_type
-        )));
-    }
+    validar_tipo_medio(medio_actual, medio_otra, indice)?;
+    validar_protocolo(medio_actual, medio_otra, indice)?;
+    validar_formatos_comunes(medio_actual, medio_otra, indice)?;
+    Ok(())
+}
 
-    if media_actual.protocolo != media_otra.protocolo {
+/// Valida que el tipo de medio coincida
+fn validar_tipo_medio(
+    medio_actual: &MediaDescription,
+    medio_otra: &MediaDescription,
+    indice: usize,
+) -> Result<(), ErrorSDP> {
+    if medio_actual.media_type() != medio_otra.media_type() {
         return Err(ErrorSDP::Incompatibilidad(format!(
-            "Protocolo incompatible en la posición {}: '{}' vs '{}'",
-            indice, media_actual.protocolo, media_otra.protocolo
-        )));
-    }
-
-    if !tiene_formato_comun(&media_actual.formatos, &media_otra.formatos) {
-        return Err(ErrorSDP::Incompatibilidad(format!(
-            "No se encontraron formatos comunes para el medio '{}' en la posición {}. Formatos actual: {:?}, Formatos otra: {:?}",
-            media_actual.media_type, indice, media_actual.formatos, media_otra.formatos
+            "Medio {}: tipos incompatibles ({} vs {})",
+            indice,
+            medio_actual.media_type(),
+            medio_otra.media_type()
         )));
     }
     Ok(())
 }
 
-/// Revisa si dos cadenas de formatos tienen al menos un formato en común
-pub fn tiene_formato_comun(formatos_a: &str, formatos_b: &str) -> bool {
-    let a: Vec<&str> = formatos_a.split_whitespace().collect();
-    let b: Vec<&str> = formatos_b.split_whitespace().collect();
-    a.iter().any(|f| b.contains(f))
-}
-
-/// Filtra los formatos que están en común entre la respuesta y la oferta
-pub fn filtrar_formatos_comunes<'a>(
-    formatos_respuesta: &'a str,
-    formatos_oferta: &str,
-) -> Vec<&'a str> {
-    formatos_respuesta
-        .split_whitespace()
-        .filter(|f| formatos_oferta.split_whitespace().any(|of| of == *f))
-        .collect()
-}
-
-/// Filtra los atributos de la respuesta dejando solo los que están en la oferta
-pub fn filtrar_atributos_comunes(
-    atributos_respuesta: &HashMap<String, String>,
-    atributos_oferta: &HashMap<String, String>,
-) -> HashMap<String, String> {
-    let mut atributos_comunes = HashMap::new();
-    for key in atributos_oferta.keys() {
-        if let Some(valor) = atributos_respuesta.get(key) {
-            atributos_comunes.insert(key.clone(), valor.clone());
-        }
-    }
-    atributos_comunes
-}
-
-/// Construye una MediaDescription combinando respuesta y oferta
-pub fn construir_media(
-    media_respuesta: &MediaDescription,
-    media_oferta: &MediaDescription,
-) -> Result<MediaDescription, ErrorSDP> {
-    let formatos_comunes = filtrar_formatos_comunes(&media_respuesta.formatos, &media_oferta.formatos);
-    if formatos_comunes.is_empty() {
+/// Valida que el protocolo coincida
+fn validar_protocolo(
+    medio_actual: &MediaDescription,
+    medio_otra: &MediaDescription,
+    indice: usize,
+) -> Result<(), ErrorSDP> {
+    if medio_actual.protocolo() != medio_otra.protocolo() {
         return Err(ErrorSDP::Incompatibilidad(format!(
-            "No hay formatos comunes para medio '{}' en posición",
-            media_respuesta.media_type
+            "Medio {}: protocolos incompatibles ({} vs {})",
+            indice,
+            medio_actual.protocolo(),
+            medio_otra.protocolo()
+        )));
+    }
+    Ok(())
+}
+
+/// Valida que haya al menos un formato en común
+fn validar_formatos_comunes(
+    medio_actual: &MediaDescription,
+    medio_otra: &MediaDescription,
+    indice: usize,
+) -> Result<(), ErrorSDP> {
+    let hay_comun = medio_actual
+        .formatos()
+        .iter()
+        .any(|f| medio_otra.formatos().contains(f));
+
+    if !hay_comun {
+        return Err(ErrorSDP::Incompatibilidad(format!(
+            "Medio {}: no hay formatos comunes",
+            indice
         )));
     }
 
-    let atributos_comunes = filtrar_atributos_comunes(&media_respuesta.atributos, &media_oferta.atributos);
-
-    Ok(MediaDescription {
-        media_type: media_respuesta.media_type.clone(),
-        puerto: media_respuesta.puerto,
-        protocolo: media_respuesta.protocolo.clone(),
-        formatos: formatos_comunes.join(" "),
-        atributos: atributos_comunes,
-    })
+    Ok(())
 }
 
-/// Genera la SessionDescription final combinando self y la oferta
 pub fn generar_sesion_respuesta(
-    self_medias: &[MediaDescription],
+    medios_locales: &[MediaDescription],
     oferta_sdp: &SessionDescription,
 ) -> Result<SessionDescription, ErrorSDP> {
-    validar_numero_medios(self_medias, &oferta_sdp.media_descriptions)?;
+    validar_numero_medios(medios_locales, oferta_sdp.media_descriptions())?;
 
-    let mut media_final = Vec::new();
+    let respuesta_medias: Vec<MediaDescription> = medios_locales
+        .iter()
+        .zip(oferta_sdp.media_descriptions())
+        .enumerate()
+        .map(|(i, (local, remote))| generar_media_respuesta(local, remote, i))
+        .collect::<Result<_, _>>()?;
 
-    for (i, media_respuesta) in self_medias.iter().enumerate() {
-        let media_oferta = &oferta_sdp.media_descriptions[i];
-        validar_media_compatible(media_respuesta, media_oferta, i)?;
-        let nueva_media = construir_media(media_respuesta, media_oferta)?;
-        media_final.push(nueva_media);
-    }
-
-    Ok(SessionDescription {
-        session_id: oferta_sdp.session_id.clone(),
-        session_version: oferta_sdp.session_version + 1,
-        media_descriptions: media_final,
-    })
+    Ok(SessionDescription::nueva_oferta(
+        &oferta_sdp.session_id(),
+        oferta_sdp.session_version(),
+        respuesta_medias,
+    ))
 }
 
+// Genera un MediaDescription para la respuesta
+fn generar_media_respuesta(
+    local: &MediaDescription,
+    remote: &MediaDescription,
+    indice: usize,
+) -> Result<MediaDescription, ErrorSDP> {
+    let formatos_comunes = formatos_negociables(local, remote, indice)?;
+
+    let mut atributos = Vec::new();
+    atributos.extend(atributos_payload_comunes(local, &formatos_comunes));
+    atributos.extend(atributos_locales(local));
+    atributos.extend(atributos_offer(remote));
+
+    MediaDescription::new(
+        local.media_type().to_string(),
+        local.puerto(),
+        local.protocolo().to_string(),
+        formatos_comunes,
+        atributos,
+    )
+}
+
+// Formatos que son negociables (en común)
+fn formatos_negociables(
+    local: &MediaDescription,
+    remote: &MediaDescription,
+    indice: usize,
+) -> Result<Vec<u8>, ErrorSDP> {
+    let formatos_comunes: Vec<u8> = local
+        .formatos()
+        .iter()
+        .filter(|f| remote.formatos().contains(f))
+        .copied()
+        .collect();
+
+    if formatos_comunes.is_empty() {
+        return Err(ErrorSDP::Incompatibilidad(format!(
+            "Medio {}: no hay formatos comunes",
+            indice
+        )));
+    }
+
+    Ok(formatos_comunes)
+}
+
+// Atributos dependientes de payload negociable
+fn atributos_payload_comunes(
+    medio_local: &MediaDescription,
+    formatos_comunes: &[u8],
+) -> Vec<MediaAttribute> {
+    let atributos_comunes: Vec<MediaAttribute> = medio_local
+        .atributos()
+        .filter_map(|attr| match attr {
+            MediaAttribute::RtpMap { payload, codec } if formatos_comunes.contains(payload) => {
+                Some(MediaAttribute::RtpMap {
+                    payload: *payload,
+                    codec: codec.clone(),
+                })
+            }
+            MediaAttribute::Fmtp { payload, params } if formatos_comunes.contains(payload) => {
+                Some(MediaAttribute::Fmtp {
+                    payload: *payload,
+                    params: params.clone(),
+                })
+            }
+            _ => None,
+        })
+        .collect();
+    atributos_comunes
+}
+
+// Atributos locales que no dependen de la oferta
+fn atributos_locales(medio_local: &MediaDescription) -> Vec<MediaAttribute> {
+    let attrs_locales: Vec<MediaAttribute> = medio_local
+        .atributos()
+        .filter_map(|attr| match attr {
+            MediaAttribute::Candidate(c) => Some(MediaAttribute::Candidate(c.to_string())),
+            MediaAttribute::Direction(d) => Some(MediaAttribute::Direction(d.to_string())),
+            _ => None,
+        })
+        .collect();
+    attrs_locales
+}
+
+// Atributos de la oferta que deben mantenerse (Generic)
+fn atributos_offer(medio_offer: &MediaDescription) -> Vec<MediaAttribute> {
+    let attrs_oferta: Vec<MediaAttribute> = medio_offer
+        .atributos()
+        .filter_map(|attr| match attr {
+            MediaAttribute::Generic { key, value } => Some(MediaAttribute::Generic {
+                key: key.to_string(),
+                value: value.to_string(),
+            }),
+            _ => None,
+        })
+        .collect();
+    attrs_oferta
+}

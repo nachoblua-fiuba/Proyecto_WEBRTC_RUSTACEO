@@ -10,3 +10,4 @@ path = "src/lib.rs"
 [dependencies]
 opencv = "0.96.0"
 openh264 = {version = "0.9.0", features = ["source"]}
+rand = "0.9"

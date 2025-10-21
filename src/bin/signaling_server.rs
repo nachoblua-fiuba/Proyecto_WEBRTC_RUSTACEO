@@ -34,7 +34,8 @@ fn run() -> Result<(), IoError> {
 }
 
 fn accept_peer(stream: TcpStream, server: Arc<Mutex<SignalingServer>>) -> Result<(), IoError> {
-    let peer_addr = stream.peer_addr()
+    let peer_addr = stream
+        .peer_addr()
         .map(|addr| addr.to_string())
         .unwrap_or_else(|_| "<desconocido>".to_string());
 
@@ -76,4 +77,3 @@ fn peer_message_loop(
 
     Ok(())
 }
-

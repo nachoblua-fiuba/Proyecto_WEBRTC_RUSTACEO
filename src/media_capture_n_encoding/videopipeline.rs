@@ -20,7 +20,7 @@ use opencv::highgui;
 
 use std::io::{BufReader,Read,BufRead};
 
-pub fn main_thread() {
+pub fn main_thread(stream: TcpStream){
     // create shared latest available frame buffer with RwLock - start with None
     let buffer = Arc::new(RwLock::new(None::<FrameRgb8>));
     
@@ -40,33 +40,10 @@ pub fn main_thread() {
     let encoding_handle = thread::spawn(move || {
         encoding_loop(buffer_clone, tx, ready_rx);
     });
-    
-    // TCP Listener
-    let listener = TcpListener::bind("127.0.0.1:8080")
-        .expect("Failed to bind to address");
-    println!("Sender listening on 127.0.0.1:8080");
-    println!("Waiting for receiver to connect...");
-    
-    for stream in listener.incoming() {
-        match stream {
-            Ok(stream) => {
-                println!("Client connected!");
-                
-                let sending_handle = thread::spawn(move || {
+
+    let sending_handle = thread::spawn(move || {
                     sending_loop(rx,ready_tx, stream,);
                 });
-                
-                if let Err(e) = sending_handle.join() {
-                    eprintln!("Sending thread panicked: {:?}", e);
-                }
-                
-                break;
-            }
-            Err(e) => {
-                eprintln!("Connection failed: {}", e);
-            }
-        }
-    }
 }
 
 pub fn main_thread_receiver(stream: TcpStream){

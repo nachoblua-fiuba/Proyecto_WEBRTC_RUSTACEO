@@ -243,7 +243,6 @@ pub fn sending_loop(
     socket.set_read_timeout(Some(Duration::from_millis(10))).expect("Failed to set timeout");
     
     let mut frame_id: u32 = 0;
-    let mut force_keyframe = false;
 
     loop {
         println!("[SENDING] Starting loop iteration, checking for keyframe requests");
@@ -253,7 +252,12 @@ pub fn sending_loop(
         if let Ok((size, _)) = socket.recv_from(&mut buf) {
             if size > 0 && buf[0] == 0xFF {
                 println!("[SENDER] Keyframe requested by receiver");
-                force_keyframe = true;
+                println!("[SENDING] Sending NewKeyframe message to encoder");
+                receiver.recv();
+                sender.send(SendingMessages::NewKeyframe).expect("Failed to send NewKeyframe");
+                println!("[SENDING] NewKeyframe message sent, continuing to next frame");
+                continue; // Don't send this frame, wait for the keyframe
+                
             }
         }
 
@@ -262,14 +266,6 @@ pub fn sending_loop(
         match encoded_result {
             Ok(mut encoded_frame) => {
                 println!("[SENDING] Received encoded frame");
-                
-                if force_keyframe {
-                    println!("[SENDING] Sending NewKeyframe message to encoder");
-                    sender.send(SendingMessages::NewKeyframe).expect("Failed to send NewKeyframe");
-                    force_keyframe = false;
-                    println!("[SENDING] NewKeyframe message sent, continuing to next frame");
-                    continue; // Don't send this frame, wait for the keyframe
-                }
 
                 let (width, height) = encoded_frame.dimensions();
                 let data = encoded_frame.data();

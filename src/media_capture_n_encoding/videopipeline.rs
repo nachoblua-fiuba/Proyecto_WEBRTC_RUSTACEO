@@ -4,6 +4,8 @@ use super::{decodedframeiterator, framergb8, opencvsource};
 
 
 use crate:: media_capture_n_encoding::opencvsource::OpencvSource;
+use crate::rtp;
+use crate::rtp::h264rtp_packetizer::H264RtpPacketizer;
 use std::net::TcpStream;
 use std::sync::{Arc, RwLock};
 use std::thread;
@@ -92,21 +94,32 @@ pub fn main_thread_receiver(receive_addr: &str, control_addr: &str, sender_addr:
     let control_socket = UdpSocket::bind(control_addr)
         .expect("Failed to bind control socket");
     
+    // Clone control socket for decoding thread
+    let control_socket_clone = control_socket.try_clone()
+        .expect("Failed to clone control socket");
+    
     println!("[RECEIVER] Receiving on {}, control on {}, sender at {}", 
              receive_addr, control_addr, sender_addr);
+    
+    // Request initial keyframe immediately upon starting
+    println!("[RECEIVER] Requesting initial keyframe from sender");
+    let keyframe_request = [0xFFu8];
+    control_socket.send_to(&keyframe_request, sender_addr)
+        .expect("Failed to send initial keyframe request");
     
     // Create channels
     let (tx, rx) = mpsc::sync_channel(0);
     let (tx1, rx1) = mpsc::sync_channel(0);
+    let (decoder_tx, decoder_rx) = mpsc::channel::<SendingMessages>();
     
     // Create receiving thread
     let receiving_handle = thread::spawn(move || {
-        receiving_loop(receive_socket, tx, control_socket, sender_addr);
+        receiving_loop(receive_socket, tx, control_socket, sender_addr, decoder_rx);
     });
     
     // Create decoding thread
     let decoding_handle = thread::spawn(move || {
-        decoding_loop(rx, tx1);
+        decoding_loop(rx, tx1, decoder_tx, control_socket_clone, sender_addr);
     });
     
     // Display loop runs on main thread
@@ -119,7 +132,7 @@ pub fn main_thread_receiver(receive_addr: &str, control_addr: &str, sender_addr:
 
 // Se encarga de constantemente updatear el buffer de ultimo frame con el ultimo frame disponible
 pub fn capture_loop(buffer: Arc<RwLock<Option<FrameRgb8>>>) {
-    let mut source = opencvsource::OpencvSource::new(1)
+    let mut source = opencvsource::OpencvSource::new(0)
         .expect("no se pudo abrir la camara");
     
     loop {
@@ -133,46 +146,6 @@ pub fn capture_loop(buffer: Arc<RwLock<Option<FrameRgb8>>>) {
     }
 }
 
-// Updated encoding loop to wait for valid frames
-// pub fn encoding_loop(buffer: Arc<RwLock<Option<FrameRgb8>>>, sender: SyncSender<EncodedFrame>, receiver: Receiver<SendingMessages>) {
-//     let mut encoder = H264Encoder::new()
-//         .expect("No se pudo crear el encoder");
-    
-//     loop {
-//         let encoded = {
-//             let reader = buffer.read()
-//                 .expect("no se pudo adquirir el frame actual para leer");
-            
-//             // Wait until we have a valid frame
-//             match reader.as_ref() {
-//                 Some(frame) => encoder.encode(frame)
-//                     .expect("Failed to encode frame"),
-//                 None => {
-//                     // Release lock and wait a bit before trying again
-//                     drop(reader);
-//                     //std::thread::sleep(std::time::Duration::from_millis(10));
-//                     continue;
-//                 }
-//             }
-//         };
-        
-//         //println!("[ENCODING_THREAD] pude codificar un frame, por enviarlo"); WORKS
-//         //std::thread::sleep(Duration::from_micros(10)); WORKS
-//         //std::thread::yield_now(); WORKS
-//         //std::hint::black_box(()); DOESNT WORK
-//         //fence(Ordering::SeqCst); DOESNT WORK
-//         if let Err(e) = sender.send(encoded) {
-//             eprintln!("Failed to send encoded frame: {}", e);
-//             break;
-//         }
-//         match receiver.recv(){
-//             Ok(SendingMessages::Ok) => continue,
-//             Ok(SendingMessages::NewKeyframe) => {encoder.force_intra_frame();continue;},
-//             Ok(SendingMessages::Fin) => break, 
-//             Err(_) => {println!("No pude recivir de sending_loop")}
-//         }
-//     }
-// }
 
 #[derive(Debug)]
 pub enum ControlMessage {
@@ -190,7 +163,6 @@ pub fn encoding_loop(buffer: Arc<RwLock<Option<FrameRgb8>>>, sender: SyncSender<
             let reader = buffer.read()
                 .expect("no se pudo adquirir el frame actual para leer");
             
-            // Wait until we have a valid frame
             match reader.as_ref() {
                 Some(frame) => {
                     println!("[ENCODING] Encoding frame");
@@ -240,63 +212,55 @@ pub fn sending_loop(
     socket: UdpSocket,
     receiver_addr: std::net::SocketAddr,
 ) {
-    socket.set_read_timeout(Some(Duration::from_millis(10))).expect("Failed to set timeout");
+    socket.set_read_timeout(Some(Duration::from_millis(10)))
+        .expect("Failed to set timeout");
     
-    let mut frame_id: u32 = 0;
+    let mut packetizer = H264RtpPacketizer::new(1400, 96);
+    let mut timestamp: u32 = 0;
+    const TIMESTAMP_INCREMENT: u32 = 3000; // en teoria deberia manejarse con un clock de 90kHz, de momento como no teremos framerate fijo, timestamps sirven mas que nada para diferenciar frames y ordenarlos
 
     loop {
         println!("[SENDING] Starting loop iteration, checking for keyframe requests");
         
-        // Check for control messages (non-blocking)
+        // Checkeo por mensajes de control, (reemplazar por RTCP mas adelante)
         let mut buf = [0u8; 64];
         if let Ok((size, _)) = socket.recv_from(&mut buf) {
             if size > 0 && buf[0] == 0xFF {
                 println!("[SENDER] Keyframe requested by receiver");
                 println!("[SENDING] Sending NewKeyframe message to encoder");
-                receiver.recv();
-                sender.send(SendingMessages::NewKeyframe).expect("Failed to send NewKeyframe");
+                receiver.recv().ok(); //Descartamos frame actual (necesitamos un keyframe)
+                sender.send(SendingMessages::NewKeyframe)
+                    .expect("Failed to send NewKeyframe");
                 println!("[SENDING] NewKeyframe message sent, continuing to next frame");
-                continue; // Don't send this frame, wait for the keyframe
-                
+                continue;
             }
         }
 
         println!("[SENDING] Waiting to receive encoded frame from encoding thread");
         let encoded_result = receiver.recv();
+        
         match encoded_result {
-            Ok(mut encoded_frame) => {
+            Ok(encoded_frame) => {
                 println!("[SENDING] Received encoded frame");
 
-                let (width, height) = encoded_frame.dimensions();
-                let data = encoded_frame.data();
-                let frame_size = data.len();
+                let (width, height) = encoded_frame.dimensions;
+                let data = &encoded_frame.data;
                 
-                let total_fragments = ((frame_size + MAX_DATA_SIZE - 1) / MAX_DATA_SIZE) as u16;
+                let rtp_packets = packetizer.packetize(data, timestamp);
                 
-                println!("[SENDER] Sending frame {} ({}x{}, {} bytes, {} fragments)",
-                    frame_id, width, height, frame_size, total_fragments);
+                println!("[SENDER] Sending frame ({}x{}, {} bytes, {} RTP packets)",
+                    width, height, data.len(), rtp_packets.len());
 
-                // Send each fragment
-                for frag_idx in 0..total_fragments {
-                    let start = (frag_idx as usize) * MAX_DATA_SIZE;
-                    let end = std::cmp::min(start + MAX_DATA_SIZE, frame_size);
-                    let fragment_data = &data[start..end];
-
-                    let mut packet = Vec::with_capacity(HEADER_SIZE + fragment_data.len());
-                    packet.extend_from_slice(&frame_id.to_be_bytes());
-                    packet.extend_from_slice(&frag_idx.to_be_bytes());
-                    packet.extend_from_slice(&total_fragments.to_be_bytes());
-                    packet.extend_from_slice(&(width as u32).to_be_bytes());
-                    packet.extend_from_slice(&(height as u32).to_be_bytes());
-                    packet.extend_from_slice(&(frame_size as u32).to_be_bytes());
-                    packet.extend_from_slice(fragment_data);
-
-                    socket.send_to(&packet, receiver_addr).expect("Failed to send packet");
+                for packet in &rtp_packets {
+                    socket.send_to(packet.as_ref(), receiver_addr)
+                        .expect("Failed to send packet");
                 }
 
-                frame_id = frame_id.wrapping_add(1);
+                timestamp = timestamp.wrapping_add(TIMESTAMP_INCREMENT);
+                
                 println!("[SENDING] Sending Ok back to encoding thread");
-                sender.send(SendingMessages::Ok).expect("Failed to send Ok");
+                sender.send(SendingMessages::Ok)
+                    .expect("Failed to send Ok");
                 println!("[SENDING] Ok sent");
             }
             Err(e) => {
@@ -307,215 +271,174 @@ pub fn sending_loop(
     }
 }
 
-// pub fn sending_loop(
-//     receiver: Receiver<EncodedFrame>,
-//     sender: SyncSender<SendingMessages>,
-//     socket: UdpSocket,
-//     receiver_addr: std::net::SocketAddr,
-// ) {
-//     socket.set_read_timeout(Some(Duration::from_millis(10))).expect("Failed to set timeout");
-    
-//     let mut frame_id: u32 = 0;
-//     let mut force_keyframe = false;
-
-//     loop {
-//         // Check for control messages (non-blocking)
-//         let mut buf = [0u8; 64];
-//         if let Ok((size, _)) = socket.recv_from(&mut buf) {
-//             if size > 0 && buf[0] == 0xFF { // Keyframe request marker
-//                 println!("[SENDER] Keyframe requested by receiver");
-
-//                 force_keyframe = true;
-//             }
-//         }
-
-//         let encoded_result = receiver.recv();
-//         match encoded_result {
-//             Ok(mut encoded_frame) => {
-//                 // If keyframe was requested, signal encoder (you'd need to handle this in encoder)
-//                 if force_keyframe {
-//                     // This is where you'd request a keyframe from your encoder
-//                     // For now, we just reset the flag and continue
-//                     sender.send(SendingMessages::NewKeyframe);
-//                     force_keyframe = false;
-//                 }
-
-//                 let (width, height) = encoded_frame.dimensions();
-//                 let data = encoded_frame.data();
-//                 let frame_size = data.len();
-                
-//                 // Calculate number of fragments needed
-//                 let total_fragments = ((frame_size + MAX_DATA_SIZE - 1) / MAX_DATA_SIZE) as u16;
-                
-//                 println!("[SENDER] Sending frame {} ({}x{}, {} bytes, {} fragments)",
-//                     frame_id, width, height, frame_size, total_fragments);
-
-//                 // Send each fragment
-//                 for frag_idx in 0..total_fragments {
-//                     let start = (frag_idx as usize) * MAX_DATA_SIZE;
-//                     let end = std::cmp::min(start + MAX_DATA_SIZE, frame_size);
-//                     let fragment_data = &data[start..end];
-
-//                     // Build packet: [frame_id(4)][frag_idx(2)][total_frags(2)][width(4)][height(4)][frame_size(4)][data]
-//                     let mut packet = Vec::with_capacity(HEADER_SIZE + fragment_data.len());
-//                     packet.extend_from_slice(&frame_id.to_be_bytes());
-//                     packet.extend_from_slice(&frag_idx.to_be_bytes());
-//                     packet.extend_from_slice(&total_fragments.to_be_bytes());
-//                     packet.extend_from_slice(&(width as u32).to_be_bytes());
-//                     packet.extend_from_slice(&(height as u32).to_be_bytes());
-//                     packet.extend_from_slice(&(frame_size as u32).to_be_bytes());
-//                     packet.extend_from_slice(fragment_data);
-
-//                     socket.send_to(&packet, receiver_addr).expect("Failed to send packet");
-//                 }
-
-//                 frame_id = frame_id.wrapping_add(1);
-//                 sender.send(SendingMessages::Ok).ok();
-//             }
-//             Err(e) => {
-//                 eprintln!("Encoding failed: {:?}", e);
-//                 break;
-//             }
-//         }
-//     }
-// }
 
 pub fn receiving_loop(
     socket: UdpSocket,
     sender: SyncSender<Option<EncodedFrame>>,
     control_socket: UdpSocket,
     sender_addr: std::net::SocketAddr,
+    decoder_receiver: mpsc::Receiver<SendingMessages>,
 ) {
-    socket.set_read_timeout(Some(Duration::from_secs(5))).expect("Failed to set timeout");
+    socket.set_read_timeout(Some(Duration::from_millis(100)))
+        .expect("Failed to set timeout");
     
-    let mut current_frame_id: Option<u32> = None;
-    let mut last_completed_frame_id: Option<u32> = None;
-    let mut keyframe_requested = false;
-    let mut fragments: Vec<Option<Vec<u8>>> = Vec::new();
-    let mut frame_metadata: Option<(u32, u32, usize, u16)> = None; // (width, height, total_size, total_frags)
-    let mut received_count = 0;
+    let mut current_timestamp: Option<u32> = None;
+    let mut frame_nals: Vec<Vec<u8>> = Vec::new();
+    let mut fu_buffer: Vec<u8> = Vec::new(); // Para poder reensamblar fragmentacion FU-A
+    let mut last_sequence: Option<u16> = None;
 
     loop {
-        let mut buf = [0u8; MAX_PACKET_SIZE];
+        match decoder_receiver.try_recv() {
+            Ok(SendingMessages::NewKeyframe) => {
+                println!("[RECEIVER] Decoder requested keyframe");
+                let keyframe_request = [0xFFu8];
+                control_socket.send_to(&keyframe_request, sender_addr).ok();
+                current_timestamp = None;
+                frame_nals.clear();
+                fu_buffer.clear();
+            }
+            _ => {}
+        }
+        
+        let mut buf = [0u8; 2000]; // buffer para paquetes RTP
         
         match socket.recv_from(&mut buf) {
             Ok((size, _)) => {
-                if size < HEADER_SIZE {
-                    eprintln!("Packet too small: {} bytes", size);
+                let Some(rtp_info) = rtp::h264rtp_packetizer::parse_rtp_packet(&buf[..size]) else {
+                    eprintln!("Failed to parse RTP packet");
                     continue;
-                }
+                };
 
-                // Parse header
-                let frame_id = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]);
-                let frag_idx = u16::from_be_bytes([buf[4], buf[5]]);
-                let total_frags = u16::from_be_bytes([buf[6], buf[7]]);
-                let width = u32::from_be_bytes([buf[8], buf[9], buf[10], buf[11]]);
-                let height = u32::from_be_bytes([buf[12], buf[13], buf[14], buf[15]]);
-                let frame_size = u32::from_be_bytes([buf[16], buf[17], buf[18], buf[19]]);
-
-                let data = &buf[HEADER_SIZE..size];
-
-                // Check if this is a new frame
-                if current_frame_id.is_none() || current_frame_id.unwrap() != frame_id {
-                    // Check if we skipped frames
-                    let mut request_keyframe = false;
-                    
-                    if let Some(prev_id) = current_frame_id {
-                        // Previous frame was incomplete
-                        println!("[RECEIVER] Frame {} incomplete, requesting keyframe", prev_id);
-                        request_keyframe = true;
-                    }
-                    
-                    if let Some(last_id) = last_completed_frame_id {
-                        // Check if frames were skipped (handle wraparound)
-                        let expected_next = last_id.wrapping_add(1);
-                        if frame_id != expected_next {
-                            let skipped = if frame_id > last_id {
-                                frame_id - last_id - 1
-                            } else {
-                                // Wraparound case
-                                (u32::MAX - last_id) + frame_id
-                            };
-                            println!("[RECEIVER] Detected {} skipped frame(s) (expected {}, got {})", 
-                                skipped, expected_next, frame_id);
-                            request_keyframe = true;
-                        }
-                    }
-                    
-                    if request_keyframe {
+                // verificamos si hay paquetes perdidos
+                if let Some(last_seq) = last_sequence {
+                    let expected_seq = last_seq.wrapping_add(1);
+                    if rtp_info.sequence_number != expected_seq {
+                        println!("[RECEIVER] Packet loss detected (expected seq {}, got {})",
+                            expected_seq, rtp_info.sequence_number);
+                        
                         let keyframe_request = [0xFFu8];
                         control_socket.send_to(&keyframe_request, sender_addr).ok();
+                        
+                        // Reseteamos el estado y estamos listos para procesar nuevos frames
+                        current_timestamp = None;
+                        frame_nals.clear();
+                        fu_buffer.clear();
+                        //continue;
                     }
+                }
+                last_sequence = Some(rtp_info.sequence_number);
 
-                    current_frame_id = Some(frame_id);
-                    fragments = vec![None; total_frags as usize];
-                    frame_metadata = Some((width, height, frame_size as usize, total_frags));
-                    received_count = 0;
+                // Es un nuevo frame?
+                if current_timestamp.is_none() || current_timestamp.unwrap() != rtp_info.timestamp {
+                    // Nuevo frame, descartamos el incompleto previo
+                    if !frame_nals.is_empty() {
+                        println!("[RECEIVER] Incomplete frame discarded, moving to new frame");
+                    }
+                    
+                    current_timestamp = Some(rtp_info.timestamp);
+                    frame_nals.clear();
+                    fu_buffer.clear();
                 }
 
-                // Store fragment
-                if (frag_idx as usize) < fragments.len() && fragments[frag_idx as usize].is_none() {
-                    fragments[frag_idx as usize] = Some(data.to_vec());
-                    received_count += 1;
-                }
-
-                // Check if frame is complete
-                if let Some((w, h, total_size, total)) = frame_metadata {
-                    if received_count == total {
-                        // Reassemble frame
-                        let mut frame_data = Vec::with_capacity(total_size);
-                        for frag in &fragments {
-                            if let Some(data) = frag {
-                                frame_data.extend_from_slice(data);
-                            }
+                // manejar los distintos tipos de NAL units
+                let nal_type = rtp_info.payload[0] & 0x1F;
+                
+                match nal_type {
+                    1..=23 => {
+                        // Single NAL unit
+                        frame_nals.push(rtp_info.payload);
+                    }
+                    24 => {
+                        // STAP-A - multiple NAL units
+                        let nals = rtp::h264rtp_packetizer::depacketize_rtp_payload(&rtp_info.payload);
+                        frame_nals.extend(nals);
+                    }
+                    28 => {
+                        // FU-A - fragment
+                        let fu_header = rtp_info.payload[1];
+                        let start = (fu_header & 0x80) != 0;
+                        let end = (fu_header & 0x40) != 0;
+                        let nal_type = fu_header & 0x1F;
+                        
+                        if start {
+                            // Start of fragmented NAL
+                            fu_buffer.clear();
+                            let fu_indicator = rtp_info.payload[0];
+                            let nri = (fu_indicator >> 5) & 0x03;
+                            let reconstructed_header = (nri << 5) | nal_type;
+                            fu_buffer.push(reconstructed_header);
+                            fu_buffer.extend_from_slice(&rtp_info.payload[2..]);
+                        } else {
+                            // Continuation or end
+                            fu_buffer.extend_from_slice(&rtp_info.payload[2..]);
                         }
-
-                        println!("[RECEIVER] Received complete frame {} ({}x{}, {} bytes)",
-                            frame_id, w, h, frame_data.len());
-
-                        sender.send(Some(EncodedFrame {
-                            data: frame_data,
-                            dimensions: (w as usize, h as usize),
-                        })).ok();
-
-                        // Update last completed frame ID
-                        last_completed_frame_id = Some(frame_id);
-
-                        // Reset for next frame
-                        current_frame_id = None;
-                        fragments.clear();
-                        frame_metadata = None;
-                        received_count = 0;
+                        
+                        if end {
+                            // End of fragmented NAL
+                            frame_nals.push(fu_buffer.clone());
+                            fu_buffer.clear();
+                        }
                     }
+                    _ => {
+                        eprintln!("Unknown NAL type: {}", nal_type);
+                    }
+                }
+
+                // Frame completo???
+                if rtp_info.marker {
+                    let mut frame_data = Vec::new();
+                    for nal in &frame_nals {
+                        frame_data.extend_from_slice(&[0x00, 0x00, 0x01]);
+                        frame_data.extend_from_slice(nal);
+                    }
+                    
+
+                    println!("[RECEIVER] Received complete frame ({} NALs, {} bytes total)",//, encoded data: {:?}",
+                        frame_nals.len(), frame_data.len());//, frame_data);
+
+                    sender.send(Some(EncodedFrame {
+                        data: frame_data,
+                        dimensions: (1920, 1080), // vemos si es necesario, se puede negociar por SDP quizas
+                    })).ok();
+
+                    current_timestamp = None;
+                    frame_nals.clear();
                 }
             }
-            Err(e) => {
-                eprintln!("Receive error: {:?}", e);
-                // On timeout or error, if we have an incomplete frame, request keyframe
-                if current_frame_id.is_some() {
-                    println!("[RECEIVER] Timeout with incomplete frame, requesting keyframe");
-                    let keyframe_request = [0xFFu8];
-                    control_socket.send_to(&keyframe_request, sender_addr).ok();
-                    current_frame_id = None;
+            Err(_e) => {
+                // Timeout is expected due to short timeout for checking decoder messages
+                if current_timestamp.is_some() {
+                    // Only log and request keyframe if we had an incomplete frame for too long
+                    // This prevents spamming on normal timeouts
                 }
             }
         }
     }
 }
 
-pub fn decoding_loop(receiver: Receiver<Option<EncodedFrame>>, sender: SyncSender<FrameRgb8>){
+pub fn decoding_loop(
+    receiver: Receiver<Option<EncodedFrame>>, 
+    sender: SyncSender<FrameRgb8>,
+    keyframe_requester: mpsc::Sender<SendingMessages>,
+    _control_socket: UdpSocket,
+    _sender_addr: std::net::SocketAddr,
+){
     let mut decoder = decodedframeiterator::H264Decoder::new().expect("no se pudo crear el decoder");
     loop{
-        let mut encoded_option = receiver.recv().expect("no se pudo leer del channel recv->decoder");
+        let encoded_option = receiver.recv().expect("no se pudo leer del channel recv->decoder");
         match encoded_option {
             Some(encoded_frame) => {
                 match decoder.decode(&encoded_frame){
                     Ok(Some(frame)) => {sender.send(frame).expect("no se pudo usar el canal");},
-                    _ => continue,
+                    _ => {
+                        println!("[DECODER] Error decoding frame, requesting keyframe");
+                        keyframe_requester.send(SendingMessages::NewKeyframe).ok();
+                        continue;
+                    },
                 }
             }
             None => {
-                eprintln!("Encoding yielded nothing");
+                eprintln!("[DECODER] recv yielded nothing");
                 continue;
             }
         }
@@ -539,7 +462,7 @@ pub fn displaying_loop(receiver: Receiver<FrameRgb8>){
     highgui::destroy_all_windows().expect("Hubo un problema al cerrar la ventana");
 
 }
-enum SendingMessages{
+pub enum SendingMessages{
     Ok,
     NewKeyframe,
     Fin,

@@ -6,6 +6,7 @@ use crate::media_capture_n_encoding::opencvsource::OpencvSource;
 use crate::rtp;
 use crate::rtp::h264rtp_packetizer::H264RtpPacketizer;
 use crate::rtp::rtcp::Rtcp; // Import RTCP module
+use crate::ice::IceTransport; // Import ICE transport
 use std::net::TcpStream;
 use std::sync::{Arc, RwLock};
 use std::thread;
@@ -30,21 +31,21 @@ const MAX_DATA_SIZE: usize = MAX_PACKET_SIZE - HEADER_SIZE;
 
 
 pub fn main_thread_sender(
-    rtp_socket: UdpSocket,
-    rtcp_socket: UdpSocket,
-    receiver_rtp_addr: &str,
-    receiver_rtcp_addr: &str,
+    rtp_transport: IceTransport,
+    rtcp_transport: IceTransport,
     ssrc_sender: u32,
-    ssrc_receiver: u32,
+    _ssrc_receiver: u32,
 ) {
-    // Parse addresses
-    let receiver_rtp_addr: SocketAddr = receiver_rtp_addr.parse()
-        .expect("Invalid receiver RTP address");
-    let _receiver_rtcp_addr: SocketAddr = receiver_rtcp_addr.parse()
-        .expect("Invalid receiver RTCP address");
+    let receiver_rtp_addr = *rtp_transport.remote_addr();
     
-    println!("[SENDER] RTP: {:?} -> {}", rtp_socket.local_addr(), receiver_rtp_addr);
-    println!("[SENDER] RTCP listening on: {:?}", rtcp_socket.local_addr());
+    println!("[SENDER] RTP: {} -> {}", rtp_transport, receiver_rtp_addr);
+    println!("[SENDER] RTCP: {}", rtcp_transport);
+    
+    // Extract sockets from transports
+    let rtp_socket = rtp_transport.socket().try_clone()
+        .expect("Failed to clone RTP socket");
+    let rtcp_socket = rtcp_transport.socket().try_clone()
+        .expect("Failed to clone RTCP socket");
     
     // Create shared latest available frame buffer with RwLock
     let buffer = Arc::new(RwLock::new(None::<FrameRgb8>));
@@ -101,19 +102,21 @@ pub fn main_thread_sender(
 
 
 pub fn main_thread_receiver(
-    rtp_socket: UdpSocket,
-    rtcp_socket: UdpSocket,
-    _sender_rtp_addr: &str,
-    sender_rtcp_addr: &str,
+    rtp_transport: IceTransport,
+    rtcp_transport: IceTransport,
     ssrc_sender: u32,
     ssrc_receiver: u32,
 ) {
-    // Parse addresses
-    let sender_rtcp_addr: SocketAddr = sender_rtcp_addr.parse()
-        .expect("Invalid sender RTCP address");
+    let sender_rtcp_addr = *rtcp_transport.remote_addr();
     
-    println!("[RECEIVER] RTP receiving on: {:?}", rtp_socket.local_addr());
-    println!("[RECEIVER] RTCP: {:?} -> {}", rtcp_socket.local_addr(), sender_rtcp_addr);
+    println!("[RECEIVER] RTP: {}", rtp_transport);
+    println!("[RECEIVER] RTCP: {} -> {}", rtcp_transport, sender_rtcp_addr);
+    
+    // Extract sockets from transports
+    let rtp_socket = rtp_transport.socket().try_clone()
+        .expect("Failed to clone RTP socket");
+    let rtcp_socket = rtcp_transport.socket().try_clone()
+        .expect("Failed to clone RTCP socket");
     
     // Request initial keyframe immediately upon starting
     println!("[RECEIVER] Requesting initial keyframe from sender");

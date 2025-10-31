@@ -1,4 +1,5 @@
 use roomrtc::media_capture_n_encoding::videopipeline::{main_thread_sender, main_thread_receiver};
+use roomrtc::ice::{IceTransport, Component};
 use std::thread;
 use std::net::UdpSocket;
 
@@ -19,24 +20,41 @@ fn main() {
     let rtcp_socket = UdpSocket::bind("192.168.10.91:8083")
         .expect("Failed to bind RTCP socket");
     
-    // Clone sockets for use in sender thread
-    let rtp_socket_sender = rtp_socket.try_clone()
-        .expect("Failed to clone RTP socket for sender");
-    let rtcp_socket_sender = rtcp_socket.try_clone()
-        .expect("Failed to clone RTCP socket for sender");
-    
     println!("[PEER B] Sockets bound - RTP: 8082, RTCP: 8083");
     
-    // Sending thread: Uses B's RTP (8082) and RTCP (8083) ports
-    // Sends RTP to A's RTP port (8080), receives PLI on B's RTCP port (8083)
+    // Create IceTransport structures for sending
+    let rtp_transport_send = IceTransport::new(
+        rtp_socket.try_clone().expect("Failed to clone RTP socket"),
+        Component::RTP,
+        "192.168.10.108:8080".parse().expect("Invalid remote RTP address"),
+    );
+    
+    let rtcp_transport_send = IceTransport::new(
+        rtcp_socket.try_clone().expect("Failed to clone RTCP socket"),
+        Component::RTCP,
+        "192.168.10.108:8081".parse().expect("Invalid remote RTCP address"),
+    );
+    
+    // Create IceTransport structures for receiving
+    let rtp_transport_recv = IceTransport::new(
+        rtp_socket,
+        Component::RTP,
+        "192.168.10.108:8080".parse().expect("Invalid remote RTP address"),
+    );
+    
+    let rtcp_transport_recv = IceTransport::new(
+        rtcp_socket,
+        Component::RTCP,
+        "192.168.10.108:8081".parse().expect("Invalid remote RTCP address"),
+    );
+    
+    // Sending thread
     let sender_handle = thread::spawn(move || {
         main_thread_sender(
-            rtp_socket_sender,           // local RTP socket
-            rtcp_socket_sender,          // local RTCP socket
-            "192.168.10.108:8080",      // receiver RTP address (A's RTP)
-            "192.168.10.108:8081",      // receiver RTCP address (A's RTCP)
-            ssrc_b,                      // our SSRC
-            ssrc_a,                      // receiver's SSRC
+            rtp_transport_send,
+            rtcp_transport_send,
+            ssrc_b,
+            ssrc_a,
         );
     });
     
@@ -44,18 +62,14 @@ fn main() {
     let ssrc_a: u32 = 0x12345678;
     let ssrc_b: u32 = 0x87654321;
     
-    // Receiving thread: Uses B's RTP (8082) and RTCP (8083) ports
-    // Receives RTP from A's RTP port (8080), sends PLI to A's RTCP port (8081)
+    // Receiving thread runs on main thread
     main_thread_receiver(
-        rtp_socket,                      // local RTP socket
-        rtcp_socket,                     // local RTCP socket
-        "192.168.10.108:8080",          // sender RTP address (A's RTP)
-        "192.168.10.108:8081",          // sender RTCP address (A's RTCP - where PLI goes)
-        ssrc_a,                          // sender's SSRC
-        ssrc_b,                          // our SSRC
+        rtp_transport_recv,
+        rtcp_transport_recv,
+        ssrc_a,
+        ssrc_b,
     );
     
-    
-    // Wait for both threads (they run forever)
+    // Wait for sender thread (receiver runs on main)
     sender_handle.join().ok();
 }

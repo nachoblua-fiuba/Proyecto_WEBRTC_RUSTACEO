@@ -30,8 +30,8 @@ const MAX_DATA_SIZE: usize = MAX_PACKET_SIZE - HEADER_SIZE;
 
 
 pub fn main_thread_sender(
-    local_rtp_addr: &str,
-    local_rtcp_addr: &str,
+    rtp_socket: UdpSocket,
+    rtcp_socket: UdpSocket,
     receiver_rtp_addr: &str,
     receiver_rtcp_addr: &str,
     ssrc_sender: u32,
@@ -40,19 +40,11 @@ pub fn main_thread_sender(
     // Parse addresses
     let receiver_rtp_addr: SocketAddr = receiver_rtp_addr.parse()
         .expect("Invalid receiver RTP address");
-    let receiver_rtcp_addr: SocketAddr = receiver_rtcp_addr.parse()
+    let _receiver_rtcp_addr: SocketAddr = receiver_rtcp_addr.parse()
         .expect("Invalid receiver RTCP address");
     
-    // Create RTP sending socket
-    let send_socket = UdpSocket::bind(local_rtp_addr)
-        .expect("Failed to bind RTP sending socket");
-    
-    // Create RTCP socket for receiving PLI requests
-    let rtcp_socket = UdpSocket::bind(local_rtcp_addr)
-        .expect("Failed to bind RTCP receiving socket");
-    
-    println!("[SENDER] RTP: {} -> {}", local_rtp_addr, receiver_rtp_addr);
-    println!("[SENDER] RTCP listening on: {}", local_rtcp_addr);
+    println!("[SENDER] RTP: {:?} -> {}", rtp_socket.local_addr(), receiver_rtp_addr);
+    println!("[SENDER] RTCP listening on: {:?}", rtcp_socket.local_addr());
     
     // Create shared latest available frame buffer with RwLock
     let buffer = Arc::new(RwLock::new(None::<FrameRgb8>));
@@ -96,7 +88,7 @@ pub fn main_thread_sender(
     let sending_handle = thread::Builder::new()
         .name("sending-thread".to_string())
         .spawn(move || {
-            sending_loop(rx, ready_tx, send_socket, receiver_rtp_addr);
+            sending_loop(rx, ready_tx, rtp_socket, receiver_rtp_addr);
         })
         .expect("Failed to spawn sending thread");
     
@@ -109,9 +101,9 @@ pub fn main_thread_sender(
 
 
 pub fn main_thread_receiver(
-    local_rtp_addr: &str,
-    local_rtcp_addr: &str,
-    sender_rtp_addr: &str,
+    rtp_socket: UdpSocket,
+    rtcp_socket: UdpSocket,
+    _sender_rtp_addr: &str,
     sender_rtcp_addr: &str,
     ssrc_sender: u32,
     ssrc_receiver: u32,
@@ -120,22 +112,18 @@ pub fn main_thread_receiver(
     let sender_rtcp_addr: SocketAddr = sender_rtcp_addr.parse()
         .expect("Invalid sender RTCP address");
     
-    // Create RTP receiving socket
-    let receive_socket = UdpSocket::bind(local_rtp_addr)
-        .expect("Failed to bind RTP receiving socket");
-    
-    // Create RTCP socket for sending PLI requests
-    let rtcp_send_socket = UdpSocket::bind(local_rtcp_addr)
-        .expect("Failed to bind RTCP sending socket");
-    
-    println!("[RECEIVER] RTP receiving on: {}", local_rtp_addr);
-    println!("[RECEIVER] RTCP: {} -> {}", local_rtcp_addr, sender_rtcp_addr);
+    println!("[RECEIVER] RTP receiving on: {:?}", rtp_socket.local_addr());
+    println!("[RECEIVER] RTCP: {:?} -> {}", rtcp_socket.local_addr(), sender_rtcp_addr);
     
     // Request initial keyframe immediately upon starting
     println!("[RECEIVER] Requesting initial keyframe from sender");
     let pli_packet = Rtcp::nuevo_pli(ssrc_receiver, ssrc_sender);
-    rtcp_send_socket.send_to(&pli_packet.a_bytes(), sender_rtcp_addr)
+    rtcp_socket.send_to(&pli_packet.a_bytes(), sender_rtcp_addr)
         .expect("Failed to send initial PLI request");
+    
+    // Clone socket for RTCP sender thread
+    let rtcp_socket_clone = rtcp_socket.try_clone()
+        .expect("Failed to clone RTCP socket");
     
     // Create channels
     let (tx, rx) = mpsc::sync_channel(0);
@@ -144,12 +132,12 @@ pub fn main_thread_receiver(
     
     // Create RTCP sender thread (sends PLI to sender)
     let rtcp_sender_handle = thread::spawn(move || {
-        rtcp_sender_loop(rtcp_send_socket, pli_request_rx, sender_rtcp_addr, ssrc_receiver, ssrc_sender);
+        rtcp_sender_loop(rtcp_socket_clone, pli_request_rx, sender_rtcp_addr, ssrc_receiver, ssrc_sender);
     });
     
     // Create receiving thread
     let receiving_handle = thread::spawn(move || {
-        receiving_loop(receive_socket, tx);
+        receiving_loop(rtp_socket, tx);
     });
     
     // Create decoding thread

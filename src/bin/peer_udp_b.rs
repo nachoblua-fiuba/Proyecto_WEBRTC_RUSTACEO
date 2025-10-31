@@ -9,13 +9,13 @@ fn main() {
     let ssrc_b: u32 = 0x87654321; // SSRC for Peer B's stream
     
     // Sending thread: Send from port 8083 to peer A at 8084
-    // RTCP listening on 8088
+    // RTCP listening on 8088 (receives PLI from A's receiver on 8085)
     let sender_handle = thread::spawn(move || {
         main_thread_sender(
             "192.168.10.91:8083",       // local RTP address
-            "192.168.10.91:8088",       // local RTCP address
-            "192.168.10.108:8084",      // receiver RTP address
-            "192.168.10.108:8085",      // receiver RTCP address
+            "192.168.10.91:8088",       // local RTCP address (where B listens for PLI)
+            "192.168.10.108:8084",      // receiver RTP address (A's receiver RTP)
+            "192.168.10.108:8085",      // receiver RTCP address (A's receiver RTCP - unused by sender)
             ssrc_b,                      // our SSRC
             ssrc_a,                      // receiver's SSRC
         );
@@ -26,11 +26,12 @@ fn main() {
     let ssrc_b: u32 = 0x87654321;
     
     // Receiving thread: Receive on port 8082, RTCP on 8086, peer A sends from 8081
+    // Send PLI to A's sender RTCP port (8087)
     main_thread_receiver(
         "192.168.10.91:8082",           // local RTP address
-        "192.168.10.91:8086",           // local RTCP address
-        "192.168.10.108:8081",          // sender RTP address
-        "192.168.10.108:8087",          // sender RTCP address
+        "192.168.10.91:8086",           // local RTCP address (where B sends RTCP from)
+        "192.168.10.108:8081",          // sender RTP address (A's sender RTP)
+        "192.168.10.108:8087",          // sender RTCP address (A's sender RTCP - where PLI goes)
         ssrc_a,                          // sender's SSRC
         ssrc_b,                          // our SSRC
     );

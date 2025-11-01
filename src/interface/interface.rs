@@ -1,14 +1,12 @@
-use crate::ice::{self, Component, IceAgent, IceTransport};
+use crate::ice::{Component, IceAgent};
 use crate::media_capture_n_encoding::{framergb8::FrameRgb8, videopipeline};
 use crate::peer::errors::PeerError;
 use crate::peer::identity::Identity;
 use crate::peer::peer::Peer;
 use crate::peer::signaling::Signaling;
 use crate::peer::transport::TcpTransport;
-use crate::rtp::rtcp;
 use eframe::egui;
-use std::fmt::format;
-use std::net::{TcpStream, UdpSocket};
+use std::net::TcpStream;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
@@ -87,9 +85,6 @@ impl ChatApp {
 
         let ssrc_a: u32 = 0x12345678; // SSRC for Peer A's stream
         let ssrc_b: u32 = 0x87654321; // SSRC for Peer B's stream
-
-        let rtp_transport_clone = rtp_transport.clone();
-        let rtcp_transport_clone = rtcp_transport.clone();
 
         {
             let rtp_send = rtp_transport.clone();

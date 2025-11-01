@@ -166,7 +166,7 @@ impl ChatApp {
 
 
             //Iniciar llamada
-            if ui.button("🟢 Iniciar llamada (ser peer_a)").clicked() {
+            if ui.button("Iniciar llamada").clicked() {
                 let (tx, rx) = mpsc::channel();
                 self.frame_receiver = Some(rx);
                 self.texture = None;

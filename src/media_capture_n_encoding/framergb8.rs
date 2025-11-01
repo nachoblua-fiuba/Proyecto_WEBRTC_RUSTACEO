@@ -76,5 +76,18 @@ impl FrameRgb8 {
         highgui::imshow(window_name, &mat_bgr)?;
         Ok(())
     }
+
+    pub fn render_egui(&self) -> eframe::egui::ColorImage {
+        let pixels: Vec<eframe::egui::Color32> = self
+            .data
+            .chunks_exact(3)
+            .map(|rgb| eframe::egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]))
+            .collect();
+
+        eframe::egui::ColorImage {
+            size: [self.width, self.height],
+            pixels,
+        }
+    }
 }
 

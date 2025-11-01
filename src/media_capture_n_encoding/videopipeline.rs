@@ -565,6 +565,74 @@ pub fn displaying_loop(receiver: Receiver<FrameRgb8>) {
         .expect("Hubo un problema al cerrar la ventana");
 }
 
+pub fn main_thread_receiver_with_ui(
+    rtp_transport: IceTransport,
+    rtcp_transport: IceTransport,
+    ssrc_sender: u32,
+    ssrc_receiver: u32,
+    ui_sender: Sender<FrameRgb8>,
+) {
+    let sender_rtcp_addr = *rtcp_transport.remote_addr();
+    
+    println!("[RECEIVER-UI] RTP: {}", rtp_transport);
+    println!("[RECEIVER-UI] RTCP: {} -> {}", rtcp_transport, sender_rtcp_addr);
+
+    let rtp_socket = rtp_transport.socket().try_clone()
+        .expect("Failed to clone RTP socket");
+    let rtcp_socket = rtcp_transport.socket().try_clone()
+        .expect("Failed to clone RTCP socket");
+
+    println!("[RECEIVER-UI] Requesting initial keyframe from sender");
+    let pli_packet = Rtcp::nuevo_pli(ssrc_receiver, ssrc_sender);
+    rtcp_socket.send_to(&pli_packet.a_bytes(), sender_rtcp_addr)
+        .expect("Failed to send initial PLI request");
+
+    let rtcp_socket_clone = rtcp_socket.try_clone()
+        .expect("Failed to clone RTCP socket");
+
+    let (tx, rx) = mpsc::sync_channel(0);
+    let (tx1, rx1) = mpsc::sync_channel(0);
+    let (pli_request_tx, pli_request_rx) = mpsc::channel::<()>();
+
+    let rtcp_sender_handle = thread::spawn(move || {
+        rtcp_sender_loop(rtcp_socket_clone, pli_request_rx, sender_rtcp_addr, ssrc_receiver, ssrc_sender);
+    });
+
+    let receiving_handle = thread::spawn(move || {
+        receiving_loop(rtp_socket, tx);
+    });
+
+    let decoding_handle = thread::spawn(move || {
+        decoding_loop(rx, tx1, pli_request_tx);
+    });
+
+    displaying_loop_ui(rx1, ui_sender);
+    
+    rtcp_sender_handle.join().ok();
+    receiving_handle.join().ok();
+    decoding_handle.join().ok();
+}
+
+
+pub fn displaying_loop_ui(receiver: Receiver<FrameRgb8>, ui_sender: Sender<FrameRgb8>) {
+    println!("[DISPLAY-UI] Starting frame display loop for UI...");
+    
+    loop {
+        match receiver.recv() {
+            Ok(frame) => {
+                // Enviar frame a la interfaz
+                if ui_sender.send(frame).is_err() {
+                    println!("[DISPLAY-UI] UI closed, stopping display loop");
+                    break;
+                }
+            }
+            Err(e) => {
+                eprintln!("[DISPLAY-UI] Error receiving frame: {:?}", e);
+                break;
+            }
+        }
+    }
+}
 
 pub enum SendingMessages {
     Ok,

@@ -47,6 +47,12 @@ impl H264Encoder {
         let encoder = encoder::Encoder::new().map_err(|e| EncodingError::CantCreateEncoder(e))?;
         Ok(Self { encoder })
     }
+
+    pub fn force_intra_frame(&mut self){
+        println!("The encoder is going to produce a new keyframe");
+        self.encoder.force_intra_frame();
+        println!("The encoder was forced to produce a new keyframe");
+    }
 }
 
 impl EncodeFrame for H264Encoder {

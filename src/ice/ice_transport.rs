@@ -27,6 +27,16 @@ impl IceTransport {
     }
 }
 
+impl Clone for IceTransport {
+    fn clone(&self) -> Self {
+        Self {
+            socket: self.socket.try_clone().expect("Failed to clone UDP socket"),
+            component: self.component,
+            remote_addr: self.remote_addr,
+        }
+    }
+}
+
 impl fmt::Display for IceTransport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.socket.local_addr() {

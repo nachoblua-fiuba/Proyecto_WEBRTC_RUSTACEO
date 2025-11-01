@@ -3,7 +3,7 @@ use crate::ice::errors::IceError;
 
 /// Enum que representa los componentes de transporte de un candidato ICE
 /// RTP para medios y RTCP para control/feedback
-#[derive(Debug, Eq, PartialEq, Hash)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
 pub enum Component {
     RTP,  // Flujo de medios
     RTCP, // Flujo de control

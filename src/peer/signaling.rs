@@ -3,6 +3,7 @@ use crate::peer::transport::Transport;
 use crate::protocol::peer_server::{ACTION_LIST_CALLS, decode_message};
 use crate::sdp::errors::ErrorSDP;
 use crate::sdp::{MediaDescription, SessionDescription};
+use crate::sdp::ssrc::Ssrc;
 
 /// Signaling parametrizado por el tipo de transporte T
 pub struct Signaling<T: Transport> {
@@ -124,6 +125,20 @@ impl<T: Transport> Signaling<T> {
             .collect();
 
         Ok(calls)
+    }
+
+    pub fn get_ssrc_sender(&self) -> Vec<Ssrc> {
+        match &self.sdp_local {
+            Some(sdp) => sdp.get_ssrcs(),
+            None => Vec::new(),
+        }
+    }
+
+    pub fn get_ssrc_receiver(&self) -> Vec<Ssrc> {
+        match &self.sdp_remote {
+            Some(sdp) => sdp.get_ssrcs(),
+            None => Vec::new(),
+        }
     }
 
     pub fn set_remote_sdp(&mut self, sdp: SessionDescription) {

@@ -5,6 +5,7 @@ use crate::sdp::utils::{
     generar_sesion_respuesta, validar_media_compatible, validar_numero_medios,
 };
 use crate::sdp::utils::{parsear_linea, parsear_linea_origen, parsear_medio};
+use crate::sdp::ssrc::Ssrc;
 
 #[derive(Debug, PartialEq)]
 pub struct SessionDescription {
@@ -163,6 +164,8 @@ impl SessionDescription {
             return format!("a={}", dir);
         } else if let Some(c) = attr.candidate() {
             return format!("a={}", c);
+        } else if let Some((id, attribute, value)) = attr.ssrc() {
+            return format!("a=ssrc:{} {}:{}", id, attribute, value);
         } else if let Some((key, value)) = attr.key_value() {
             if value.is_empty() {
                 return format!("a={}", key);
@@ -171,6 +174,20 @@ impl SessionDescription {
             }
         }
         String::new()
+    }
+
+    pub fn get_ssrcs(&self) -> Vec<Ssrc> {
+        let mut ssrcs = Vec::new();
+
+        for medio in &self.media_descriptions {
+            for attr in medio.atributos() {
+                if let Some((id, attribute, value)) = attr.ssrc() {
+                    ssrcs.push(Ssrc::new(id, attribute, value));
+                }
+            }
+        }
+
+        ssrcs
     }
 }
 
@@ -349,93 +366,123 @@ mod tests {
     }
 
     #[test]
-    fn test_generate_answer_completo() -> Result<(), ErrorSDP> {
-        // SDP propio (respuesta) con varios formatos y candidates
-        let self_sdp = SessionDescription::parsear_cadena(
-            "v=0\r\n\
-            o=- 100 1 IN IP4 127.0.0.1\r\n\
-            s=-\r\n\
-            t=0 0\r\n\
-            m=audio 50010 RTP/AVP 0 8 101\r\n\
-            a=rtpmap:0 PCMU/8000\r\n\
-            a=rtpmap:8 PCMA/8000\r\n\
-            a=rtpmap:101 telephone-event/8000\r\n\
-            a=fmtp:101 0-16\r\n\
-            a=candidate:1 1 udp 2130706431 192.168.1.10 50010 typ host\r\n\
-            a=candidate:2 1 udp 2130706430 192.168.1.10 50012 typ host\r\n\
-            a=candidate:3 1 udp 1694498815 203.0.113.10 40000 typ srflx\r\n\
-            a=candidate:4 1 udp 1677724415 198.51.100.10 45000 typ relay\r\n\
-            a=sendrecv\r\n",
-        )?;
+fn test_generate_answer_completo() -> Result<(), ErrorSDP> {
+    // SDP propio (respuesta) con varios formatos, candidates y SSRC
+    let self_sdp = SessionDescription::parsear_cadena(
+        "v=0\r\n\
+        o=- 100 1 IN IP4 127.0.0.1\r\n\
+        s=-\r\n\
+        t=0 0\r\n\
+        m=audio 50010 RTP/AVP 0 8 101\r\n\
+        a=rtpmap:0 PCMU/8000\r\n\
+        a=rtpmap:8 PCMA/8000\r\n\
+        a=rtpmap:101 telephone-event/8000\r\n\
+        a=fmtp:101 0-16\r\n\
+        a=candidate:1 1 udp 2130706431 192.168.1.10 50010 typ host\r\n\
+        a=candidate:2 1 udp 2130706430 192.168.1.10 50012 typ host\r\n\
+        a=sendrecv\r\n\
+        a=ssrc:87654321 cname:userA@example.com\r\n\
+        a=ssrc:87654321 msid:trackA 1234\r\n",
+    )?;
+    
+    let oferta_sdp = SessionDescription::parsear_cadena(
+        "v=0\r\n\
+        o=- 1 1 IN IP4 127.0.0.1\r\n\
+        s=-\r\n\
+        t=0 0\r\n\
+        m=audio 50000 RTP/AVP 8 101 9\r\n\
+        a=rtpmap:8 PCMA/8000\r\n\
+        a=rtpmap:101 telephone-event/8000\r\n\
+        a=rtpmap:9 CN/8000\r\n\
+        a=candidate:1 1 udp 2130706431 192.168.1.20 50000 typ host\r\n\
+        a=sendrecv\r\n\
+        a=ssrc:12345678 cname:userB@example.com\r\n\
+        a=ssrc:12345678 msid:trackB 5678\r\n",
+    )?;
 
-        // Oferta SDP simulando un peer remoto
-        let oferta_sdp = SessionDescription::parsear_cadena(
-            "v=0\r\n\
-            o=- 1 1 IN IP4 127.0.0.1\r\n\
-            s=-\r\n\
-            t=0 0\r\n\
-            m=audio 50000 RTP/AVP 8 101 9\r\n\
-            a=rtpmap:8 PCMA/8000\r\n\
-            a=rtpmap:101 telephone-event/8000\r\n\
-            a=rtpmap:9 CN/8000\r\n\
-            a=candidate:1 1 udp 2130706431 192.168.1.20 50000 typ host\r\n\
-            a=candidate:2 1 udp 2130706430 192.168.1.20 50002 typ host\r\n\
-            a=sendrecv\r\n",
-        )?;
+    // Generar respuesta
+    let respuesta = self_sdp.generate_answer(&oferta_sdp)?;
 
-        // Generar respuesta
-        let respuesta = self_sdp.generate_answer(&oferta_sdp)?;
+    // --- Imprimir SDPs para depuración ---
+    println!("--- Oferta SDP ---\n{}", oferta_sdp.to_string());
+    println!("--- Nuestro SDP ---\n{}", self_sdp.to_string());
+    println!("--- Answer Generada ---\n{}", respuesta.to_string());
 
-        // --- Imprimir SDPs para depuración ---
-        println!("--- Oferta SDP ---\n{}", oferta_sdp.to_string());
-        println!("--- Nuestro SDP ---\n{}", self_sdp.to_string());
-        println!("--- Answer Generada ---\n{}", respuesta.to_string());
+    // Verificaciones básicas
+    assert_eq!(respuesta.session_id(), oferta_sdp.session_id());
+    assert_eq!(respuesta.session_version(), oferta_sdp.session_version());
 
-        // Verificaciones básicas
-        assert_eq!(respuesta.session_id(), oferta_sdp.session_id());
-        assert_eq!(respuesta.session_version(), oferta_sdp.session_version());
+    let medio = &respuesta.media_descriptions()[0];
 
-        let medio = &respuesta.media_descriptions()[0];
+    // Formatos comunes: solo 8 y 101
+    let formatos_esperados = vec![8, 101];
+    let formatos_actual: Vec<u8> = medio.formatos().to_vec();
+    assert_eq!(formatos_actual, formatos_esperados);
 
-        // Formatos comunes: solo 8 y 101
-        let formatos_esperados = vec![8, 101];
-        let formatos_actual: Vec<u8> = medio.formatos().to_vec();
-        assert_eq!(formatos_actual, formatos_esperados);
+    // --- Verificar atributos presentes ---
+    assert!(
+        medio
+            .atributos()
+            .any(|a| matches!(a, MediaAttribute::RtpMap { payload: 8, .. }))
+    );
+    assert!(
+        medio
+            .atributos()
+            .any(|a| matches!(a, MediaAttribute::RtpMap { payload: 101, .. }))
+    );
+    assert!(
+        medio
+            .atributos()
+            .any(|a| matches!(a, MediaAttribute::Candidate(_)))
+    );
+    assert!(
+        medio
+            .atributos()
+            .any(|a| matches!(a, MediaAttribute::Direction(_)))
+    );
 
-        // Verificar atributos presentes
-        assert!(
-            medio
-                .atributos()
-                .any(|a| matches!(a, MediaAttribute::RtpMap { payload: 8, .. }))
-        );
-        assert!(
-            medio
-                .atributos()
-                .any(|a| matches!(a, MediaAttribute::RtpMap { payload: 101, .. }))
-        );
-        assert!(
-            medio
-                .atributos()
-                .any(|a| matches!(a, MediaAttribute::Candidate(_)))
-        );
-        assert!(
-            medio
-                .atributos()
-                .any(|a| matches!(a, MediaAttribute::Direction(_)))
-        );
+    // --- Verificar SSRCs ---
+    let ssrcs: Vec<(u32, String, String)> = medio
+        .atributos()
+        .filter_map(|a| {
+            if let MediaAttribute::Ssrc { id, attribute, value } = a {
+                Some((*id, attribute.clone(), value.clone()))
+            } else {
+                None
+            }
+        })
+        .collect();
 
-        // Verificar atributos que no deberían estar
-        assert!(
-            !medio
-                .atributos()
-                .any(|a| matches!(a, MediaAttribute::RtpMap { payload: 0, .. }))
-        );
-        assert!(
-            !medio
-                .atributos()
-                .any(|a| matches!(a, MediaAttribute::RtpMap { payload: 9, .. }))
-        );
+    // Debe contener solo los SSRCs locales (self_sdp)
+    assert!(
+        ssrcs
+            .iter()
+            .any(|(id, attr, _)| *id == 87654321 && attr == "cname")
+    );
+    assert!(
+        ssrcs
+            .iter()
+            .any(|(id, attr, _)| *id == 87654321 && attr == "msid")
+    );
+    assert!(
+        !ssrcs
+            .iter()
+            .any(|(id, _attr, _)| *id == 12345678)
+    );
 
-        Ok(())
-    }
+    // --- Verificar atributos que NO deberían estar ---
+    assert!(
+        !medio
+            .atributos()
+            .any(|a| matches!(a, MediaAttribute::RtpMap { payload: 0, .. }))
+    );
+    assert!(
+        !medio
+            .atributos()
+            .any(|a| matches!(a, MediaAttribute::RtpMap { payload: 9, .. }))
+    );
+
+    Ok(())
+}
+
 }

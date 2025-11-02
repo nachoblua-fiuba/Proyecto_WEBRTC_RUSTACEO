@@ -30,4 +30,8 @@ impl Identity {
     pub fn get_addr(&self) -> Option<&String> {
         self.addr.as_ref()
     }
+
+    pub fn get_id(&self) -> &String {
+        &self.id
+    }
 }

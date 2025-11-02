@@ -62,6 +62,9 @@ fn main() -> Result<(), PeerError> {
         }
     }
 
+    //let ssrc_sender = peer.get_ssrc_sender(); Sender es el local (Peer B en este caso)
+    //let ssrc_receiver = peer.get_ssrc_receiver(); Receiver es el remoto (Peer A en este caso)
+
     let ssrc_a: u32 = 0x12345678; // SSRC for Peer A's stream
     let ssrc_b: u32 = 0x87654321; // SSRC for Peer B's stream
 

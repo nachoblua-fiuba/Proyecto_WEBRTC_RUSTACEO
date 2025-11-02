@@ -1,6 +1,6 @@
-# Taller de Programacion {Grupo}
+# Taller de Programacion Rustaceos
 
-## Integrantes
+## Integrantesn 
 
 ## Como usar 
 

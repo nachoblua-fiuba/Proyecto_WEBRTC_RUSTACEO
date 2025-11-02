@@ -19,9 +19,8 @@ enum AppState {
 
 pub struct ChatApp {
     state: AppState,
-    signaling_ip: String,  // dónde está corriendo el signaling_server
-    my_ip: String,         // IP que se publica en la Identity
-    my_port: String,       // puerto local que se publica (distinto para A y B)
+    signaling_ip: String,
+    my_ip: String,
     frame_receiver: Option<Receiver<FrameRgb8>>,
     texture: Option<egui::TextureHandle>,
 }
@@ -31,13 +30,11 @@ impl Default for ChatApp {
         Self {
             //Caso Peer A                               Caso Peer B
             state: AppState::Home,
-             signaling_ip: "192.168.10.119".to_string(),
-            my_ip: "192.168.10.91".to_string(),         
-            my_port: "9000".to_string(),        
+             signaling_ip: "192.168.x.x".to_string(),
+            my_ip: "192.168.x.x".to_string(),              
             frame_receiver: None,
             texture: None,
         }
-        //Levanta signaling server
     }
 }
 
@@ -66,8 +63,8 @@ impl eframe::App for ChatApp {
 
 impl ChatApp {
 
-    fn start_initial_peer(signaling_ip: String, my_ip: String, my_port: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>) -> Result<(), PeerError>{
-        let addr = format!("{my_ip}:{my_port}");
+    fn start_initial_peer(signaling_ip: String, my_ip: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>) -> Result<(), PeerError>{
+        let addr = format!("{my_ip}:9001");
         let identity = Identity::new("peer_a", "Peer A", None, Some(&addr));
         let signaling = Signaling::new();
         let mut peer: Peer<TcpTransport> = Peer::new(identity, signaling);
@@ -82,9 +79,6 @@ impl ChatApp {
         let transports = peer.receive_answer_and_connect(&mut agent)?;
 
         let (rtp_transport, rtcp_transport) = split_rtp_rtcp(transports)?;
-
-        // let ssrc_a: u32 = 0x12345678; // SSRC for Peer A's stream
-        // let ssrc_b: u32 = 0x87654321; // SSRC for Peer B's stream
 
         let ssrc_sender = peer.get_ssrc_sender()[0].id();
         let ssrc_receiver = peer.get_ssrc_receiver()[0].id();
@@ -102,8 +96,8 @@ impl ChatApp {
         Ok(())
     }
 
-    fn start_joining_peer(signaling_ip: String, my_ip: String, my_port: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>,) -> Result<(), PeerError>{
-        let addr = format!("{my_ip}:{my_port}");
+    fn start_joining_peer(signaling_ip: String, my_ip: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>,) -> Result<(), PeerError>{
+        let addr = format!("{my_ip}:9002");
         let identity = Identity::new("peer_b", "Peer B", None, Some(&addr));
         let signaling = Signaling::new();
         let mut peer: Peer<TcpTransport> = Peer::new(identity, signaling);
@@ -159,10 +153,6 @@ impl ChatApp {
             ui.label("Mi IP (la que le muestro al otro peer):");
             ui.text_edit_singleline(&mut self.my_ip);
 
-            ui.add_space(10.0);
-            ui.label("Mi puerto local (A: 9000, B: 9001):");
-            ui.text_edit_singleline(&mut self.my_port);
-
             ui.add_space(15.0);
 
 
@@ -175,11 +165,10 @@ impl ChatApp {
 
                 let signaling_ip = self.signaling_ip.clone();
                 let my_ip = self.my_ip.clone();
-                let my_port = self.my_port.clone();
 
                 thread::spawn(move || {
                     if let Err(e) =
-                        ChatApp::start_initial_peer(signaling_ip, my_ip, my_port, tx)
+                        ChatApp::start_initial_peer(signaling_ip, my_ip, tx)
                     {
                         eprintln!("[UI] error peer_a: {e}");
                     }
@@ -197,11 +186,10 @@ impl ChatApp {
 
                 let signaling_ip = self.signaling_ip.clone();
                 let my_ip = self.my_ip.clone();
-                let my_port = self.my_port.clone();
 
                 thread::spawn(move || {
                     if let Err(e) =
-                        ChatApp::start_joining_peer(signaling_ip, my_ip, my_port, tx)
+                        ChatApp::start_joining_peer(signaling_ip, my_ip, tx)
                     {
                         eprintln!("[UI] error peer_b: {e}");
                     }

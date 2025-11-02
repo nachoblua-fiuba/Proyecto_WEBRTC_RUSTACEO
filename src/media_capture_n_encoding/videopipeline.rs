@@ -515,6 +515,7 @@ pub fn decoding_loop(
     let mut decoder = decodedframeiterator::H264Decoder::new()
         .expect("no se pudo crear el decoder");
     
+    let mut contador_errores_seguidos = 0;
     loop {
         let encoded_option = receiver.recv()
             .expect("no se pudo leer del channel recv->decoder");
@@ -522,10 +523,15 @@ pub fn decoding_loop(
         match encoded_option {
             Some(encoded_frame) => {
                 match decoder.decode(&encoded_frame) {
-                    Ok(Some(frame)) => {
+                    Ok(Some(frame)) => {contador_errores_seguidos = 0;
                         sender.send(frame).expect("no se pudo usar el canal");
                     },
                     _ => {
+                        contador_errores_seguidos += 1;
+                        if contador_errores_seguidos >= 10{
+                            decoder.reset_decoder();
+                            contador_errores_seguidos = 0;
+                        }
                         println!("[DECODER] Error decoding frame, requesting keyframe via RTCP");
                         pli_requester.send(()).ok();
                         continue;

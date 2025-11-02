@@ -40,6 +40,11 @@ impl H264Decoder {
             .map_err(|e| format!("Failed to create H.264 decoder: {:?}", e))?;
         Ok(Self { decoder })
     }
+
+    pub fn reset_decoder(&mut self){
+        let new_decoder = decoder::Decoder::new().expect("No se pudo crear un nuewo decoder");
+        self.decoder = new_decoder;
+    }
 }
 
 impl DecodeFrame for H264Decoder {

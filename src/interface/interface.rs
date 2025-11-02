@@ -31,8 +31,8 @@ impl Default for ChatApp {
         Self {
             //Caso Peer A                               Caso Peer B
             state: AppState::Home,
-             signaling_ip: "192.168.1.100".to_string(),
-            my_ip: "192.168.1.50".to_string(),         
+             signaling_ip: "192.168.10.119".to_string(),
+            my_ip: "192.168.10.91".to_string(),         
             my_port: "9000".to_string(),        
             frame_receiver: None,
             texture: None,
@@ -133,11 +133,11 @@ impl ChatApp {
             let rtp_send = rtp_transport.clone();
             let rtcp_send = rtcp_transport.clone();
             thread::spawn(move || {
-                videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_receiver, ssrc_sender);
+                videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_sender, ssrc_receiver);
             });
         }
 
-        videopipeline::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_sender, ssrc_receiver, ui_tx);
+        videopipeline::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_receiver, ssrc_sender, ui_tx);
 
         Ok(())
     }

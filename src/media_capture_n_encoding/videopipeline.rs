@@ -136,7 +136,7 @@ pub fn rtcp_listener_loop(
                                     // Notify encoder to generate keyframe
                                     if let Err(e) = pli_sender.send(()) {
                                         eprintln!("[RTCP-LISTENER] Failed to send PLI notification: {}", e);
-                                        Err(MediaError::ChannelError("Failed to send PLI notification".to_string()))?;
+                                        //Err(MediaError::ChannelError("Failed to send PLI notification".to_string()))?;
                                     }
                                 } else {
                                     println!("[RTCP-LISTENER] PLI for different SSRC {:x}, ignoring", ssrc_media);
@@ -157,7 +157,7 @@ pub fn rtcp_listener_loop(
             }
             Err(e) => {
                 eprintln!("[RTCP-LISTENER] Socket error: {}", e);
-                Err(MediaError::SocketError("RTCP socket error".to_string()))?;
+                //Err(MediaError::SocketError("RTCP socket error".to_string()))?;
             }
         }
     }
@@ -191,7 +191,7 @@ pub fn rtcp_sender_loop(
                     }
                     Err(e) => {
                         eprintln!("[RTCP-SENDER] Failed to send PLI: {}", e);
-                        Err(MediaError::SocketError("Failed to send PLI through socket".to_string()))?;
+                        //Err(MediaError::SocketError("Failed to send PLI through socket".to_string()))?;
                     }
                 }
             }
@@ -500,6 +500,9 @@ pub fn main_thread_receiver_with_ui(
         .map_err(|_| MediaError::SocketError("Failed to clone RTP socket".to_string()))?;
     let rtcp_socket = rtcp_transport.socket().try_clone()
         .map_err(|_| MediaError::SocketError("Failed to clone RTCP socket".to_string()))?;
+
+    rtp_socket.set_nonblocking(false);
+    rtcp_socket.set_nonblocking(false);
 
     println!("[RECEIVER-UI] Requesting initial keyframe from sender");
     let pli_packet = Rtcp::nuevo_pli(ssrc_receiver, ssrc_sender);

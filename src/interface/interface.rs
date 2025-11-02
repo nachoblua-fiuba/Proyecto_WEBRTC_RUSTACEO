@@ -29,8 +29,8 @@ impl Default for ChatApp {
     fn default() -> Self {
         Self {
             state: AppState::Home,
-            signaling_ip: "192.168.x.x".to_string(),
-            my_ip: "192.168.x.x".to_string(),              
+            signaling_ip: "192.168.10.91".to_string(),
+            my_ip: "192.168.10.91".to_string(),              
             frame_receiver: None,
             texture: None,
         }

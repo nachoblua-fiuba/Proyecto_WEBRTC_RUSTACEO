@@ -83,18 +83,21 @@ impl ChatApp {
 
         let (rtp_transport, rtcp_transport) = split_rtp_rtcp(transports)?;
 
-        let ssrc_a: u32 = 0x12345678; // SSRC for Peer A's stream
-        let ssrc_b: u32 = 0x87654321; // SSRC for Peer B's stream
+        // let ssrc_a: u32 = 0x12345678; // SSRC for Peer A's stream
+        // let ssrc_b: u32 = 0x87654321; // SSRC for Peer B's stream
+
+        let ssrc_sender = peer.get_ssrc_sender()[0].id();
+        let ssrc_receiver = peer.get_ssrc_receiver()[0].id();
 
         {
             let rtp_send = rtp_transport.clone();
             let rtcp_send = rtcp_transport.clone();
             thread::spawn(move || {
-                videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_a, ssrc_b);
+                videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_sender, ssrc_receiver);
             });
         }
 
-        videopipeline::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_b, ssrc_a, ui_tx);
+        videopipeline::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_receiver, ssrc_sender, ui_tx);
 
         Ok(())
     }
@@ -120,18 +123,21 @@ impl ChatApp {
 
         let (rtp_transport, rtcp_transport) = split_rtp_rtcp(transports)?;
 
-        let ssrc_a: u32 = 0x12345678;
-        let ssrc_b: u32 = 0x87654321;
+        // let ssrc_a: u32 = 0x12345678;
+        // let ssrc_b: u32 = 0x87654321;
+
+        let ssrc_sender = peer.get_ssrc_sender()[0].id();
+        let ssrc_receiver = peer.get_ssrc_receiver()[0].id();
 
         {
             let rtp_send = rtp_transport.clone();
             let rtcp_send = rtcp_transport.clone();
             thread::spawn(move || {
-                videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_b, ssrc_a);
+                videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_receiver, ssrc_sender);
             });
         }
 
-        videopipeline::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_a, ssrc_b, ui_tx);
+        videopipeline::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_sender, ssrc_receiver, ui_tx);
 
         Ok(())
     }

@@ -113,8 +113,8 @@ pub fn rtcp_listener_loop(
     pli_sender: Sender<()>,
     local_ssrc: u32,
 ) -> Result<(), MediaError> {
-    socket.set_read_timeout(Some(Duration::from_millis(100)))
-        .map_err(|_| MediaError::TimeoutError("Failed to set RTCP socket timeout".to_string()))?;
+    // socket.set_read_timeout(Some(Duration::from_millis(100)))
+    //     .map_err(|_| MediaError::TimeoutError("Failed to set RTCP socket timeout".to_string()))?;
     
     println!("[RTCP-LISTENER] Started, listening for PLI requests");
     
@@ -436,8 +436,9 @@ pub fn receiving_loop(
                     frame_nals.clear();
                 }
             }
-            Err(_e) => {
-                Err(MediaError::SocketError("Socket receive error".to_string()))?;
+            Err(e) => {
+                eprintln!("[RECEIVER] Socket receive error {:?}", e);
+                //Err(MediaError::SocketError("Socket receive error".to_string()))?;
             }
         }
     }

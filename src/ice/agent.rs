@@ -7,6 +7,7 @@ use crate::ice::channel::{IceChannel, IceMessage};
 use crate::ice::check_list::CheckList;
 use crate::ice::checks::run_all_connectivity_checks;
 use crate::ice::component::Component;
+use crate::ice::credentials::IceCredentials;
 use crate::ice::errors::IceError;
 use crate::ice::gatherer::gather_host_candidates_from_interfaces;
 use crate::ice::ice_transport::IceTransport;
@@ -41,8 +42,8 @@ pub struct IceAgent {
     /// Listas de comprobación ICE, una por componente
     checklists: HashMap<u8, CheckList>,
 
-    ice_ufrag: String,
-    ice_pwd: String,
+    local_credential: IceCredentials,
+    remote_credential: Option<IceCredentials>,
 }
 
 impl IceAgent {
@@ -57,11 +58,15 @@ impl IceAgent {
             pairs: HashMap::new(),
             events,
             checklists: HashMap::new(),
-            ice_ufrag: generate_ufrag(),
-            ice_pwd: generate_pwd(),
+            local_credential: IceCredentials::new(generate_ufrag(), generate_pwd()),
+            remote_credential: None,
         };
         let _ = agent.add_check_lists();
         agent
+    }
+
+    pub fn set_remote_credential(&mut self, ufrag: String, pwd: String) {
+        self.remote_credential = Some(IceCredentials::new(ufrag, pwd));
     }
 
     /// Agrega un candidato local al HashMap y devuelve referencia
@@ -113,21 +118,22 @@ impl IceAgent {
         self.state = IceAgentState::Gathering;
         let interfaces = gather_host_candidates_from_interfaces()?;
         let mut inserted_ids = Vec::new();
-    
+
         for (ip, port, component, socket) in interfaces {
             if component.index() as u8 > self.component_count {
                 continue;
             }
-            let id = self.create_and_add_host_candidate_for_component(&ip, port, component, socket)?;
+            let id =
+                self.create_and_add_host_candidate_for_component(&ip, port, component, socket)?;
             inserted_ids.push(id.unique_id());
         }
-    
+
         if !inserted_ids.is_empty() {
             self.state = IceAgentState::Checking;
         } else {
             self.state = IceAgentState::Failed;
         }
-    
+
         Ok(inserted_ids)
     }
 
@@ -202,8 +208,21 @@ impl IceAgent {
         }
     }
 
-    pub fn get_ice_ufrag_pwd(&self) -> (&String, &String) {
-        (&self.ice_ufrag, &self.ice_pwd)
+    pub fn get_local_credential(&self) -> (&String, &String) {
+        (
+            &self.local_credential.get_ufrag(),
+            &self.local_credential.get_pwd(),
+        )
+    }
+
+    pub fn get_remote_credential(&self) -> (&String, &String) {
+        match &self.remote_credential {
+            Some(cred) => (cred.get_ufrag(), cred.get_pwd()),
+            None => {
+                static EMPTY: String = String::new();
+                (&EMPTY, &EMPTY)
+            }
+        }
     }
 
     /// Devuelve un iterador inmutable sobre los candidatos locales.

@@ -15,6 +15,7 @@ pub mod state;
 pub mod utils;
 pub mod check_controlling;
 pub mod check_controlled;
+pub mod credentials;
 
 pub use agent::IceAgent;
 pub use candidate::Candidate;
@@ -26,3 +27,4 @@ pub use errors::IceError;
 pub use ice_transport::IceTransport;
 pub use pair::CandidatePair;
 pub use state::{CandidatePairState, IceAgentState};
+pub use credentials::IceCredentials;

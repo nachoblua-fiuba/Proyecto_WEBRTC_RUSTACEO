@@ -81,7 +81,7 @@ fn parsear_cabecera_m(valor: &str) -> Result<(String, u16, String, Vec<u8>), Err
 /// Parsea todas las líneas 'a=' hasta encontrar otra 'm=' o el fin.
 fn parsear_atributos_medio(
     lineas: &mut std::iter::Peekable<std::str::Lines<'_>>,
-) -> Result<Vec<MediaAttribute>, ErrorSDP>{
+) -> Result<Vec<MediaAttribute>, ErrorSDP> {
     let mut atributos = Vec::new();
 
     while let Some(&linea) = lineas.peek() {
@@ -89,7 +89,7 @@ fn parsear_atributos_medio(
         if linea.is_empty() {
             lineas.next();
             continue;
-    }
+        }
         if linea.starts_with("m=") {
             break;
         }
@@ -123,7 +123,65 @@ fn parsear_atributo(valor_attr: &str) -> Result<MediaAttribute, ErrorSDP> {
         return Ok(MediaAttribute::Direction(valor_attr.to_string()));
     }
 
+    if valor_attr.starts_with("ssrc:") {
+        return parsear_ssrc(valor_attr);
+    }
+
     Ok(parsear_generico(valor_attr))
+}
+
+fn parsear_ssrc(valor_attr: &str) -> Result<MediaAttribute, ErrorSDP> {
+    let resto = valor_attr.strip_prefix("ssrc:").ok_or_else(|| {
+        ErrorSDP::EstructuraInvalida(format!("Falta prefijo 'ssrc:' en '{}'", valor_attr))
+    })?;
+
+    let (id, resto_atrib) = parse_id(resto)?;
+
+    let (attribute, value) = parse_attr_ssrc(resto_atrib)?;
+
+    Ok(MediaAttribute::Ssrc {
+        id,
+        attribute,
+        value,
+    })
+}
+
+fn parse_id(resto: &str) -> Result<(u32, &str), ErrorSDP> {
+    let mut partes = resto.splitn(2, ' ');
+    let id_str = partes
+        .next()
+        .ok_or_else(|| ErrorSDP::EstructuraInvalida("SSRC sin ID".into()))?;
+    let resto_atrib = partes
+        .next()
+        .ok_or_else(|| ErrorSDP::EstructuraInvalida("SSRC sin atributo".into()))?;
+
+    let id = id_str
+        .parse::<u32>()
+        .map_err(|_| ErrorSDP::NumeroInvalido(format!("ID SSRC inválido: {}", id_str)))?;
+
+    Ok((id, resto_atrib))
+}
+
+fn parse_attr_ssrc(input: &str) -> Result<(String, String), ErrorSDP> {
+    let mut kv = input.splitn(2, ':');
+    let atributo = kv
+        .next()
+        .ok_or_else(|| {
+            ErrorSDP::EstructuraInvalida(format!("Atributo SSRC mal formado: {}", input))
+        })?
+        .trim()
+        .to_string();
+
+    let valor = parse_value_ssrc(kv.next());
+
+    Ok((atributo, valor))
+}
+
+fn parse_value_ssrc(valor_opt: Option<&str>) -> String {
+    match valor_opt {
+        Some(v) => v.trim().to_string(),
+        None => String::new(),
+    }
 }
 
 /// Parsea una línea 'a=rtpmap:' y devuelve [`MediaAttribute::RtpMap`].
@@ -294,6 +352,7 @@ fn generar_media_respuesta(
     atributos.extend(atributos_payload_comunes(local, &formatos_comunes));
     atributos.extend(atributos_locales(local));
     atributos.extend(atributos_offer(remote));
+    atributos.extend(atributos_ssrc(local));
 
     MediaDescription::new(
         local.media_type().to_string(),
@@ -379,4 +438,72 @@ fn atributos_offer(medio_offer: &MediaDescription) -> Vec<MediaAttribute> {
         })
         .collect();
     attrs_oferta
+}
+
+fn atributos_ssrc(medio_local: &MediaDescription) -> Vec<MediaAttribute> {
+    medio_local
+        .atributos()
+        .filter_map(|attr| match attr {
+            MediaAttribute::Ssrc { id, attribute, value } => Some(MediaAttribute::Ssrc {
+                id: *id,
+                attribute: attribute.clone(),
+                value: value.clone(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sdp::media_attribute::MediaAttribute;
+    use crate::sdp::media_description::MediaDescription;
+    use crate::sdp::session_description::SessionDescription;
+
+    #[test]
+    fn test_generar_sesion_respuesta() {
+        // Medios locales (Peer B)
+        let medio_local = MediaDescription::new(
+            "audio".to_string(),
+            50010,
+            "RTP/AVP".to_string(),
+            vec![0, 8, 101],
+            vec![
+                MediaAttribute::Ssrc { id: 87654321, attribute: "cname".into(), value: "peerB".into() },
+                MediaAttribute::RtpMap { payload: 0, codec: "PCMU/8000".into() },
+            ],
+        ).unwrap();
+
+        // Oferta SDP (Peer A)
+        let medio_oferta = MediaDescription::new(
+            "audio".to_string(),
+            50000,
+            "RTP/AVP".to_string(),
+            vec![0, 8, 101],
+            vec![
+                MediaAttribute::Ssrc { id: 12345678, attribute: "cname".into(), value: "peerA".into() },
+                MediaAttribute::RtpMap { payload: 0, codec: "PCMU/8000".into() },
+            ],
+        ).unwrap();
+
+        let oferta = SessionDescription::nueva_oferta("1", 1, vec![medio_oferta]);
+
+        let respuesta = generar_sesion_respuesta(&[medio_local], &oferta).unwrap();
+
+        let ssrcs: Vec<_> = respuesta.media_descriptions()[0]
+            .atributos()
+            .filter_map(|a| {
+                if let MediaAttribute::Ssrc { id, attribute, .. } = a {
+                    Some((*id, attribute.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        // Solo debe contener los SSRCs de Peer B
+        assert!(ssrcs.iter().any(|(id, attr)| *id == 87654321 && attr == "cname"));
+        assert!(!ssrcs.iter().any(|(id, _)| *id == 12345678)); // Peer A SSRC NO debe aparecer
+    }
 }

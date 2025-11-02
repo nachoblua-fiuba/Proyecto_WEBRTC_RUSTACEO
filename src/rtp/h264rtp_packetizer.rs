@@ -8,7 +8,7 @@ struct RtpHeader {
     version: u8,        // Siempre 2
     padding: bool,
     extension: bool,
-    marker: bool,       // Set to true for last packet of access unit
+    marker: bool,       
     payload_type: u8,
     sequence_number: u16,
     timestamp: u32,
@@ -27,7 +27,7 @@ impl RtpHeader {
         // Byte 1: M(1), PT(7)
         header[1] = ((self.marker as u8) << 7) | (self.payload_type & 0x7F);
         
-        // Bytes 2-3: Sequence number
+        // Bytes 2-3: numero secuencia
         header[2..4].copy_from_slice(&self.sequence_number.to_be_bytes());
         
         // Bytes 4-7: Timestamp
@@ -64,9 +64,6 @@ impl H264RtpPacketizer {
 
     pub fn packetize(&mut self, encoded_data: &[u8], timestamp: u32) -> Vec<Vec<u8>> {
         let mut packets = Vec::new();
-        //println!("[PACKETIZER] THE ENCODED DATA I RECEIVED: {:?} bytes", encoded_data);
-        
-        // let nal_units: Vec<&[u8]> = openh264::nal_units(encoded_data).collect();
         let nal_units: Vec<&[u8]> = openh264::nal_units(encoded_data)
     .map(|nal| {
         
@@ -77,7 +74,7 @@ impl H264RtpPacketizer {
         }
     })
     .collect();
-        print!("[PACKETIZER] H264RtpPacketizer: Found {} NAL units\n", nal_units.len());
+        print!("[PACKETIZER] H264RtpPacketizer: encontró {} NAL units\n", nal_units.len());
         
         if nal_units.is_empty() {
             return packets;
@@ -90,7 +87,6 @@ impl H264RtpPacketizer {
             let is_last_in_frame = idx == total_nals - 1;
 
             if nal_unit.len() <= self.mtu {
-                // Small NAL unit - consider for aggregation
                 if self.enable_aggregation 
                    && nal_unit.len() <= self.aggregation_threshold 
                    && !is_last_in_frame 
@@ -124,7 +120,7 @@ impl H264RtpPacketizer {
 
         // flushear cualquier agregacion que haya quedado pendiente al final
         if !pending_aggregation.is_empty() {
-            let is_last = true; // Ultima agregacion del frame
+            let is_last = true; 
             packets.extend(self.flush_aggregation(&mut pending_aggregation, timestamp, is_last));
         }
 
@@ -155,7 +151,7 @@ impl H264RtpPacketizer {
     fn fragment_nal_unit(&mut self, nal_unit: &[u8], timestamp: u32, is_last_nal: bool) -> Vec<Vec<u8>> {
         let mut packets = Vec::new();
         
-        // NAL unit header (first byte)
+        // NAL unit header, primer byte
         let nal_header = nal_unit[0];
         let nal_type = nal_header & 0x1F;
         let nri = (nal_header >> 5) & 0x03;
@@ -163,10 +159,10 @@ impl H264RtpPacketizer {
         // FU indicator: F(1), NRI(2), Type=28(5)
         let fu_indicator = (nri << 5) | 28;
         
-        // Calculate payload size per packet (MTU - FU indicator - FU header)
+        // Calcular tamaño del payload 
         let payload_size = self.mtu - 2;
         
-        // Fragment the NAL unit (skip the original NAL header)
+        // fragmentar NAL unit
         let nal_payload = &nal_unit[1..];
         let fragments: Vec<&[u8]> = nal_payload.chunks(payload_size).collect();
         
@@ -294,10 +290,10 @@ pub fn depacketize_rtp_payload(payload: &[u8]) -> Vec<Vec<u8>> {
         // Single NAL unit (types 1-23)
         1..=23 => vec![payload.to_vec()],
         
-        // STAP-A (type 24) - aggregation
+        // STAP-A (type 24) - agregar multiple NAL units
         24 => {
             let mut nals = Vec::new();
-            let mut offset = 1; // Skip STAP-A header
+            let mut offset = 1; 
             
             while offset + 2 <= payload.len() {
                 let size = u16::from_be_bytes([payload[offset], payload[offset + 1]]) as usize;
@@ -312,9 +308,6 @@ pub fn depacketize_rtp_payload(payload: &[u8]) -> Vec<Vec<u8>> {
             }
             nals
         }
-        
-        // FU-A (type 28) - fragmentation
-        // These need to be reassembled across multiple packets, handled by caller
         28 => Vec::new(),
         
         _ => Vec::new(),

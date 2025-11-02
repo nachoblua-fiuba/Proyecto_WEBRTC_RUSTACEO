@@ -1,4 +1,4 @@
-/// Representa el encabezado (Header) de un paquete RTP básico (RFC 3550).
+/// Representa el encabezado (Header) de un paquete RTP 
 #[derive(Debug)]
 pub struct PaqueteRtp {
     pub version: u8,

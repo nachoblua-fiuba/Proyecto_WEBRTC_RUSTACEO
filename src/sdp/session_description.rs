@@ -58,7 +58,7 @@ impl SessionDescription {
 
     /// Parsea una cadena de texto SDP para llenar la estructura de datos.
     pub fn parsear_cadena(texto_sdp: &str) -> Result<Self, ErrorSDP> {
-        let mut lineas = texto_sdp.lines().peekable(); // <-- AQUÍ
+        let mut lineas = texto_sdp.lines().peekable(); 
         let mut session_info = SessionDescription {
             session_id: String::new(),
             session_version: 0,
@@ -73,7 +73,7 @@ impl SessionDescription {
             match clave {
                 "o" => parsear_linea_origen(valor, &mut session_info)?,
                 "m" => {
-                    let media_desc = parsear_medio(valor, &mut lineas)?; // <-- PASA EL MISMO ITERADOR
+                    let media_desc = parsear_medio(valor, &mut lineas)?; 
                     session_info.media_descriptions.push(media_desc);
                 }
                 _ => {}
@@ -97,7 +97,7 @@ impl SessionDescription {
         sdp
     }
 
-    /// Método que recibe otro SDP y verifica que ambos sean compatibles.
+    /// Método que recibe otro SDP y verifica que ambos sean compatibles
     pub fn validate(&self, otra: &SessionDescription) -> Result<(), ErrorSDP> {
         validar_numero_medios(self.media_descriptions(), otra.media_descriptions())?;
 
@@ -230,7 +230,7 @@ mod tests {
         let atributos: Vec<&MediaAttribute> = media.atributos().collect();
         assert_eq!(atributos.len(), 4);
 
-        // Validación de algunos atributos específicos
+        // Validación de atributos
         assert!(atributos.iter().any(
             |a| matches!(a, MediaAttribute::RtpMap { payload: 96, codec } if codec == "VP8/90000")
         ));
@@ -307,7 +307,7 @@ mod tests {
         )?;
 
         // sesion_otra: (respuesta)
-        // // Formatos: 8 (PCMA), 101 (DTMF) y 9
+        //Formatos: 8 (PCMA), 101 (DTMF) y 9
         let sdp_respuesta = SessionDescription::parsear_cadena(
             "v=0\r\no=- 2 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n\
               m=audio 50001 RTP/AVP 8 101 9\r\n\
@@ -332,14 +332,14 @@ mod tests {
 
     #[test]
     fn test_compatibilidad_falla_por_formato() -> Result<(), ErrorSDP> {
-        // 1. SDP Oferta: Solo soporta formato '0'
+        // 1. SDP Oferta: Solo soporta formato 0
         let sdp_oferta = SessionDescription::parsear_cadena(
             "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n\
               m=audio 50000 RTP/AVP 0\r\n\
               a=rtpmap:0 PCMU/8000\r\n",
         )?;
 
-        // 2. SDP Respuesta: Solo soporta formato '8'
+        // 2. SDP Respuesta: Solo soporta formato 8
         let sdp_respuesta = SessionDescription::parsear_cadena(
             "v=0\r\no=- 2 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n\
               m=audio 50001 RTP/AVP 8\r\n\
@@ -367,7 +367,7 @@ mod tests {
 
     #[test]
 fn test_generate_answer_completo() -> Result<(), ErrorSDP> {
-    // SDP propio (respuesta) con varios formatos, candidates y SSRC
+    // SDP propio respuesta con varios formatos, candidatos y SSRC
     let self_sdp = SessionDescription::parsear_cadena(
         "v=0\r\n\
         o=- 100 1 IN IP4 127.0.0.1\r\n\
@@ -408,7 +408,7 @@ fn test_generate_answer_completo() -> Result<(), ErrorSDP> {
     println!("--- Nuestro SDP ---\n{}", self_sdp.to_string());
     println!("--- Answer Generada ---\n{}", respuesta.to_string());
 
-    // Verificaciones básicas
+    // Verificaciones basicas
     assert_eq!(respuesta.session_id(), oferta_sdp.session_id());
     assert_eq!(respuesta.session_version(), oferta_sdp.session_version());
 
@@ -419,7 +419,6 @@ fn test_generate_answer_completo() -> Result<(), ErrorSDP> {
     let formatos_actual: Vec<u8> = medio.formatos().to_vec();
     assert_eq!(formatos_actual, formatos_esperados);
 
-    // --- Verificar atributos presentes ---
     assert!(
         medio
             .atributos()
@@ -441,7 +440,7 @@ fn test_generate_answer_completo() -> Result<(), ErrorSDP> {
             .any(|a| matches!(a, MediaAttribute::Direction(_)))
     );
 
-    // --- Verificar SSRCs ---
+    // Verificar SSRCs
     let ssrcs: Vec<(u32, String, String)> = medio
         .atributos()
         .filter_map(|a| {
@@ -453,7 +452,7 @@ fn test_generate_answer_completo() -> Result<(), ErrorSDP> {
         })
         .collect();
 
-    // Debe contener solo los SSRCs locales (self_sdp)
+    // Debe contener solo los SSRCs locales
     assert!(
         ssrcs
             .iter()
@@ -470,7 +469,7 @@ fn test_generate_answer_completo() -> Result<(), ErrorSDP> {
             .any(|(id, _attr, _)| *id == 12345678)
     );
 
-    // --- Verificar atributos que NO deberían estar ---
+    // Verificar atributos que no deberían estar 
     assert!(
         !medio
             .atributos()

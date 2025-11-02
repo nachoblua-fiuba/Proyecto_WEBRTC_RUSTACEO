@@ -17,11 +17,11 @@ use crate::ice::ice_transport::IceTransport;
 /// Crea un IceAgent para un peer de videollamada.
 ///
 /// # Parámetros
-/// - `controlling`: true si el peer será host, false si será joiner
-/// - `component_count`: número de componentes (ej. RTP/RTCP = 2)
+/// - controlling: true si el peer será host, false si será joiner
+/// - component_count: número de componentes (ej. RTP/RTCP = 2)
 ///
 /// # Retorna
-/// - `IceAgent` inicializado con candidatos locales y checklists
+/// - IceAgent inicializado con candidatos locales y checklists
 ///
 /// # Notas
 /// - Se encarga de crear IceChannel interno
@@ -36,8 +36,8 @@ pub fn create_ice_agent(controlling: bool, component_count: u8) -> Result<IceAge
 /// Agrega los candidatos remotos de un SDP a un IceAgent.
 ///
 /// # Parámetros
-/// - `agent`: IceAgent mutable
-/// - `remote_sdp`: SessionDescription del peer remoto
+/// - agent: IceAgent mutable
+/// - remote_sdp: SessionDescription del peer remoto
 ///
 /// # Retorna
 /// - Vector con los IDs de candidatos agregados

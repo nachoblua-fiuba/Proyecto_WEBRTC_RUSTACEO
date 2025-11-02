@@ -15,7 +15,7 @@ pub fn parsear_linea(linea: &str) -> Result<(&str, &str), ErrorSDP> {
     Ok((clave, valor))
 }
 
-/// Parsea la línea 'o=' (origen de sesión).
+/// Parsea la línea o= origen de sesión.
 pub fn parsear_linea_origen(
     valor: &str,
     info_sesion: &mut SessionDescription,
@@ -40,18 +40,18 @@ pub fn parsear_linea_origen(
     Ok(())
 }
 
-/// Parsea una línea 'm=' y sus atributos asociados 'a='
+/// Parsea una línea m= y sus atributos asociados a=
 pub fn parsear_medio(
     valor: &str,
     lineas: &mut std::iter::Peekable<std::str::Lines>,
 ) -> Result<MediaDescription, ErrorSDP> {
     let (media_type, puerto, protocolo, formatos) = parsear_cabecera_m(valor)?;
-    let atributos = parsear_atributos_medio(lineas)?; // <-- YA ES PEEKABLE
+    let atributos = parsear_atributos_medio(lineas)?; 
 
     MediaDescription::new(media_type, puerto, protocolo, formatos, atributos)
 }
 
-/// Parsea la línea principal 'm=' (media line)
+/// Parsea la línea principal m= media 
 fn parsear_cabecera_m(valor: &str) -> Result<(String, u16, String, Vec<u8>), ErrorSDP> {
     let partes: Vec<&str> = valor.split_whitespace().collect();
     if partes.len() < 4 {
@@ -77,8 +77,7 @@ fn parsear_cabecera_m(valor: &str) -> Result<(String, u16, String, Vec<u8>), Err
     Ok((media_type, puerto, protocolo, formatos))
 }
 
-/// Parsea todas las líneas 'a=' hasta encontrar otra 'm=' o el fin.
-/// Parsea todas las líneas 'a=' hasta encontrar otra 'm=' o el fin.
+/// Parsea todas las líneas a= hasta encontrar otra m= o el fin.
 fn parsear_atributos_medio(
     lineas: &mut std::iter::Peekable<std::str::Lines<'_>>,
 ) -> Result<Vec<MediaAttribute>, ErrorSDP> {
@@ -105,7 +104,7 @@ fn parsear_atributos_medio(
     Ok(atributos)
 }
 
-/// Parsea una sola línea 'a=' y la convierte en un [`MediaAttribute`].
+/// Parsea una sola línea a= y la convierte en un MediaAttribute
 fn parsear_atributo(valor_attr: &str) -> Result<MediaAttribute, ErrorSDP> {
     if valor_attr.starts_with("rtpmap:") {
         return parsear_rtpmap(valor_attr);
@@ -184,7 +183,7 @@ fn parse_value_ssrc(valor_opt: Option<&str>) -> String {
     }
 }
 
-/// Parsea una línea 'a=rtpmap:' y devuelve [`MediaAttribute::RtpMap`].
+/// Parsea una línea a=rtpmap y devuelve MediaAttribute::RtpMap
 fn parsear_rtpmap(valor_attr: &str) -> Result<MediaAttribute, ErrorSDP> {
     let partes: Vec<&str> = valor_attr["rtpmap:".len()..].split_whitespace().collect();
     if partes.len() == 2 {
@@ -201,7 +200,7 @@ fn parsear_rtpmap(valor_attr: &str) -> Result<MediaAttribute, ErrorSDP> {
     )))
 }
 
-/// Parsea una línea 'a=fmtp:' y devuelve [`MediaAttribute::Fmtp`].
+/// Parsea una línea a=fmtp y devuelve MediaAttribute::Fmtp
 fn parsear_fmtp(valor_attr: &str) -> Result<MediaAttribute, ErrorSDP> {
     let partes: Vec<&str> = valor_attr["fmtp:".len()..].splitn(2, ' ').collect();
     if partes.len() == 2 {
@@ -218,7 +217,7 @@ fn parsear_fmtp(valor_attr: &str) -> Result<MediaAttribute, ErrorSDP> {
     )))
 }
 
-/// Determina si el atributo representa una dirección (sendrecv, sendonly, etc.).
+/// Determina si el atributo representa una dirección (sendrecv, sendonly, etc.)
 fn es_direccion(valor_attr: &str) -> bool {
     matches!(
         valor_attr,
@@ -226,7 +225,7 @@ fn es_direccion(valor_attr: &str) -> bool {
     )
 }
 
-/// Parsea un atributo genérico 'a=clave:valor' o 'a=clave'.
+/// Parsea un atributo genérico a=clave:valor o a=clave
 fn parsear_generico(valor_attr: &str) -> MediaAttribute {
     let partes: Vec<&str> = valor_attr.splitn(2, ':').collect();
     let key = partes[0].to_string();
@@ -463,7 +462,7 @@ mod tests {
 
     #[test]
     fn test_generar_sesion_respuesta() {
-        // Medios locales (Peer B)
+        // Medios locales Peer B
         let medio_local = MediaDescription::new(
             "audio".to_string(),
             50010,
@@ -475,7 +474,7 @@ mod tests {
             ],
         ).unwrap();
 
-        // Oferta SDP (Peer A)
+        // Oferta SDP Peer A
         let medio_oferta = MediaDescription::new(
             "audio".to_string(),
             50000,

@@ -1,4 +1,4 @@
-/// Errores posibles al procesar paquetes RTCP
+/// Errores paquetes RTCP
 #[derive(Debug, Clone, PartialEq)]
 pub enum RtcpError {
     BufferCorto,
@@ -26,17 +26,13 @@ pub enum RtcpPacketType {
 /// Representa un paquete RTCP que puede ser BYE o PLI
 #[derive(Debug)]
 pub struct Rtcp {
-    pub version: u8,      // Siempre 2
-    pub padding: bool,    // Bit de padding
-    pub count: u8,        // Para BYE: número de SSRC; Para PLI (FMT): siempre 1
-    pub tipo_paquete: u8, // 203 (BYE) o 206 (PSFB)
-    pub length: u16,      // Longitud del paquete en palabras de 32 bits - 1
-    pub ssrc_emisor: u32, // SSRC del peer que envía el paquete
-    
-    // Campos específicos de BYE
+    pub version: u8,      
+    pub padding: bool,    
+    pub count: u8,        // Para BYE: número de SSRC, Para PLI (FMT): siempre 1
+    pub tipo_paquete: u8, // 203 o 206
+    pub length: u16,     
+    pub ssrc_emisor: u32, 
     pub razon: Option<String>, // Mensaje de finalización opcional (solo BYE)
-    
-    // Campos específicos de PLI
     pub ssrc_media: Option<u32>, // SSRC de la fuente de media (solo PLI)
 }
 
@@ -67,8 +63,7 @@ impl Rtcp {
         }
     }
 
-    /// Crea un nuevo paquete PLI (Picture Loss Indication).
-    /// PLI es un mensaje PSFB (PT=206) con FMT=1
+    /// Crea un nuevo paquete PLI (Picture Loss Indication). PSFB (PT=206) con FMT=1
     /// Estructura: 12 bytes fijos
     /// - Header común RTCP (4 bytes)
     /// - SSRC del emisor (4 bytes) - quien solicita el keyframe
@@ -106,20 +101,17 @@ impl Rtcp {
 
         match self.tipo_paquete {
             203 => {
-                // BYE: agregar razón si existe
                 if let Some(razon) = &self.razon {
                     let bytes_razon = razon.as_bytes();
                     buffer.push(bytes_razon.len() as u8); 
                     buffer.extend_from_slice(bytes_razon);
                     
-                    // Padding a múltiplo de 4 bytes
                     while buffer.len() % 4 != 0 {
                         buffer.push(0);
                     }
                 }
             }
             206 => {
-                // PLI: agregar SSRC de media
                 if let Some(ssrc_media) = self.ssrc_media {
                     buffer.extend_from_slice(&ssrc_media.to_be_bytes());
                 }
@@ -148,7 +140,6 @@ impl Rtcp {
 
         match tipo_paquete {
             203 => {
-                // Parsear BYE
                 let mut offset = 8;
                 if offset < buffer.len() {
                     let razon_len_byte = buffer[offset] as usize;
@@ -160,7 +151,6 @@ impl Rtcp {
                 }
             }
             206 => {
-                // Parsear PLI (PSFB con FMT=1)
                 if count == 1 && buffer.len() >= 12 {
                     ssrc_media = Some(u32::from_be_bytes([
                         buffer[8], buffer[9], buffer[10], buffer[11]
@@ -168,7 +158,6 @@ impl Rtcp {
                 }
             }
             _ => {
-                // Tipo de paquete no soportado
                 return Err(RtcpError::TipoIncorrecto);
             }
         }

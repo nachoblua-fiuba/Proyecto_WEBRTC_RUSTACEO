@@ -28,9 +28,8 @@ pub struct ChatApp {
 impl Default for ChatApp {
     fn default() -> Self {
         Self {
-            //Caso Peer A                               Caso Peer B
             state: AppState::Home,
-             signaling_ip: "192.168.x.x".to_string(),
+            signaling_ip: "192.168.x.x".to_string(),
             my_ip: "192.168.x.x".to_string(),              
             frame_receiver: None,
             texture: None,
@@ -139,18 +138,14 @@ impl ChatApp {
     fn show_home_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
          ui.vertical_centered(|ui| {
             ui.add_space(40.0);
-            ui.heading("Chat Rustáceo P2P");
+            ui.heading("Chat Rustaceo P2P");
             ui.add_space(15.0);
 
-            ui.label("1) Corré el signaling_server");
-            ui.label("2) Elegí si querés INICIAR o UNIRTE");
-            ui.add_space(20.0);
-
-            ui.label("IP del signaling_server (sin puerto):");
+            ui.label("Introduce la IP del signaling_server:");
             ui.text_edit_singleline(&mut self.signaling_ip);
 
             ui.add_space(10.0);
-            ui.label("Mi IP (la que le muestro al otro peer):");
+            ui.label("Introduce tu IP:");
             ui.text_edit_singleline(&mut self.my_ip);
 
             ui.add_space(15.0);

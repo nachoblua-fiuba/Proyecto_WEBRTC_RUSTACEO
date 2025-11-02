@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::media_capture_n_encoding::{frameiterator::FrameIterator, framergb8::{FrameRgb8, GenerateFrameRgb8}};
+use crate::media_capture_n_encoding::{framergb8::{FrameRgb8, GenerateFrameRgb8}};
 
 pub struct EncodedFrame {
     pub data: Vec<u8>,

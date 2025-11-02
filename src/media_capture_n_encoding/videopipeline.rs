@@ -6,7 +6,8 @@ use crate::media_capture_n_encoding::opencvsource::OpencvSource;
 use crate::rtp;
 use crate::rtp::h264rtp_packetizer::H264RtpPacketizer;
 use crate::rtp::rtcp::Rtcp; // Import RTCP module
-use crate::ice::IceTransport; // Import ICE transport
+use crate::ice::IceTransport; use std::f32::consts::E;
+// Import ICE transport
 use std::net::TcpStream;
 use std::sync::{Arc, RwLock};
 use std::thread;
@@ -25,17 +26,19 @@ use std::io::{BufReader, Read, BufRead};
 use std::net::UdpSocket;
 use std::time::Duration;
 
+use crate::media_capture_n_encoding::mediaerror::MediaError;
+
 const MAX_PACKET_SIZE: usize = 1400;
 const HEADER_SIZE: usize = 20;
 const MAX_DATA_SIZE: usize = MAX_PACKET_SIZE - HEADER_SIZE;
 
 
-pub fn main_thread_sender(
+pub fn main_thread_sender (
     rtp_transport: IceTransport,
     rtcp_transport: IceTransport,
     ssrc_sender: u32,
     _ssrc_receiver: u32,
-) {
+) -> Result<(),MediaError> {
     let receiver_rtp_addr = *rtp_transport.remote_addr();
     
     println!("[SENDER] RTP: {} -> {}", rtp_transport, receiver_rtp_addr);
@@ -43,9 +46,9 @@ pub fn main_thread_sender(
     
     // Extract sockets from transports
     let rtp_socket = rtp_transport.socket().try_clone()
-        .expect("Failed to clone RTP socket");
+        .map_err(|_| MediaError::CloningError("Failed to clone RTP socket".to_string()))?;
     let rtcp_socket = rtcp_transport.socket().try_clone()
-        .expect("Failed to clone RTCP socket");
+        .map_err(|_| MediaError::CloningError("Failed to clone RTCP socket".to_string()))?;
     
     // Create shared latest available frame buffer with RwLock
     let buffer = Arc::new(RwLock::new(None::<FrameRgb8>));
@@ -66,7 +69,7 @@ pub fn main_thread_sender(
         .spawn(move || {
             capture_loop(buffer_clone);
         })
-        .expect("Failed to spawn capture thread");
+        .map_err(|_| MediaError::SpawnError("Failed to spawn capture thread".to_string()))?;
     
     // Create RTCP listener thread (receives PLI from receiver)
     let rtcp_listener_handle = thread::Builder::new()
@@ -74,7 +77,7 @@ pub fn main_thread_sender(
         .spawn(move || {
             rtcp_listener_loop(rtcp_socket, pli_tx, ssrc_sender);
         })
-        .expect("Failed to spawn RTCP listener thread");
+        .map_err(|_| MediaError::SpawnError("Failed to spawn RTCP listener thread".to_string()))?;
     
     // Create encoding thread
     let buffer_clone = Arc::clone(&buffer);
@@ -83,7 +86,7 @@ pub fn main_thread_sender(
         .spawn(move || {
             encoding_loop(buffer_clone, tx, ready_rx, pli_rx);
         })
-        .expect("Failed to spawn encoding thread");
+        .map_err(|_| MediaError::SpawnError("Failed to spawn encoding thread".to_string()))?;
     
     // Create sending thread
     let sending_handle = thread::Builder::new()
@@ -91,70 +94,17 @@ pub fn main_thread_sender(
         .spawn(move || {
             sending_loop(rx, ready_tx, rtp_socket, receiver_rtp_addr);
         })
-        .expect("Failed to spawn sending thread");
-    
+        .map_err(|_| MediaError::SpawnError("Failed to spawn sending thread".to_string()))?;
+
     // Join threads
     capture_handle.join().ok();
     rtcp_listener_handle.join().ok();
     encoding_handle.join().ok();
     sending_handle.join().ok();
+
+    Ok(())
 }
 
-
-pub fn main_thread_receiver(
-    rtp_transport: IceTransport,
-    rtcp_transport: IceTransport,
-    ssrc_sender: u32,
-    ssrc_receiver: u32,
-) {
-    let sender_rtcp_addr = *rtcp_transport.remote_addr();
-    
-    println!("[RECEIVER] RTP: {}", rtp_transport);
-    println!("[RECEIVER] RTCP: {} -> {}", rtcp_transport, sender_rtcp_addr);
-    
-    // Extract sockets from transports
-    let rtp_socket = rtp_transport.socket().try_clone()
-        .expect("Failed to clone RTP socket");
-    let rtcp_socket = rtcp_transport.socket().try_clone()
-        .expect("Failed to clone RTCP socket");
-    
-    // Request initial keyframe immediately upon starting
-    println!("[RECEIVER] Requesting initial keyframe from sender");
-    let pli_packet = Rtcp::nuevo_pli(ssrc_receiver, ssrc_sender);
-    rtcp_socket.send_to(&pli_packet.a_bytes(), sender_rtcp_addr)
-        .expect("Failed to send initial PLI request");
-    
-    // Clone socket for RTCP sender thread
-    let rtcp_socket_clone = rtcp_socket.try_clone()
-        .expect("Failed to clone RTCP socket");
-    
-    // Create channels
-    let (tx, rx) = mpsc::sync_channel(0);
-    let (tx1, rx1) = mpsc::sync_channel(0);
-    let (pli_request_tx, pli_request_rx) = mpsc::channel::<()>();
-    
-    // Create RTCP sender thread (sends PLI to sender)
-    let rtcp_sender_handle = thread::spawn(move || {
-        rtcp_sender_loop(rtcp_socket_clone, pli_request_rx, sender_rtcp_addr, ssrc_receiver, ssrc_sender);
-    });
-    
-    // Create receiving thread
-    let receiving_handle = thread::spawn(move || {
-        receiving_loop(rtp_socket, tx);
-    });
-    
-    // Create decoding thread
-    let decoding_handle = thread::spawn(move || {
-        decoding_loop(rx, tx1, pli_request_tx);
-    });
-    
-    // Display loop runs on main thread
-    displaying_loop(rx1);
-    
-    rtcp_sender_handle.join().ok();
-    receiving_handle.join().ok();
-    decoding_handle.join().ok();
-}
 
 
 // RTCP listener thread - receives PLI requests and forwards to encoder
@@ -162,9 +112,9 @@ pub fn rtcp_listener_loop(
     socket: UdpSocket,
     pli_sender: Sender<()>,
     local_ssrc: u32,
-) {
+) -> Result<(), MediaError> {
     socket.set_read_timeout(Some(Duration::from_millis(100)))
-        .expect("Failed to set RTCP socket timeout");
+        .map_err(|_| MediaError::TimeoutError("Failed to set RTCP socket timeout".to_string()))?;
     
     println!("[RTCP-LISTENER] Started, listening for PLI requests");
     
@@ -186,7 +136,7 @@ pub fn rtcp_listener_loop(
                                     // Notify encoder to generate keyframe
                                     if let Err(e) = pli_sender.send(()) {
                                         eprintln!("[RTCP-LISTENER] Failed to send PLI notification: {}", e);
-                                        break;
+                                        Err(MediaError::ChannelError("Failed to send PLI notification".to_string()))?;
                                     }
                                 } else {
                                     println!("[RTCP-LISTENER] PLI for different SSRC {:x}, ignoring", ssrc_media);
@@ -194,21 +144,20 @@ pub fn rtcp_listener_loop(
                             }
                         } else if rtcp.es_bye() {
                             println!("[RTCP-LISTENER] Received BYE from {}", src_addr);
-                            // Could handle cleanup here
+                            // implementar BYE mas adelante
+                            continue;
                         }
                     }
                     Err(e) => {
-                        eprintln!("[RTCP-LISTENER] Failed to parse RTCP packet: {}", e);
+                        eprintln!("[RTCP-LISTENER] RTCP Parsing Error: {}", e);
+                        // se ignora un paquete RTCP malformado
+                        continue;
                     }
                 }
             }
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                // Timeout - this is normal, continue listening
-                continue;
-            }
             Err(e) => {
                 eprintln!("[RTCP-LISTENER] Socket error: {}", e);
-                break;
+                Err(MediaError::SocketError("RTCP socket error".to_string()))?;
             }
         }
     }
@@ -224,7 +173,7 @@ pub fn rtcp_sender_loop(
     remote_rtcp_addr: SocketAddr,
     local_ssrc: u32,
     remote_ssrc: u32,
-) {
+) -> Result<(), MediaError> {
     println!("[RTCP-SENDER] Started, will send PLI to {}", remote_rtcp_addr);
     
     loop {
@@ -242,31 +191,30 @@ pub fn rtcp_sender_loop(
                     }
                     Err(e) => {
                         eprintln!("[RTCP-SENDER] Failed to send PLI: {}", e);
+                        Err(MediaError::SocketError("Failed to send PLI through socket".to_string()))?;
                     }
                 }
             }
             Err(e) => {
                 eprintln!("[RTCP-SENDER] Channel error: {}", e);
-                break;
+                Err(MediaError::ChannelError("RTCP sender channel error".to_string()))?;
             }
         }
     }
-    
-    println!("[RTCP-SENDER] Thread terminated");
 }
 
 
 // Capture loop - constantly updates buffer with latest frame
-pub fn capture_loop(buffer: Arc<RwLock<Option<FrameRgb8>>>) {
+pub fn capture_loop(buffer: Arc<RwLock<Option<FrameRgb8>>>) -> Result<(), MediaError> {
     let mut source = opencvsource::OpencvSource::new(0)
-        .expect("no se pudo abrir la camara");
+        .map_err(|_| MediaError::CaptureError("No se pudo abrir la camara".to_string()))?;
     
     loop {
         let nuevo_frame = source.next_frame()
-            .expect("no se pudo conseguir un nuevo frame");
+            .map_err(|_| MediaError::CaptureError("No se pudo conseguir un nuevo frame".to_string()))?;
         
         let mut writer = buffer.write()
-            .expect("hubo un error al tratar de obtener el lock");
+            .map_err(|_| MediaError::CaptureError("Hubo un error al tratar de obtener el lock".to_string()))?;
         *writer = Some(nuevo_frame);
     }
 }
@@ -277,10 +225,10 @@ pub fn encoding_loop(
     sender: SyncSender<EncodedFrame>,
     receiver: Receiver<SendingMessages>,
     pli_receiver: Receiver<()>,
-) {
+) -> Result<(), MediaError> {
     let mut encoder = H264Encoder::new()
-        .expect("No se pudo crear el encoder");
-    
+        .map_err(|_| MediaError::EncodingError("No se pudo crear el encoder".to_string()))?;
+
     loop {
         println!("[ENCODING] Starting loop iteration");
         
@@ -291,23 +239,23 @@ pub fn encoding_loop(
                 encoder.force_intra_frame();
             }
             Err(mpsc::TryRecvError::Empty) => {
-                // No PLI pending, continue normally
+                // No PLI pendiente, continuamos normalmente
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 eprintln!("[ENCODING] PLI channel disconnected");
-                break;
+                Err(MediaError::ChannelError("PLI channel disconnected".to_string()))?;
             }
         }
         
         let encoded = {
             let reader = buffer.read()
-                .expect("no se pudo adquirir el frame actual para leer");
+                .map_err(|_| MediaError::CaptureError("no se pudo adquirir el frame actual para leer".to_string()))?;
             
             match reader.as_ref() {
                 Some(frame) => {
                     println!("[ENCODING] Encoding frame");
                     encoder.encode(frame)
-                        .expect("Failed to encode frame")
+                        .map_err(|_| MediaError::EncodingError("Failed to encode frame".to_string()))?
                 },
                 None => {
                     println!("[ENCODING] No frame available yet");
@@ -320,7 +268,7 @@ pub fn encoding_loop(
         println!("[ENCODING] Sending encoded frame to sending thread");
         if let Err(e) = sender.send(encoded) {
             eprintln!("Failed to send encoded frame: {}", e);
-            break;
+            Err(MediaError::ChannelError("Failed to send encoded frame".to_string()))?;
         }
         
         println!("[ENCODING] Waiting for response from sending thread");
@@ -331,11 +279,11 @@ pub fn encoding_loop(
             },
             Ok(SendingMessages::Fin) => {
                 println!("[ENCODING] Got Fin");
-                break;
+                break Ok(());
             }, 
             Err(_) => {
                 println!("No pude recibir de sending_loop");
-                break;
+                Err(MediaError::ChannelError("No pude recibir de sending_loop".to_string()))?;
             }
         }
     }
@@ -347,44 +295,35 @@ pub fn sending_loop(
     sender: SyncSender<SendingMessages>,
     socket: UdpSocket,
     receiver_addr: std::net::SocketAddr,
-) {
+) -> Result<(), MediaError> {
     let mut packetizer = H264RtpPacketizer::new(1400, 96);
     let mut timestamp: u32 = 0;
-    const TIMESTAMP_INCREMENT: u32 = 3000;
+    const TIMESTAMP_INCREMENTO: u32 = 3000;
 
     loop {
         println!("[SENDING] Waiting to receive encoded frame from encoding thread");
-        let encoded_result = receiver.recv();
+        let encoded_frame = receiver.recv().map_err(|_| MediaError::ChannelError("Failed to receive encoded frame".to_string()))?;
+        println!("[SENDING] Received encoded frame");
+
+        let (width, height) = encoded_frame.dimensions;
+        let data = &encoded_frame.data;
         
-        match encoded_result {
-            Ok(encoded_frame) => {
-                println!("[SENDING] Received encoded frame");
+        let rtp_packets = packetizer.packetize(data, timestamp);
+        
+        println!("[SENDER] Sending frame ({}x{}, {} bytes, {} RTP packets)",
+            width, height, data.len(), rtp_packets.len());
 
-                let (width, height) = encoded_frame.dimensions;
-                let data = &encoded_frame.data;
-                
-                let rtp_packets = packetizer.packetize(data, timestamp);
-                
-                println!("[SENDER] Sending frame ({}x{}, {} bytes, {} RTP packets)",
-                    width, height, data.len(), rtp_packets.len());
-
-                for packet in &rtp_packets {
-                    socket.send_to(packet.as_ref(), receiver_addr)
-                        .expect("Failed to send packet");
-                }
-
-                timestamp = timestamp.wrapping_add(TIMESTAMP_INCREMENT);
-                
-                println!("[SENDING] Sending Ok back to encoding thread");
-                sender.send(SendingMessages::Ok)
-                    .expect("Failed to send Ok");
-                println!("[SENDING] Ok sent");
-            }
-            Err(e) => {
-                eprintln!("Encoding failed: {:?}", e);
-                break;
-            }
+        for packet in &rtp_packets {
+            socket.send_to(packet.as_ref(), receiver_addr)
+                .map_err(|_| MediaError::SocketError("Failed to send packet".to_string()))?;
         }
+
+        timestamp = timestamp.wrapping_add(TIMESTAMP_INCREMENTO);
+        
+        println!("[SENDING] Sending Ok back to encoding thread");
+        sender.send(SendingMessages::Ok)
+            .map_err(|_| MediaError::ChannelError("Failed to send Ok".to_string()))?;
+        println!("[SENDING] Ok sent");
     }
 }
 
@@ -392,9 +331,9 @@ pub fn sending_loop(
 pub fn receiving_loop(
     socket: UdpSocket,
     sender: SyncSender<Option<EncodedFrame>>,
-) {
-    socket.set_read_timeout(Some(Duration::from_millis(100)))
-        .expect("Failed to set timeout");
+) -> Result<(), MediaError> {
+    // socket.set_read_timeout(Some(Duration::from_millis(100)))
+    //     .map_err(|_| MediaError::SocketError("Failed to set timeout".to_string()))?;
     
     let mut current_timestamp: Option<u32> = None;
     let mut frame_nals: Vec<Vec<u8>> = Vec::new();
@@ -403,7 +342,6 @@ pub fn receiving_loop(
 
     loop {
         let mut buf = [0u8; 2000];
-        
         match socket.recv_from(&mut buf) {
             Ok((size, _)) => {
                 let Some(rtp_info) = rtp::h264rtp_packetizer::parse_rtp_packet(&buf[..size]) else {
@@ -427,7 +365,7 @@ pub fn receiving_loop(
                 last_sequence = Some(rtp_info.sequence_number);
 
                 // New frame?
-                if current_timestamp.is_none() || current_timestamp.unwrap() != rtp_info.timestamp {
+                if current_timestamp.map_or(true, |ts| ts != rtp_info.timestamp) {
                     if !frame_nals.is_empty() {
                         println!("[RECEIVER] Incomplete frame discarded, moving to new frame");
                     }
@@ -499,8 +437,7 @@ pub fn receiving_loop(
                 }
             }
             Err(_e) => {
-                // Timeout is expected
-                continue;
+                Err(MediaError::SocketError("Socket receive error".to_string()))?;
             }
         }
     }
@@ -511,35 +448,34 @@ pub fn decoding_loop(
     receiver: Receiver<Option<EncodedFrame>>,
     sender: SyncSender<FrameRgb8>,
     pli_requester: Sender<()>,
-) {
+) -> Result<(), MediaError> {
     let mut decoder = decodedframeiterator::H264Decoder::new()
-        .expect("no se pudo crear el decoder");
+        .map_err(|_| MediaError::DecodingError("no se pudo crear el decoder".to_string()))?;
     
     let mut contador_errores_seguidos = 0;
     loop {
         let encoded_option = receiver.recv()
-            .expect("no se pudo leer del channel recv->decoder");
-        
+            .map_err(|_| MediaError::ChannelError("no se pudo leer del channel recv->decoder".to_string()))?;
+
         match encoded_option {
             Some(encoded_frame) => {
                 match decoder.decode(&encoded_frame) {
                     Ok(Some(frame)) => {contador_errores_seguidos = 0;
-                        sender.send(frame).expect("no se pudo usar el canal");
+                        sender.send(frame).map_err(|_| MediaError::ChannelError("no se pudo usar el canal".to_string()))?;
                     },
                     _ => {
                         contador_errores_seguidos += 1;
                         if contador_errores_seguidos >= 10{
-                            decoder.reset_decoder();
+                            decoder.reset_decoder()?;
                             contador_errores_seguidos = 0;
                         }
                         println!("[DECODER] Error decoding frame, requesting keyframe via RTCP");
-                        pli_requester.send(()).ok();
+                        pli_requester.send(()).map_err(|_| MediaError::ChannelError("no se pudo notificar al rtcp sender".to_string()))?;
                         continue;
                     },
                 }
             }
             None => {
-                eprintln!("[DECODER] recv yielded nothing");
                 continue;
             }
         }
@@ -547,54 +483,30 @@ pub fn decoding_loop(
 }
 
 
-pub fn displaying_loop(receiver: Receiver<FrameRgb8>) {
-    println!("Starting H.264 receiver with OpenCV display...");
-    
-    let window_name = "H.264 Video Stream";
-    highgui::named_window(window_name, highgui::WINDOW_AUTOSIZE)
-        .expect("god only knows");
-    
-    loop {
-        let frame = receiver.recv()
-            .expect("no se pudo sacar un frame correctamente del channel");
-        frame.display_opencv(&window_name);
-        
-        let key = highgui::wait_key(1)
-            .expect("dios sabe que paso aca");
-        if key == 27 { // ESC
-            println!("ESC pressed - stopping receiver");
-            break;
-        }
-    }
-    
-    highgui::destroy_all_windows()
-        .expect("Hubo un problema al cerrar la ventana");
-}
-
 pub fn main_thread_receiver_with_ui(
     rtp_transport: IceTransport,
     rtcp_transport: IceTransport,
     ssrc_sender: u32,
     ssrc_receiver: u32,
     ui_sender: Sender<FrameRgb8>,
-) {
+) -> Result<(), MediaError> {
     let sender_rtcp_addr = *rtcp_transport.remote_addr();
     
     println!("[RECEIVER-UI] RTP: {}", rtp_transport);
     println!("[RECEIVER-UI] RTCP: {} -> {}", rtcp_transport, sender_rtcp_addr);
 
     let rtp_socket = rtp_transport.socket().try_clone()
-        .expect("Failed to clone RTP socket");
+        .map_err(|_| MediaError::SocketError("Failed to clone RTP socket".to_string()))?;
     let rtcp_socket = rtcp_transport.socket().try_clone()
-        .expect("Failed to clone RTCP socket");
+        .map_err(|_| MediaError::SocketError("Failed to clone RTCP socket".to_string()))?;
 
     println!("[RECEIVER-UI] Requesting initial keyframe from sender");
     let pli_packet = Rtcp::nuevo_pli(ssrc_receiver, ssrc_sender);
     rtcp_socket.send_to(&pli_packet.a_bytes(), sender_rtcp_addr)
-        .expect("Failed to send initial PLI request");
+        .map_err(|_| MediaError::SocketError("Failed to send initial PLI request".to_string()))?;
 
     let rtcp_socket_clone = rtcp_socket.try_clone()
-        .expect("Failed to clone RTCP socket");
+        .map_err(|_| MediaError::SocketError("Failed to clone RTCP socket".to_string()))?;
 
     let (tx, rx) = mpsc::sync_channel(0);
     let (tx1, rx1) = mpsc::sync_channel(0);
@@ -617,6 +529,8 @@ pub fn main_thread_receiver_with_ui(
     rtcp_sender_handle.join().ok();
     receiving_handle.join().ok();
     decoding_handle.join().ok();
+
+    Ok(())
 }
 
 

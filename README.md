@@ -14,6 +14,16 @@ A continuacion se detallan los pasos para compilar y ejecutar el programa.
 ### Compilacion
 Para compilar la aplicacion debemos ejecutar el siguiente comando: `cargo build --release`.
 
+Es necesario tener el comando **nasm** en el PATH del sistema. **Nasm** otorga un boost de velocidad para tareas de encodind/decoding.
+Tambien se debe compilar con el flag `target-cpu=native` para tener un boost de velocidad para la conversion de YUV a RGB.
+
+## Crates necesarias
+- opencv
+- openh264
+- rand
+- eframe
+- egui
+
 ### Como correr
 Para ejecutar la aplicacion se debe ejecutar primero el signaling server y luego la interfaz. Para ello desde una terminal se debe
 ejecutar el siguiente comando: `cargo run --bin signaling_server`. Y en otra se debe ejecutar: `cargo run --release --bin demo_chat_ui`.

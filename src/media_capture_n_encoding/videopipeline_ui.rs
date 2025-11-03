@@ -25,7 +25,7 @@ pub fn main_thread_receiver_with_ui(
         .map_err(|_| MediaError::SocketError("Failed to clone RTCP socket".to_string()))?;
 
     let _ = rtp_socket.set_nonblocking(false);
-    let _ = rtcp_socket.set_nonblocking(false);
+    let _ = rtcp_socket.set_nonblocking(false); //BORRAR
 
     println!("[RECEIVER-UI] Requesting initial keyframe from sender");
     let pli_packet = Rtcp::nuevo_pli(ssrc_receiver, ssrc_sender);

@@ -1,4 +1,4 @@
-use roomrtc::interface::ChatApp;
+use roomrtc::ui::ChatApp;
 
 fn main() -> Result<(), eframe::Error> {
     

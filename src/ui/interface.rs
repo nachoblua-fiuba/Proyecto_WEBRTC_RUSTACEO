@@ -68,7 +68,7 @@ impl ChatApp {
         let signaling = Signaling::new();
         let mut peer: Peer<TcpTransport> = Peer::new(identity, signaling);
 
-        let stream = TcpStream::connect(&format!("{signaling_ip}:9000"))
+        let stream = TcpStream::connect(format!("{signaling_ip}:9000"))
             .map_err(|_| PeerError::ConnectionError("No se pudo conectar al servidor".into()))?;
         let transport = TcpTransport::new(stream);
         peer.connect_server(transport)?;
@@ -101,7 +101,7 @@ impl ChatApp {
         let signaling = Signaling::new();
         let mut peer: Peer<TcpTransport> = Peer::new(identity, signaling);
 
-        let stream = TcpStream::connect(&format!("{signaling_ip}:9000"))
+        let stream = TcpStream::connect(format!("{signaling_ip}:9000"))
         .map_err(|_| PeerError::ConnectionError("No se pudo conectar al servidor".into()))?;
 
         let transport = TcpTransport::new(stream);
@@ -115,9 +115,6 @@ impl ChatApp {
         let transports = peer.join_videocall(call_id)?;
 
         let (rtp_transport, rtcp_transport) = split_rtp_rtcp(transports)?;
-
-        // let ssrc_a: u32 = 0x12345678;
-        // let ssrc_b: u32 = 0x87654321;
 
         let ssrc_sender = peer.get_ssrc_sender()[0].id();
         let ssrc_receiver = peer.get_ssrc_receiver()[0].id();
@@ -138,10 +135,10 @@ impl ChatApp {
     fn show_home_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
          ui.vertical_centered(|ui| {
             ui.add_space(40.0);
-            ui.heading("Chat Rustaceo P2P");
+            ui.heading("Chat Rustaceo");
             ui.add_space(15.0);
 
-            ui.label("Introduce la IP del signaling_server:");
+            ui.label("Introduce la IP del Signaling Server:");
             ui.text_edit_singleline(&mut self.signaling_ip);
 
             ui.add_space(10.0);

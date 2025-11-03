@@ -8,4 +8,4 @@ pub mod signaling_mock;
 pub mod media_capture_n_encoding;
 pub mod ice;
 pub mod rtp;
-pub mod interface;
+pub mod ui;

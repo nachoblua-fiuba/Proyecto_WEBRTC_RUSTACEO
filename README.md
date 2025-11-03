@@ -36,7 +36,7 @@ server con la IP de la computadora donde se levanto este, luego en donde pide la
 que se este utilizando. Una vez realizado los pasos previos, en una computadora presionar iniciar llamada y en la otra unirse a llamada.
 
 ## Como testear
-
+Se debe ejecutar `cargo test`
 ## Links utiles
 
 Link al drive: https://drive.google.com/drive/folders/1by-SlAC0BJQCaNbZXL_gma3HFaXrwbnl?usp=sharing

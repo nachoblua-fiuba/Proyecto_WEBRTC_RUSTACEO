@@ -304,7 +304,7 @@ mod tests {
         assert!(rtcp_deserializado.es_bye());
     }
 }
-
+#[cfg(test)]
 mod deserialization_tests {
     use super::*;
 

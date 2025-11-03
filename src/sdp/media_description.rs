@@ -123,7 +123,7 @@ impl MediaDescription {
     where
         F: FnMut(&MediaAttribute) -> bool,
     {
-        self.atributos.iter().position(|a| pred(a))
+        self.atributos.iter().position(pred)
     }
 
     /// Agrega una línea de candidato al final (no reemplaza).

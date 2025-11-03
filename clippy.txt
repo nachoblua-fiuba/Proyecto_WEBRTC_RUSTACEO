@@ -1,0 +1,570 @@
+    Checking roomrtc v0.1.0 (/home/ulises/Desktop/roomRTC/25C2-rustaceos)
+warning: unreachable statement
+   --> src/media_capture_n_encoding/videopipeline.rs:152:5
+    |
+108 | /     loop {
+109 | |         let mut buf = [0u8; 1500];
+110 | |         
+111 | |         match socket.recv_from(&mut buf) {
+...   |
+150 | |     }
+    | |_____- any code following this expression is unreachable
+151 |       
+152 |       println!("[RTCP-LISTENER] Thread terminated");
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unreachable statement
+    |
+    = note: `#[warn(unreachable_code)]` on by default
+    = note: this warning originates in the macro `println` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: variable does not need to be mutable
+   --> src/sdp/media_description.rs:122:29
+    |
+122 |     fn find_index<F>(&self, mut pred: F) -> Option<usize>
+    |                             ----^^^^
+    |                             |
+    |                             help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` on by default
+
+warning: using `write!()` with a format string that ends in a single newline
+  --> src/peer/errors.rs:34:49
+   |
+34 |             PeerError::TransportNotConnected => write!(f, "Error: Transport not connected\n"),
+   |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#write_with_newline
+   = note: `#[warn(clippy::write_with_newline)]` on by default
+help: use `writeln!` instead
+   |
+34 -             PeerError::TransportNotConnected => write!(f, "Error: Transport not connected\n"),
+34 +             PeerError::TransportNotConnected => writeln!(f, "Error: Transport not connected"),
+   |
+
+warning: module has the same name as its containing module
+ --> src/peer/mod.rs:4:1
+  |
+4 | pub mod peer;
+  | ^^^^^^^^^^^^^
+  |
+  = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#module_inception
+  = note: `#[warn(clippy::module_inception)]` on by default
+
+warning: redundant closure
+  --> src/peer/peer.rs:75:32
+   |
+75 |         self.send_call_request(|addr| make_guest_view_calls_message(addr))
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: replace the closure with the function itself: `make_guest_view_calls_message`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#redundant_closure
+   = note: `#[warn(clippy::redundant_closure)]` on by default
+
+warning: this `if` statement can be collapsed
+   --> src/peer/peer.rs:155:9
+    |
+155 | /         if self.signaling.has_remote_sdp() {
+156 | |             if let Err(e) = self.signaling.validate_remote_sdp() {
+157 | |                 self.signaling.clear_remote_sdp();
+158 | |                 return Err(e);
+159 | |             }
+160 | |         }
+    | |_________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#collapsible_if
+    = note: `#[warn(clippy::collapsible_if)]` on by default
+help: collapse nested if block
+    |
+155 ~         if self.signaling.has_remote_sdp()
+156 ~             && let Err(e) = self.signaling.validate_remote_sdp() {
+157 |                 self.signaling.clear_remote_sdp();
+158 |                 return Err(e);
+159 ~             }
+    |
+
+warning: you should consider adding a `Default` implementation for `Signaling<T>`
+  --> src/peer/signaling.rs:16:5
+   |
+16 | /     pub fn new() -> Self {
+17 | |         Signaling {
+18 | |             sdp_local: None,
+19 | |             sdp_remote: None,
+...  |
+22 | |     }
+   | |_____^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#new_without_default
+   = note: `#[warn(clippy::new_without_default)]` on by default
+help: try adding this
+   |
+15 + impl<T: Transport> Default for Signaling<T> {
+16 +     fn default() -> Self {
+17 +         Self::new()
+18 +     }
+19 + }
+   |
+
+warning: this manual char comparison can be written more succinctly
+  --> src/peer/signaling.rs:95:53
+   |
+95 |         let sdp_text = msg.payload.trim_end_matches(|c| c == '|' || c == '\n');
+   |                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^ help: consider using an array of `char`: `['|', '\n']`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#manual_pattern_char_comparison
+   = note: `#[warn(clippy::manual_pattern_char_comparison)]` on by default
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+  --> src/peer/signaling.rs:96:67
+   |
+96 |         self.sdp_remote = Some(SessionDescription::parsear_cadena(&sdp_text)?);
+   |                                                                   ^^^^^^^^^ help: change this to: `sdp_text`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#needless_borrow
+   = note: `#[warn(clippy::needless_borrow)]` on by default
+
+warning: implementation of inherent method `to_string(&self) -> String` for type `sdp::session_description::SessionDescription`
+  --> src/sdp/session_description.rs:91:5
+   |
+91 | /     pub fn to_string(&self) -> String {
+92 | |         let mut sdp = String::new();
+93 | |         sdp.push_str(&self.formatear_cabecera());
+94 | |         for medio in self.media_descriptions() {
+...  |
+97 | |         sdp
+98 | |     }
+   | |_____^
+   |
+   = help: implement trait `Display` for type `sdp::session_description::SessionDescription` instead
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#inherent_to_string
+   = note: `#[warn(clippy::inherent_to_string)]` on by default
+
+warning: you should consider adding a `Default` implementation for `SignalingServer`
+  --> src/signaling_mock/server.rs:19:5
+   |
+19 | /     pub fn new() -> Self {
+20 | |         Self {
+21 | |             calls: HashMap::new(),
+22 | |             connections: HashMap::new(),
+23 | |         }
+24 | |     }
+   | |_____^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#new_without_default
+help: try adding this
+   |
+18 + impl Default for SignalingServer {
+19 +     fn default() -> Self {
+20 +         Self::new()
+21 +     }
+22 + }
+   |
+
+warning: this `if` statement can be collapsed
+  --> src/signaling_mock/server.rs:76:9
+   |
+76 | /         if let Some(call_info) = self.calls.get(&msg.call_id) {
+77 | |             if let Some(stream) = self.connections.get_mut(sender_addr) {
+78 | |                 if let Ok(reply) = encode_message(&call_info.offer) {
+79 | |                     stream.write_all(reply.as_bytes())?;
+...  |
+84 | |         }
+   | |_________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#collapsible_if
+help: collapse nested if block
+   |
+76 ~         if let Some(call_info) = self.calls.get(&msg.call_id)
+77 ~             && let Some(stream) = self.connections.get_mut(sender_addr) {
+78 |                 if let Ok(reply) = encode_message(&call_info.offer) {
+...
+82 |                 }
+83 ~             }
+   |
+
+warning: struct `FrameRgb8` has a public `len` method, but no `is_empty` method
+  --> src/media_capture_n_encoding/framergb8.rs:54:5
+   |
+54 |     pub fn len(&self) -> usize { self.data.len() }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#len_without_is_empty
+   = note: `#[warn(clippy::len_without_is_empty)]` on by default
+
+warning: this `map_or` can be simplified
+   --> src/media_capture_n_encoding/videopipeline.rs:355:20
+    |
+355 |                 if current_timestamp.map_or(true, |ts| ts != rtp_info.timestamp) {
+    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#unnecessary_map_or
+    = note: `#[warn(clippy::unnecessary_map_or)]` on by default
+help: use a standard comparison instead
+    |
+355 -                 if current_timestamp.map_or(true, |ts| ts != rtp_info.timestamp) {
+355 +                 if current_timestamp != Some(rtp_info.timestamp) {
+    |
+
+warning: struct `EncodedFrame` has a public `len` method, but no `is_empty` method
+  --> src/media_capture_n_encoding/encodedframergb8.rs:10:5
+   |
+10 |     pub fn len(&self) -> usize {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#len_without_is_empty
+
+warning: redundant closure
+  --> src/media_capture_n_encoding/encodedframergb8.rs:45:55
+   |
+45 |         let encoder = encoder::Encoder::new().map_err(|e| EncodingError::CantCreateEncoder(e))?;
+   |                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: replace the closure with the function itself: `EncodingError::CantCreateEncoder`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#redundant_closure
+
+warning: redundant closure
+  --> src/media_capture_n_encoding/encodedframergb8.rs:67:22
+   |
+67 |             .map_err(|e| EncodingError::EncodingError(e))?;
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: replace the closure with the function itself: `EncodingError::EncodingError`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#redundant_closure
+
+warning: casting to the same type is unnecessary (`u8` -> `u8`)
+  --> src/ice/agent.rs:96:56
+   |
+96 |             return Err(IceError::InvalidComponentIndex(comp_index as u8));
+   |                                                        ^^^^^^^^^^^^^^^^ help: try: `comp_index`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#unnecessary_cast
+   = note: `#[warn(clippy::unnecessary_cast)]` on by default
+
+warning: casting to the same type is unnecessary (`u8` -> `u8`)
+   --> src/ice/agent.rs:123:16
+    |
+123 |             if component.index() as u8 > self.component_count {
+    |                ^^^^^^^^^^^^^^^^^^^^^^^ help: try: `component.index()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#unnecessary_cast
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+   --> src/ice/agent.rs:213:13
+    |
+213 |             &self.local_credential.get_ufrag(),
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `self.local_credential.get_ufrag()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#needless_borrow
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+   --> src/ice/agent.rs:214:13
+    |
+214 |             &self.local_credential.get_pwd(),
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `self.local_credential.get_pwd()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#needless_borrow
+
+warning: this function has too many arguments (11/7)
+  --> src/ice/candidate.rs:27:5
+   |
+27 | /     pub fn new(
+28 | |         foundation: String,
+29 | |         component: Component,
+30 | |         candidate_type: CandidateType,
+...  |
+38 | |         socket: Option<UdpSocket>,
+39 | |     ) -> Self {
+   | |_____________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#too_many_arguments
+   = note: `#[warn(clippy::too_many_arguments)]` on by default
+
+warning: returning the result of a `let` binding from a block
+   --> src/ice/candidate.rs:161:9
+    |
+160 |         let type_pref = self.candidate_type.priority();
+    |         ----------------------------------------------- unnecessary `let` binding
+161 |         type_pref
+    |         ^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#let_and_return
+    = note: `#[warn(clippy::let_and_return)]` on by default
+help: return the expression directly
+    |
+160 ~         
+161 ~         self.candidate_type.priority()
+    |
+
+warning: this `if` statement can be collapsed
+   --> src/ice/candidate.rs:199:9
+    |
+199 | /         if !host_only {
+200 | |             if self.related_address != other.related_address
+201 | |                 || self.related_port != other.related_port
+...   |
+205 | |         }
+    | |_________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#collapsible_if
+help: collapse nested if block
+    |
+199 ~         if !host_only
+200 ~             && (self.related_address != other.related_address
+201 ~                 || self.related_port != other.related_port)
+202 |             {
+203 |                 return false;
+204 ~             }
+    |
+
+warning: you should consider adding a `Default` implementation for `IceChannel`
+  --> src/ice/channel.rs:25:5
+   |
+25 | /     pub fn new() -> Self {
+26 | |         let (sender, receiver) = mpsc::channel();
+27 | |         IceChannel { sender, receiver }
+28 | |     }
+   | |_____^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#new_without_default
+help: try adding this
+   |
+24 + impl Default for IceChannel {
+25 +     fn default() -> Self {
+26 +         Self::new()
+27 +     }
+28 + }
+   |
+
+warning: this `if` statement can be collapsed
+  --> src/ice/gatherer.rs:7:5
+   |
+7  | /     if let Ok(socket) = UdpSocket::bind("0.0.0.0:0") {
+8  | |         if socket.connect("8.8.8.8:80").is_ok() {
+9  | |             if let Ok(local_addr) = socket.local_addr() {
+10 | |                 if let SocketAddr::V4(addr_v4) = local_addr {
+...  |
+15 | |     }
+   | |_____^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#collapsible_if
+help: collapse nested if block
+   |
+7  ~     if let Ok(socket) = UdpSocket::bind("0.0.0.0:0")
+8  ~         && socket.connect("8.8.8.8:80").is_ok() {
+9  |             if let Ok(local_addr) = socket.local_addr() {
+...
+13 |             }
+14 ~         }
+   |
+
+warning: this `if` statement can be collapsed
+  --> src/ice/gatherer.rs:8:9
+   |
+8  | /         if socket.connect("8.8.8.8:80").is_ok() {
+9  | |             if let Ok(local_addr) = socket.local_addr() {
+10 | |                 if let SocketAddr::V4(addr_v4) = local_addr {
+11 | |                     return Some(addr_v4.ip().to_string());
+...  |
+14 | |         }
+   | |_________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#collapsible_if
+help: collapse nested if block
+   |
+8  ~         if socket.connect("8.8.8.8:80").is_ok()
+9  ~             && let Ok(local_addr) = socket.local_addr() {
+10 |                 if let SocketAddr::V4(addr_v4) = local_addr {
+11 |                     return Some(addr_v4.ip().to_string());
+12 |                 }
+13 ~             }
+   |
+
+warning: this `if let` can be collapsed into the outer `if let`
+  --> src/ice/gatherer.rs:10:17
+   |
+10 | /                 if let SocketAddr::V4(addr_v4) = local_addr {
+11 | |                     return Some(addr_v4.ip().to_string());
+12 | |                 }
+   | |_________________^
+   |
+help: the outer pattern can be modified to include the inner pattern
+  --> src/ice/gatherer.rs:9:23
+   |
+9  |             if let Ok(local_addr) = socket.local_addr() {
+   |                       ^^^^^^^^^^ replace this binding
+10 |                 if let SocketAddr::V4(addr_v4) = local_addr {
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^ with this pattern
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#collapsible_match
+   = note: `#[warn(clippy::collapsible_match)]` on by default
+
+warning: this `if` statement can be collapsed
+  --> src/ice/gatherer.rs:9:13
+   |
+9  | /             if let Ok(local_addr) = socket.local_addr() {
+10 | |                 if let SocketAddr::V4(addr_v4) = local_addr {
+11 | |                     return Some(addr_v4.ip().to_string());
+12 | |                 }
+13 | |             }
+   | |_____________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#collapsible_if
+help: collapse nested if block
+   |
+9  ~             if let Ok(local_addr) = socket.local_addr()
+10 ~                 && let SocketAddr::V4(addr_v4) = local_addr {
+11 |                     return Some(addr_v4.ip().to_string());
+12 ~                 }
+   |
+
+warning: this `if` statement can be collapsed
+  --> src/ice/gatherer.rs:47:5
+   |
+47 | /     if let Some(ipv6) = primary_ipv6() {
+48 | |         if !interfaces.contains(&ipv6) {
+49 | |             interfaces.push(ipv6);
+50 | |         }
+51 | |     }
+   | |_____^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#collapsible_if
+help: collapse nested if block
+   |
+47 ~     if let Some(ipv6) = primary_ipv6()
+48 ~         && !interfaces.contains(&ipv6) {
+49 |             interfaces.push(ipv6);
+50 ~         }
+   |
+
+warning: returning the result of a `let` binding from a block
+ --> src/ice/credentials.rs:9:9
+  |
+8 |         let credential = IceCredentials { ufrag, pwd };
+  |         ----------------------------------------------- unnecessary `let` binding
+9 |         credential
+  |         ^^^^^^^^^^
+  |
+  = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#let_and_return
+help: return the expression directly
+  |
+8 ~         
+9 ~         IceCredentials { ufrag, pwd }
+  |
+
+warning: module has the same name as its containing module
+ --> src/rtp/mod.rs:2:1
+  |
+2 | pub mod rtp;
+  | ^^^^^^^^^^^^
+  |
+  = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#module_inception
+
+warning: manually reimplementing `div_ceil`
+  --> src/rtp/rtcp.rs:48:39
+   |
+48 |             let payload_con_padding = (payload_len + 3) / 4 * 4;
+   |                                       ^^^^^^^^^^^^^^^^^^^^^ help: consider using `.div_ceil()`: `payload_len.div_ceil(4)`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#manual_div_ceil
+   = note: `#[warn(clippy::manual_div_ceil)]` on by default
+
+warning: module has the same name as its containing module
+ --> src/interface/mod.rs:1:1
+  |
+1 | pub mod interface;
+  | ^^^^^^^^^^^^^^^^^^
+  |
+  = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#module_inception
+
+warning: the borrowed expression implements the required traits
+  --> src/interface/interface.rs:71:41
+   |
+71 |         let stream = TcpStream::connect(&format!("{signaling_ip}:9000"))
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("{signaling_ip}:9000")`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#needless_borrows_for_generic_args
+   = note: `#[warn(clippy::needless_borrows_for_generic_args)]` on by default
+
+warning: the borrowed expression implements the required traits
+   --> src/interface/interface.rs:104:41
+    |
+104 |         let stream = TcpStream::connect(&format!("{signaling_ip}:9000"))
+    |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("{signaling_ip}:9000")`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#needless_borrows_for_generic_args
+
+warning: unused `std::result::Result` that must be used
+  --> src/media_capture_n_encoding/videopipeline.rs:57:13
+   |
+57 |             capture_loop(buffer_clone);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this `Result` may be an `Err` variant, which should be handled
+   = note: `#[warn(unused_must_use)]` on by default
+help: use `let _ = ...` to ignore the resulting value
+   |
+57 |             let _ = capture_loop(buffer_clone);
+   |             +++++++
+
+warning: unused `std::result::Result` that must be used
+  --> src/media_capture_n_encoding/videopipeline.rs:65:13
+   |
+65 |             rtcp_listener_loop(rtcp_socket, pli_tx, ssrc_sender);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+   |
+65 |             let _ = rtcp_listener_loop(rtcp_socket, pli_tx, ssrc_sender);
+   |             +++++++
+
+warning: unused `std::result::Result` that must be used
+  --> src/media_capture_n_encoding/videopipeline.rs:74:13
+   |
+74 |             encoding_loop(buffer_clone, tx, ready_rx, pli_rx);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+   |
+74 |             let _ = encoding_loop(buffer_clone, tx, ready_rx, pli_rx);
+   |             +++++++
+
+warning: unused `std::result::Result` that must be used
+  --> src/media_capture_n_encoding/videopipeline.rs:82:13
+   |
+82 |             sending_loop(rx, ready_tx, rtp_socket, receiver_rtp_addr);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+   |
+82 |             let _ = sending_loop(rx, ready_tx, rtp_socket, receiver_rtp_addr);
+   |             +++++++
+
+warning: `roomrtc` (lib) generated 40 warnings (run `cargo clippy --fix --lib -p roomrtc` to apply 27 suggestions)
+warning: this let-binding has unit value
+  --> src/bin/signaling_server.rs:11:9
+   |
+11 |         let _ = eprintln!("Error: {}", e);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: omit the `let` binding: `eprintln!("Error: {}", e);`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#let_unit_value
+   = note: `#[warn(clippy::let_unit_value)]` on by default
+
+warning: this `if` statement can be collapsed
+  --> src/bin/signaling_server.rs:68:17
+   |
+68 | /                 if let Ok(mut srv) = server.lock() {
+69 | |                     if let Err(e) = srv.handle_message(msg, &peer_addr) {
+70 | |                         eprintln!("Error manejando mensaje de {}: {}", peer_addr, e);
+71 | |                     }
+72 | |                 }
+   | |_________________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#collapsible_if
+   = note: `#[warn(clippy::collapsible_if)]` on by default
+help: collapse nested if block
+   |
+68 ~                 if let Ok(mut srv) = server.lock()
+69 ~                     && let Err(e) = srv.handle_message(msg, &peer_addr) {
+70 |                         eprintln!("Error manejando mensaje de {}: {}", peer_addr, e);
+71 ~                     }
+   |
+
+warning: `roomrtc` (bin "signaling_server") generated 2 warnings (run `cargo clippy --fix --bin "signaling_server"` to apply 2 suggestions)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.54s

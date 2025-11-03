@@ -70,7 +70,7 @@ impl H264RtpPacketizer {
         }
     })
     .collect();
-        print!("[PACKETIZER] H264RtpPacketizer: encontró {} NAL units\n", nal_units.len());
+        println!("[PACKETIZER] H264RtpPacketizer: encontró {} NAL units", nal_units.len());
         
         if nal_units.is_empty() {
             return packets;

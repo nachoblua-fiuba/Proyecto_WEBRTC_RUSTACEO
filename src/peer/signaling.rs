@@ -3,6 +3,7 @@ use crate::peer::transport::Transport;
 use crate::protocol::peer_server::{ACTION_LIST_CALLS, decode_message};
 use crate::sdp::errors::ErrorSDP;
 use crate::sdp::{MediaDescription, SessionDescription};
+use crate::sdp::ssrc::Ssrc;
 
 /// Signaling parametrizado por el tipo de transporte T
 pub struct Signaling<T: Transport> {
@@ -41,8 +42,6 @@ impl<T: Transport> Signaling<T> {
         let offer: SessionDescription =
             SessionDescription::nueva_oferta(session_id, version, medias);
         self.sdp_local = Some(offer);
-        let texto = self.get_local_sdp_text()?;
-        println!("PEER B TEXT:\n{}", texto);
         Ok(())
     }
 
@@ -91,8 +90,8 @@ impl<T: Transport> Signaling<T> {
         let msg = decode_message(&raw_text).map_err(|_| {
             PeerError::SdpError(ErrorSDP::FormatoInvalido("Mensaje mal formado".into()))
         })?;
-        let sdp_text = msg.payload.trim_end_matches(|c| c == '|' || c == '\n');
-        self.sdp_remote = Some(SessionDescription::parsear_cadena(&sdp_text)?);
+        let sdp_text = msg.payload.trim_end_matches(['|', '\n']);
+        self.sdp_remote = Some(SessionDescription::parsear_cadena(sdp_text)?);
         Ok(())
     }
 
@@ -124,6 +123,20 @@ impl<T: Transport> Signaling<T> {
             .collect();
 
         Ok(calls)
+    }
+
+    pub fn get_ssrc_sender(&self) -> Vec<Ssrc> {
+        match &self.sdp_local {
+            Some(sdp) => sdp.get_ssrcs(),
+            None => Vec::new(),
+        }
+    }
+
+    pub fn get_ssrc_receiver(&self) -> Vec<Ssrc> {
+        match &self.sdp_remote {
+            Some(sdp) => sdp.get_ssrcs(),
+            None => Vec::new(),
+        }
     }
 
     pub fn set_remote_sdp(&mut self, sdp: SessionDescription) {

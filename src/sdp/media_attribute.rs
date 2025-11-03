@@ -1,10 +1,24 @@
 #[derive(Debug, PartialEq)]
 pub enum MediaAttribute {
-    RtpMap { payload: u8, codec: String },
-    Fmtp { payload: u8, params: String },
+    RtpMap {
+        payload: u8,
+        codec: String,
+    },
+    Fmtp {
+        payload: u8,
+        params: String,
+    },
     Candidate(String),
     Direction(String),
-    Generic { key: String, value: String },
+    Ssrc {
+        id: u32,
+        attribute: String,
+        value: String,
+    },
+    Generic {
+        key: String,
+        value: String,
+    },
 }
 
 impl MediaAttribute {
@@ -48,6 +62,14 @@ impl MediaAttribute {
         match self {
             MediaAttribute::Candidate(c) => Some(c.as_str()),
             _ => None,
+        }
+    }
+
+    pub fn ssrc(&self) -> Option<(u32, String, String)> {
+        if let MediaAttribute::Ssrc { id, attribute, value } = self {
+            Some((*id, attribute.clone(), value.clone()))
+        } else {
+            None
         }
     }
 }

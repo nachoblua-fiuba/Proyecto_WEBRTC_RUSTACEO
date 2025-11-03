@@ -8,7 +8,7 @@ use std::thread;
 
 fn main() {
     if let Err(e) = run() {
-        let _ = eprintln!("Error: {}", e);
+        eprintln!("Error: {}", e);
     }
 }
 
@@ -65,10 +65,9 @@ fn peer_message_loop(
         };
         match decode_message(&(message + "|\n")) {
             Ok(msg) => {
-                if let Ok(mut srv) = server.lock() {
-                    if let Err(e) = srv.handle_message(msg, &peer_addr) {
+                if let Ok(mut srv) = server.lock()
+                    && let Err(e) = srv.handle_message(msg, &peer_addr) {
                         eprintln!("Error manejando mensaje de {}: {}", peer_addr, e);
-                    }
                 }
             }
             Err(_) => eprintln!("Mensaje malformado"),

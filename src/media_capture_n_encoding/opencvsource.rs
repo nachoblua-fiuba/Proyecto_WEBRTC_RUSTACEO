@@ -30,7 +30,7 @@ pub struct OpencvSource {
 
 impl OpencvSource {
     pub fn new(camera_index: i32) -> Result<Self, OpencvError> {
-        let mut camera = VideoCapture::new(camera_index, videoio::CAP_ANY)?;
+        let camera = VideoCapture::new(camera_index, videoio::CAP_ANY)?;
         
         if !camera.is_opened()? {
             return Err(OpencvError::CameraNotOpened);

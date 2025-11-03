@@ -1,7 +1,7 @@
 use crate::sdp::errors::ErrorSDP;
 use crate::sdp::media_attribute::MediaAttribute;
 
-/// Represents a media stream (audio or video) within an SDP.
+/// Representa la media stream (audio or video) within an SDP.
 #[derive(Debug, PartialEq)]
 pub struct MediaDescription {
     media_type: String,
@@ -119,11 +119,11 @@ impl MediaDescription {
     }
 
     /// Busca el índice del primer atributo que cumpla una condición.
-    fn find_index<F>(&self, mut pred: F) -> Option<usize>
+    fn find_index<F>(&self, pred: F) -> Option<usize>
     where
         F: FnMut(&MediaAttribute) -> bool,
     {
-        self.atributos.iter().position(|a| pred(a))
+        self.atributos.iter().position(pred)
     }
 
     /// Agrega una línea de candidato al final (no reemplaza).

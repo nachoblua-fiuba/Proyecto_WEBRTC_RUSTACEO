@@ -1,6 +1,4 @@
-use std::fmt;
-
-use crate::media_capture_n_encoding::{frameiterator::FrameIterator, framergb8::{FrameRgb8, GenerateFrameRgb8}};
+use crate::media_capture_n_encoding::{framergb8::{FrameRgb8}};
 
 pub struct EncodedFrame {
     pub data: Vec<u8>,
@@ -21,6 +19,10 @@ impl EncodedFrame {
     pub fn dimensions(&self) -> (usize, usize) {
         self.dimensions
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.data.len() == 0
+    }
 }
 
 pub trait EncodeFrame{
@@ -36,7 +38,7 @@ pub enum EncodingError<E>{
     FormatConversionError(E),
 }
 
-use openh264::{encoder, formats, Error};
+use openh264::{encoder, formats};
 
 pub struct H264Encoder {
     encoder: encoder::Encoder,
@@ -44,12 +46,11 @@ pub struct H264Encoder {
 
 impl H264Encoder {
     pub fn new() -> Result<Self, EncodingError<openh264::Error>> {
-        let encoder = encoder::Encoder::new().map_err(|e| EncodingError::CantCreateEncoder(e))?;
+        let encoder = encoder::Encoder::new().map_err(EncodingError::CantCreateEncoder)?;
         Ok(Self { encoder })
     }
 
     pub fn force_intra_frame(&mut self){
-        println!("The encoder is going to produce a new keyframe");
         self.encoder.force_intra_frame();
         println!("The encoder was forced to produce a new keyframe");
     }
@@ -66,7 +67,7 @@ impl EncodeFrame for H264Encoder {
         let yuv_source = formats::YUVBuffer::from_rgb8_source(rgb_source);
         
         let encoded = self.encoder.encode(&yuv_source)
-            .map_err(|e| EncodingError::EncodingError(e))?;
+            .map_err( EncodingError::EncodingError)?;
         
         let encoded_data = encoded.to_vec();
         

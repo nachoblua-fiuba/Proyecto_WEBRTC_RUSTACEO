@@ -1,7 +1,3 @@
-use std::net::UdpSocket;
-use std::sync::mpsc::{Receiver, SyncSender};
-use std::time::Duration;
-
 /// RTP header (12 bytes)
 #[derive(Debug, Clone)]
 struct RtpHeader {

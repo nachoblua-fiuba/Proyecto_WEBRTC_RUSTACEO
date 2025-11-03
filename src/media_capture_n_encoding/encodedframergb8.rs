@@ -1,6 +1,4 @@
-use std::fmt;
-
-use crate::media_capture_n_encoding::{framergb8::{FrameRgb8, GenerateFrameRgb8}};
+use crate::media_capture_n_encoding::{framergb8::{FrameRgb8}};
 
 pub struct EncodedFrame {
     pub data: Vec<u8>,
@@ -36,7 +34,7 @@ pub enum EncodingError<E>{
     FormatConversionError(E),
 }
 
-use openh264::{encoder, formats, Error};
+use openh264::{encoder, formats};
 
 pub struct H264Encoder {
     encoder: encoder::Encoder,

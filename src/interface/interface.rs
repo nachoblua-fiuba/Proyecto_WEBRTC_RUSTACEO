@@ -1,5 +1,5 @@
 use crate::ice::{Component, IceAgent};
-use crate::media_capture_n_encoding::{framergb8::FrameRgb8, videopipeline};
+use crate::media_capture_n_encoding::{framergb8::FrameRgb8, videopipeline, videopipeline_ui};
 use crate::peer::errors::PeerError;
 use crate::peer::identity::Identity;
 use crate::peer::peer::Peer;
@@ -86,11 +86,11 @@ impl ChatApp {
             let rtp_send = rtp_transport.clone();
             let rtcp_send = rtcp_transport.clone();
             thread::spawn(move || {
-                videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_sender, ssrc_receiver);
+                let _ = videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_sender, ssrc_receiver);
             });
         }
 
-        videopipeline::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_receiver, ssrc_sender, ui_tx);
+        let _ = videopipeline_ui::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_receiver, ssrc_sender, ui_tx);
 
         Ok(())
     }
@@ -126,11 +126,11 @@ impl ChatApp {
             let rtp_send = rtp_transport.clone();
             let rtcp_send = rtcp_transport.clone();
             thread::spawn(move || {
-                videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_sender, ssrc_receiver);
+                let _ = videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_sender, ssrc_receiver);
             });
         }
 
-        videopipeline::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_receiver, ssrc_sender, ui_tx);
+        let _ = videopipeline_ui::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_receiver, ssrc_sender, ui_tx);
 
         Ok(())
     }

@@ -1,5 +1,3 @@
-use std::fmt;
-
 use openh264::{decoder, formats::YUVSource};
 use crate::media_capture_n_encoding::mediaerror::MediaError;
 

@@ -5,8 +5,7 @@ pub struct IceCredentials {
 
 impl IceCredentials {
     pub fn new(ufrag: String, pwd: String) -> Self {
-        let credential = IceCredentials { ufrag, pwd };
-        credential
+        IceCredentials { ufrag, pwd }
     }
 
     pub fn change_credential(&mut self, ufrag: String, pwd: String) {

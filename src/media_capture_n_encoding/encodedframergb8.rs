@@ -42,7 +42,7 @@ pub struct H264Encoder {
 
 impl H264Encoder {
     pub fn new() -> Result<Self, EncodingError<openh264::Error>> {
-        let encoder = encoder::Encoder::new().map_err(|e| EncodingError::CantCreateEncoder(e))?;
+        let encoder = encoder::Encoder::new().map_err(EncodingError::CantCreateEncoder)?;
         Ok(Self { encoder })
     }
 
@@ -64,7 +64,7 @@ impl EncodeFrame for H264Encoder {
         let yuv_source = formats::YUVBuffer::from_rgb8_source(rgb_source);
         
         let encoded = self.encoder.encode(&yuv_source)
-            .map_err(|e| EncodingError::EncodingError(e))?;
+            .map_err( EncodingError::EncodingError)?;
         
         let encoded_data = encoded.to_vec();
         

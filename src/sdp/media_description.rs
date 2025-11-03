@@ -119,7 +119,7 @@ impl MediaDescription {
     }
 
     /// Busca el índice del primer atributo que cumpla una condición.
-    fn find_index<F>(&self, mut pred: F) -> Option<usize>
+    fn find_index<F>(&self, pred: F) -> Option<usize>
     where
         F: FnMut(&MediaAttribute) -> bool,
     {

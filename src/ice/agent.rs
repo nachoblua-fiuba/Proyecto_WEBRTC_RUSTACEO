@@ -93,7 +93,7 @@ impl IceAgent {
         let max_component_index = self.component_count;
         let comp_index = component.index();
         if comp_index > max_component_index {
-            return Err(IceError::InvalidComponentIndex(comp_index as u8));
+            return Err(IceError::InvalidComponentIndex(comp_index));
         }
         let foundation = format!("host-{}-{}-{}", ip, port, component.description());
         let candidate_type = CandidateType::Host;
@@ -120,7 +120,7 @@ impl IceAgent {
         let mut inserted_ids = Vec::new();
 
         for (ip, port, component, socket) in interfaces {
-            if component.index() as u8 > self.component_count {
+            if component.index() > self.component_count {
                 continue;
             }
             let id =
@@ -210,8 +210,8 @@ impl IceAgent {
 
     pub fn get_local_credential(&self) -> (&String, &String) {
         (
-            &self.local_credential.get_ufrag(),
-            &self.local_credential.get_pwd(),
+            self.local_credential.get_ufrag(),
+            self.local_credential.get_pwd(),
         )
     }
 

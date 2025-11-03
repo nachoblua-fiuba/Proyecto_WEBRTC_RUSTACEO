@@ -72,7 +72,7 @@ impl<T: Transport> Peer<T> {
     }
 
     pub fn view_videocalls(&mut self) -> Result<(), PeerError> {
-        self.send_call_request(|addr| make_guest_view_calls_message(addr))
+        self.send_call_request(make_guest_view_calls_message)
     }
 
     pub fn choice_videocall(&mut self, call_id: &str) -> Result<(), PeerError> {

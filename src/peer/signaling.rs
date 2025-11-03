@@ -93,7 +93,7 @@ impl<T: Transport> Signaling<T> {
             PeerError::SdpError(ErrorSDP::FormatoInvalido("Mensaje mal formado".into()))
         })?;
         let sdp_text = msg.payload.trim_end_matches(|c| c == '|' || c == '\n');
-        self.sdp_remote = Some(SessionDescription::parsear_cadena(&sdp_text)?);
+        self.sdp_remote = Some(SessionDescription::parsear_cadena(sdp_text)?);
         Ok(())
     }
 

@@ -186,13 +186,13 @@ fn parse_value_ssrc(valor_opt: Option<&str>) -> String {
 /// Parsea una línea a=rtpmap y devuelve MediaAttribute::RtpMap
 fn parsear_rtpmap(valor_attr: &str) -> Result<MediaAttribute, ErrorSDP> {
     let partes: Vec<&str> = valor_attr["rtpmap:".len()..].split_whitespace().collect();
-    if partes.len() == 2 && let Ok(payload) = partes[0].parse::<u8>() {
-        return Ok(MediaAttribute::RtpMap {
-            payload,
-            codec: partes[1].to_string(),
+    if partes.len() == 2
+        && let Ok(payload) = partes[0].parse::<u8>() {
+            return Ok(MediaAttribute::RtpMap {
+                payload,
+                codec: partes[1].to_string(),
             });
-        }
->>>>>>> 8d6e0d0 (correcciones clippy)
+    }
     Err(ErrorSDP::EstructuraInvalida(format!(
         "Línea 'a=rtpmap' inválida: {}",
         valor_attr
@@ -202,11 +202,13 @@ fn parsear_rtpmap(valor_attr: &str) -> Result<MediaAttribute, ErrorSDP> {
 /// Parsea una línea a=fmtp y devuelve MediaAttribute::Fmtp
 fn parsear_fmtp(valor_attr: &str) -> Result<MediaAttribute, ErrorSDP> {
     let partes: Vec<&str> = valor_attr["fmtp:".len()..].splitn(2, ' ').collect();
-    if partes.len() == 2 && let Ok(payload) = partes[0].parse::<u8>() {
-        return Ok(MediaAttribute::Fmtp {
-            payload,
-            params: partes[1].to_string(),
-        });
+    if partes.len() == 2 {
+        if let Ok(payload) = partes[0].parse::<u8>() {
+            return Ok(MediaAttribute::Fmtp {
+                payload,
+                params: partes[1].to_string(),
+            });
+        }
     }
     Err(ErrorSDP::EstructuraInvalida(format!(
         "Línea 'a=fmtp' inválida: {}",
@@ -330,7 +332,7 @@ pub fn generar_sesion_respuesta(
         .collect::<Result<_, _>>()?;
 
     Ok(SessionDescription::nueva_oferta(
-        oferta_sdp.session_id(),
+        &oferta_sdp.session_id(),
         oferta_sdp.session_version(),
         respuesta_medias,
     ))

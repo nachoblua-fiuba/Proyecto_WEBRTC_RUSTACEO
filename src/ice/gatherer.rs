@@ -4,14 +4,11 @@ use crate::ice::component::Component;
 
 /// Devuelve la IP principal de salida IPv4 del sistema
 pub fn primary_ipv4() -> Option<String> {
-    if let Ok(socket) = UdpSocket::bind("0.0.0.0:0") {
-        if socket.connect("8.8.8.8:80").is_ok() {
-            if let Ok(local_addr) = socket.local_addr() {
-                if let SocketAddr::V4(addr_v4) = local_addr {
+    if let Ok(socket) = UdpSocket::bind("0.0.0.0:0") 
+        && socket.connect("8.8.8.8:80").is_ok() 
+            && let Ok(local_addr) = socket.local_addr()
+                && let SocketAddr::V4(addr_v4) = local_addr {
                     return Some(addr_v4.ip().to_string());
-                }
-            }
-        }
     }
     None
 }
@@ -44,10 +41,9 @@ pub fn local_interfaces() -> Vec<String> {
         interfaces.push(ipv4);
     }
 
-    if let Some(ipv6) = primary_ipv6() {
-        if !interfaces.contains(&ipv6) {
+    if let Some(ipv6) = primary_ipv6()
+        && !interfaces.contains(&ipv6) {
             interfaces.push(ipv6);
-        }
     }
 
     interfaces

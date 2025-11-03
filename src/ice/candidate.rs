@@ -157,8 +157,7 @@ impl Candidate {
     }
 
     pub fn priority(&self) -> u32 {
-        let type_pref = self.candidate_type.priority();
-        type_pref
+        self.candidate_type.priority()
     }
 
     pub fn set_port(&mut self, new_port: u16) {
@@ -196,13 +195,12 @@ impl Candidate {
             return false;
         }
 
-        if !host_only {
-            if self.related_address != other.related_address
-                || self.related_port != other.related_port
+        if !host_only
+            && (self.related_address != other.related_address
+                || self.related_port != other.related_port)
             {
                 return false;
             }
-        }
         true
     }
 

@@ -24,10 +24,6 @@ pub fn main_thread_receiver_with_ui(
     let rtcp_socket = rtcp_transport.socket().try_clone()
         .map_err(|_| MediaError::SocketError("Failed to clone RTCP socket".to_string()))?;
 
-    let _ = rtp_socket.set_nonblocking(false);
-    let _ = rtcp_socket.set_nonblocking(false); //BORRAR
-
-    println!("[RECEIVER-UI] Requesting initial keyframe from sender");
     let pli_packet = Rtcp::nuevo_pli(ssrc_receiver, ssrc_sender);
     rtcp_socket.send_to(&pli_packet.a_bytes(), sender_rtcp_addr)
         .map_err(|_| MediaError::SocketError("Failed to send initial PLI request".to_string()))?;
@@ -62,8 +58,6 @@ pub fn main_thread_receiver_with_ui(
 
 
 pub fn displaying_loop_ui(receiver: Receiver<FrameRgb8>, ui_sender: Sender<FrameRgb8>) {
-    println!("[DISPLAY-UI] Starting frame display loop for UI...");
-    
     loop {
         match receiver.recv() {
             Ok(frame) => {

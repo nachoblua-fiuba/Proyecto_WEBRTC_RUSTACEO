@@ -35,7 +35,7 @@ impl DecodeFrame for H264Decoder {
     type Error = MediaError;
 
     fn decode(&mut self, frame: &EncodedFrame) -> Result<Option<FrameRgb8>, Self::Error> {
-        if frame.len() == 0 {
+        if frame.is_empty(){
             return Ok(None);
         }
 

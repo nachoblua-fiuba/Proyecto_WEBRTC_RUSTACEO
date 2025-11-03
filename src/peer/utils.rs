@@ -217,7 +217,6 @@ mod tests {
         let remote_candidates: Vec<_> = agent.remote_candidates_iter().collect();
         assert_eq!(remote_candidates.len(), 1);
         let c = &remote_candidates[0];
-        println!("Candidate SDP: {}", c.to_sdp());
 
         // Comparamos usando unique_id en lugar de la línea SDP completa
         let expected_candidate =

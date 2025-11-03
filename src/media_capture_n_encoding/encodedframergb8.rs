@@ -19,6 +19,10 @@ impl EncodedFrame {
     pub fn dimensions(&self) -> (usize, usize) {
         self.dimensions
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.data.len() == 0
+    }
 }
 
 pub trait EncodeFrame{
@@ -47,7 +51,6 @@ impl H264Encoder {
     }
 
     pub fn force_intra_frame(&mut self){
-        println!("The encoder is going to produce a new keyframe");
         self.encoder.force_intra_frame();
         println!("The encoder was forced to produce a new keyframe");
     }

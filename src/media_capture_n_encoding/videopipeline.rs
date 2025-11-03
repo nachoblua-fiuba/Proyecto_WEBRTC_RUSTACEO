@@ -28,9 +28,6 @@ pub fn main_thread_sender (
 ) -> Result<(),MediaError> {
     let receiver_rtp_addr = *rtp_transport.remote_addr();
     
-    println!("[SENDER] RTP: {} -> {}", rtp_transport, receiver_rtp_addr);
-    println!("[SENDER] RTCP: {}", rtcp_transport);
-    
     // Extract sockets from transports
     let rtp_socket = rtp_transport.socket().try_clone()
         .map_err(|_| MediaError::CloningError("Failed to clone RTP socket".to_string()))?;
@@ -54,7 +51,7 @@ pub fn main_thread_sender (
     let capture_handle = thread::Builder::new()
         .name("capture-thread".to_string())
         .spawn(move || {
-            capture_loop(buffer_clone);
+            let _ = capture_loop(buffer_clone);
         })
         .map_err(|_| MediaError::SpawnError("Failed to spawn capture thread".to_string()))?;
     
@@ -62,7 +59,7 @@ pub fn main_thread_sender (
     let rtcp_listener_handle = thread::Builder::new()
         .name("rtcp-listener-thread".to_string())
         .spawn(move || {
-            rtcp_listener_loop(rtcp_socket, pli_tx, ssrc_sender);
+            let _ = rtcp_listener_loop(rtcp_socket, pli_tx, ssrc_sender);
         })
         .map_err(|_| MediaError::SpawnError("Failed to spawn RTCP listener thread".to_string()))?;
     
@@ -71,7 +68,7 @@ pub fn main_thread_sender (
     let encoding_handle = thread::Builder::new()
         .name("encoding-thread".to_string())
         .spawn(move || {
-            encoding_loop(buffer_clone, tx, ready_rx, pli_rx);
+            let _ = encoding_loop(buffer_clone, tx, ready_rx, pli_rx);
         })
         .map_err(|_| MediaError::SpawnError("Failed to spawn encoding thread".to_string()))?;
     
@@ -79,7 +76,7 @@ pub fn main_thread_sender (
     let sending_handle = thread::Builder::new()
         .name("sending-thread".to_string())
         .spawn(move || {
-            sending_loop(rx, ready_tx, rtp_socket, receiver_rtp_addr);
+            let _ = sending_loop(rx, ready_tx, rtp_socket, receiver_rtp_addr);
         })
         .map_err(|_| MediaError::SpawnError("Failed to spawn sending thread".to_string()))?;
 
@@ -213,12 +210,10 @@ pub fn encoding_loop(
         .map_err(|_| MediaError::EncodingError("No se pudo crear el encoder".to_string()))?;
 
     loop {
-        println!("[ENCODING] Starting loop iteration");
         
         // Check for PLI (non-blocking)
         match pli_receiver.try_recv() {
             Ok(()) => {
-                println!("[ENCODING] PLI received via RTCP, forcing keyframe");
                 encoder.force_intra_frame();
             }
             Err(mpsc::TryRecvError::Empty) => {
@@ -236,12 +231,10 @@ pub fn encoding_loop(
             
             match reader.as_ref() {
                 Some(frame) => {
-                    println!("[ENCODING] Encoding frame");
                     encoder.encode(frame)
                         .map_err(|_| MediaError::EncodingError("Failed to encode frame".to_string()))?
                 },
                 None => {
-                    println!("[ENCODING] No frame available yet");
                     drop(reader);
                     continue;
                 }
@@ -250,18 +243,15 @@ pub fn encoding_loop(
         
         println!("[ENCODING] Sending encoded frame to sending thread");
         if let Err(e) = sender.send(encoded) {
-            eprintln!("Failed to send encoded frame: {}", e);
-            Err(MediaError::ChannelError("Failed to send encoded frame".to_string()))?;
+            Err(MediaError::ChannelError(format!("Failed to send encoded frame: {:?}", e)))?;
         }
         
-        println!("[ENCODING] Waiting for response from sending thread");
         match receiver.recv() {
             Ok(_) => {
                 println!("[ENCODING] Sending finished sending, continuing");
                 continue;
             },
             Err(_) => {
-                println!("No pude recibir de sending_loop");
                 Err(MediaError::ChannelError("No pude recibir de sending_loop".to_string()))?;
             }
         }
@@ -280,7 +270,6 @@ pub fn sending_loop(
     const TIMESTAMP_INCREMENTO: u32 = 3000;
 
     loop {
-        println!("[SENDING] Waiting to receive encoded frame from encoding thread");
         let encoded_frame = receiver.recv().map_err(|_| MediaError::ChannelError("Failed to receive encoded frame".to_string()))?;
         println!("[SENDING] Received encoded frame");
 
@@ -299,10 +288,8 @@ pub fn sending_loop(
 
         timestamp = timestamp.wrapping_add(TIMESTAMP_INCREMENTO);
         
-        println!("[SENDING] Sending Ok back to encoding thread");
         sender.send(())
             .map_err(|_| MediaError::ChannelError("Failed to send Ok".to_string()))?;
-        println!("[SENDING] Ok sent");
     }
 }
 
@@ -342,7 +329,7 @@ pub fn receiving_loop(
                 last_sequence = Some(rtp_info.sequence_number);
 
                 // New frame?
-                if current_timestamp.map_or(true, |ts| ts != rtp_info.timestamp) {
+                if current_timestamp != Some(rtp_info.timestamp) {
                     if !frame_nals.is_empty() {
                         println!("[RECEIVER] Incomplete frame discarded, moving to new frame");
                     }
@@ -413,8 +400,7 @@ pub fn receiving_loop(
                     frame_nals.clear();
                 }
             }
-            Err(e) => {
-                eprintln!("[RECEIVER] Socket receive error {:?}", e);
+            Err(_e) => {
                 continue;
             }
         }

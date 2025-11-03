@@ -162,7 +162,7 @@ impl ChatApp {
                     if let Err(e) =
                         ChatApp::start_initial_peer(signaling_ip, my_ip, tx)
                     {
-                        eprintln!("[UI] error peer_a: {e}");
+                        eprintln!("[UI] Error peer initial: {e}. Try creating a new call");
                     }
                 });
             }
@@ -183,7 +183,7 @@ impl ChatApp {
                     if let Err(e) =
                         ChatApp::start_joining_peer(signaling_ip, my_ip, tx)
                     {
-                        eprintln!("[UI] error peer_b: {e}");
+                        eprintln!("[UI] Error peer joiner: {e}. Try joining again");
                     }
                 });
             }

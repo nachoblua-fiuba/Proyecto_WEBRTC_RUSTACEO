@@ -65,7 +65,7 @@ impl SignalingServer {
             if let Ok(reply) = encode_message(&reply_msg) {
                 stream.write_all(reply.as_bytes())?;
             } else {
-                eprintln!("Error codificando reply list_calls");
+                eprintln!("Error returning reply list_calls");
             }
         }
         Ok(())
@@ -73,14 +73,12 @@ impl SignalingServer {
 
     /// Enviar offer al guest
     fn send_offer(&mut self, msg: Message, sender_addr: &str) -> Result<(), std::io::Error> {
-        if let Some(call_info) = self.calls.get(&msg.call_id) {
-            if let Some(stream) = self.connections.get_mut(sender_addr) {
-                if let Ok(reply) = encode_message(&call_info.offer) {
+        if let Some(call_info) = self.calls.get(&msg.call_id)
+            && let Some(stream) = self.connections.get_mut(sender_addr)
+                && let Ok(reply) = encode_message(&call_info.offer) {
                     stream.write_all(reply.as_bytes())?;
-                } else {
-                    eprintln!("Error codificando offer");
-                }
-            }
+        } else {
+            eprintln!("Error sending offer");
         }
         Ok(())
     }
@@ -93,7 +91,7 @@ impl SignalingServer {
                 if let Ok(reply) = encode_message(&msg) {
                     stream.write_all(reply.as_bytes())?;
                 } else {
-                    eprintln!("Error codificando answer");
+                    eprintln!("Error sending answer");
                 }
             }
         }

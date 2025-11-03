@@ -52,6 +52,9 @@ impl FrameRgb8 {
     pub fn width(&self) -> usize { self.width }
     pub fn height(&self) -> usize { self.height }
     pub fn len(&self) -> usize { self.data.len() }
+    pub fn is_empty(&self) -> bool {
+        self.data.len() == 0
+    }
     
     pub fn into_data(self) -> Vec<u8> {
         self.data

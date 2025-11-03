@@ -403,11 +403,6 @@ fn test_generate_answer_completo() -> Result<(), ErrorSDP> {
     // Generar respuesta
     let respuesta = self_sdp.generate_answer(&oferta_sdp)?;
 
-    // --- Imprimir SDPs para depuración ---
-    println!("--- Oferta SDP ---\n{}", oferta_sdp.to_string());
-    println!("--- Nuestro SDP ---\n{}", self_sdp.to_string());
-    println!("--- Answer Generada ---\n{}", respuesta.to_string());
-
     // Verificaciones basicas
     assert_eq!(respuesta.session_id(), oferta_sdp.session_id());
     assert_eq!(respuesta.session_version(), oferta_sdp.session_version());

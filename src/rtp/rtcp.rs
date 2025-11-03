@@ -45,7 +45,7 @@ impl Rtcp {
 
         if razon_len > 0 {
             let payload_len = 1 + razon_len;
-            let payload_con_padding = (payload_len + 3) / 4 * 4;
+            let payload_con_padding = payload_len.div_ceil(4);
             total_bytes += payload_con_padding;
         }
 

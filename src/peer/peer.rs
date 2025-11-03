@@ -152,11 +152,10 @@ impl<T: Transport> Peer<T> {
     }
 
     fn validate_remote_sdp_or_clear(&mut self) -> Result<(), PeerError> {
-        if self.signaling.has_remote_sdp() {
-            if let Err(e) = self.signaling.validate_remote_sdp() {
+        if self.signaling.has_remote_sdp()
+            && let Err(e) = self.signaling.validate_remote_sdp() {
                 self.signaling.clear_remote_sdp();
                 return Err(e);
-            }
         }
         Ok(())
     }

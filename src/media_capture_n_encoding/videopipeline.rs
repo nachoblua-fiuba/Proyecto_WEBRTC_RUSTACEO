@@ -148,8 +148,6 @@ pub fn rtcp_listener_loop(
             }
         }
     }
-    
-    println!("[RTCP-LISTENER] Thread terminated");
 }
 
 

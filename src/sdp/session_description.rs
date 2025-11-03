@@ -117,7 +117,7 @@ impl SessionDescription {
         &self,
         oferta_sdp: &SessionDescription,
     ) -> Result<SessionDescription, ErrorSDP> {
-        generar_sesion_respuesta(&self.media_descriptions(), oferta_sdp)
+        generar_sesion_respuesta(self.media_descriptions(), oferta_sdp)
     }
 
     fn formatear_cabecera(&self) -> String {

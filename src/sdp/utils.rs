@@ -186,13 +186,12 @@ fn parse_value_ssrc(valor_opt: Option<&str>) -> String {
 /// Parsea una línea a=rtpmap y devuelve MediaAttribute::RtpMap
 fn parsear_rtpmap(valor_attr: &str) -> Result<MediaAttribute, ErrorSDP> {
     let partes: Vec<&str> = valor_attr["rtpmap:".len()..].split_whitespace().collect();
-    if partes.len() == 2 {
-        if let Ok(payload) = partes[0].parse::<u8>() {
+    if partes.len() == 2
+        && let Ok(payload) = partes[0].parse::<u8>() {
             return Ok(MediaAttribute::RtpMap {
                 payload,
                 codec: partes[1].to_string(),
             });
-        }
     }
     Err(ErrorSDP::EstructuraInvalida(format!(
         "Línea 'a=rtpmap' inválida: {}",

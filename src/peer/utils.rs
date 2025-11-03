@@ -129,7 +129,7 @@ pub fn complete_ice_connection<T: Transport>(
     let remote_sdp = signaling.get_remote_sdp()?;
 
     let _added_ids = add_remote_candidates_from_sdp(agent, remote_sdp);
-    let transports = run_connectivity_checks(agent).map_err(|e| PeerError::IceError(e))?;
+    let transports = run_connectivity_checks(agent).map_err(PeerError::IceError)?;
 
     Ok(transports)
 }

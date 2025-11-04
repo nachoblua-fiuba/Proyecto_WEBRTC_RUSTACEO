@@ -51,7 +51,7 @@ pub fn main_thread_sender (
     let capture_handle = thread::Builder::new()
         .name("capture-thread".to_string())
         .spawn(move || {
-            let _ = capture_loop(buffer_clone);
+            let _ = capture_loop(buffer_clone,None);
         })
         .map_err(|_| MediaError::SpawnError("Failed to spawn capture thread".to_string()))?;
     
@@ -185,16 +185,21 @@ pub fn rtcp_sender_loop(
 
 
 // Capture loop
-pub fn capture_loop(buffer: Arc<RwLock<Option<FrameRgb8>>>) -> Result<(), MediaError> {
+pub fn capture_loop(buffer: Arc<RwLock<Option<FrameRgb8>>>, feed_local: Option<SyncSender<FrameRgb8>>) -> Result<(), MediaError> {
     let mut source = opencvsource::OpencvSource::new(0)
         .map_err(|_| MediaError::CaptureError("No se pudo abrir la camara".to_string()))?;
     
     loop {
         let nuevo_frame = source.next_frame()
             .map_err(|_| MediaError::CaptureError("No se pudo conseguir un nuevo frame".to_string()))?;
+
+        if let Some(ref sender) = feed_local{
+            sender.send(nuevo_frame.clone());
+        }
         
         let mut writer = buffer.write()
             .map_err(|_| MediaError::CaptureError("Hubo un error al tratar de obtener el lock".to_string()))?;
+
         *writer = Some(nuevo_frame);
     }
 }

@@ -22,6 +22,7 @@ pub struct ChatApp {
     signaling_ip: String,
     my_ip: String,
     frame_receiver: Option<Receiver<FrameRgb8>>,
+    my_frame_receiver: Option<Receiver<FrameRgb8>>,
     texture: Option<egui::TextureHandle>,
     my_texture: Option<egui::TextureHandle>,
 }
@@ -33,6 +34,7 @@ impl Default for ChatApp {
             signaling_ip: "192.168.10.91".to_string(),
             my_ip: "192.168.10.91".to_string(),              
             frame_receiver: None,
+            my_frame_receiver: None,
             texture: None,
             my_texture: None,
         }
@@ -52,8 +54,22 @@ impl eframe::App for ChatApp {
                     }
                 }
             }
-            ctx.request_repaint();
         }
+
+        if let Some(receiver) = &self.my_frame_receiver{
+            while let Ok(frame) = receiver.try_recv() {
+                let video = frame.render_egui();
+                match &mut self.my_texture {
+                    Some(texture) => texture.set(video, egui::TextureOptions::default()),
+                    None => {
+                        self.texture =
+                            Some(ctx.load_texture("video", video, egui::TextureOptions::default()))
+                    }
+                }
+            }
+        }
+
+        ctx.request_repaint();
 
         egui::CentralPanel::default().show(ctx, |ui| match &self.state {
             AppState::Home => self.show_home_screen(ui, ctx),
@@ -64,7 +80,7 @@ impl eframe::App for ChatApp {
 
 impl ChatApp {
 
-    fn start_initial_peer(signaling_ip: String, my_ip: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>) -> Result<(), PeerError>{
+    fn start_initial_peer(signaling_ip: String, my_ip: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>, feed_local: Option<std::sync::mpsc::SyncSender<FrameRgb8>>) -> Result<(), PeerError>{
         let addr = format!("{my_ip}:9001");
         let identity = Identity::new("peer_a", "Peer A", None, Some(&addr));
         let signaling = Signaling::new();
@@ -88,7 +104,7 @@ impl ChatApp {
             let rtp_send = rtp_transport.clone();
             let rtcp_send = rtcp_transport.clone();
             thread::spawn(move || {
-                let _ = videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_sender, ssrc_receiver);
+                let _ = videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_sender, ssrc_receiver, feed_local);
             });
         }
 
@@ -97,7 +113,7 @@ impl ChatApp {
         Ok(())
     }
 
-    fn start_joining_peer(signaling_ip: String, my_ip: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>,) -> Result<(), PeerError>{
+    fn start_joining_peer(signaling_ip: String, my_ip: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>,feed_local: Option<std::sync::mpsc::SyncSender<FrameRgb8>>) -> Result<(), PeerError>{
         let addr = format!("{my_ip}:9002");
         let identity = Identity::new("peer_b", "Peer B", None, Some(&addr));
         let signaling = Signaling::new();
@@ -125,7 +141,7 @@ impl ChatApp {
             let rtp_send = rtp_transport.clone();
             let rtcp_send = rtcp_transport.clone();
             thread::spawn(move || {
-                let _ = videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_sender, ssrc_receiver);
+                let _ = videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_sender, ssrc_receiver, feed_local);
             });
         }
 
@@ -153,8 +169,11 @@ impl ChatApp {
             //Iniciar llamada
             if ui.button("Iniciar llamada").clicked() {
                 let (tx, rx) = mpsc::channel();
+                let (my_tx, my_rx) = mpsc::sync_channel::<FrameRgb8>(1);
                 self.frame_receiver = Some(rx);
+                self.my_frame_receiver = Some(my_rx);
                 self.texture = None;
+                self.my_texture = None;
                 self.state = AppState::InCall;
 
                 let signaling_ip = self.signaling_ip.clone();
@@ -162,7 +181,7 @@ impl ChatApp {
 
                 thread::spawn(move || {
                     if let Err(e) =
-                        ChatApp::start_initial_peer(signaling_ip, my_ip, tx)
+                        ChatApp::start_initial_peer(signaling_ip, my_ip, tx, Some(my_tx))
                     {
                         eprintln!("[UI] Error peer initial: {e}. Try creating a new call");
                     }
@@ -174,8 +193,11 @@ impl ChatApp {
             //Unirse a llamada
             if ui.button("Unirse a llamada").clicked() {
                 let (tx, rx) = mpsc::channel();
+                let (my_tx, my_rx) = mpsc::sync_channel::<FrameRgb8>(1);
                 self.frame_receiver = Some(rx);
+                self.my_frame_receiver = Some(my_rx);
                 self.texture = None;
+                self.my_texture = None;
                 self.state = AppState::InCall;
 
                 let signaling_ip = self.signaling_ip.clone();
@@ -183,7 +205,7 @@ impl ChatApp {
 
                 thread::spawn(move || {
                     if let Err(e) =
-                        ChatApp::start_joining_peer(signaling_ip, my_ip, tx)
+                        ChatApp::start_joining_peer(signaling_ip, my_ip, tx, Some(my_tx))
                     {
                         eprintln!("[UI] Error peer joiner: {e}. Try joining again");
                     }
@@ -221,11 +243,11 @@ impl ChatApp {
             });
 
             ui.group(|ui| {
-                ui.set_min_size(egui::vec2(400.0, 300.0));
+                ui.set_max_size(egui::vec2(400.0, 300.0));
                 if let Some(my_texture) = &self.my_texture {
                     ui.add(
                         egui::Image::new(my_texture)
-                            .fit_to_exact_size(egui::vec2(750.0, 500.0)),
+                            .fit_to_exact_size(egui::vec2(400.0, 300.0)),
                     );
                 } else {
                     ui.vertical_centered(|ui| {

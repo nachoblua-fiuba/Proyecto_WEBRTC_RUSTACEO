@@ -25,6 +25,7 @@ pub fn main_thread_sender (
     rtcp_transport: IceTransport,
     ssrc_sender: u32,
     _ssrc_receiver: u32,
+    feed_local: Option<SyncSender<FrameRgb8>>,
 ) -> Result<(),MediaError> {
     let receiver_rtp_addr = *rtp_transport.remote_addr();
     
@@ -51,7 +52,7 @@ pub fn main_thread_sender (
     let capture_handle = thread::Builder::new()
         .name("capture-thread".to_string())
         .spawn(move || {
-            let _ = capture_loop(buffer_clone,None);
+            let _ = capture_loop(buffer_clone,feed_local);
         })
         .map_err(|_| MediaError::SpawnError("Failed to spawn capture thread".to_string()))?;
     

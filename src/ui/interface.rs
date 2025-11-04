@@ -221,9 +221,9 @@ impl ChatApp {
 
                 ui.group(|ui| {
                     ui.set_min_size(egui::vec2(750.0, 400.0));
-                    if let Some(texture) = &self.texture {
+                    if let Some(my_texture) = &self.my_texture {
                         ui.add(
-                            egui::Image::new(texture)
+                            egui::Image::new(my_texture)
                                 .fit_to_exact_size(egui::vec2(750.0, 500.0)),
                         );
                     } else {

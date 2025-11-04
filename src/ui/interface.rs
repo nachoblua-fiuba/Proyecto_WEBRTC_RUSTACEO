@@ -220,7 +220,7 @@ impl ChatApp {
     }
 
     fn show_call_screen(&mut self, ui: &mut egui::Ui) {
-        ui.vertical(|ui| {
+        ui.vertical_centered(|ui| {
             ui.heading("En llamada");
             ui.add_space(10.0);
 
@@ -241,13 +241,14 @@ impl ChatApp {
                     }
                 });
             });
-
-            ui.group(|ui| {
-                ui.set_max_size(egui::vec2(400.0, 300.0));
+        });
+        ui.vertical_centered(|ui|{  
+                ui.group(|ui| {
+                ui.set_max_size(egui::vec2(300.0, 300.0));
                 if let Some(my_texture) = &self.my_texture {
                     ui.add(
                         egui::Image::new(my_texture)
-                            .fit_to_exact_size(egui::vec2(400.0, 300.0)),
+                            .fit_to_exact_size(egui::vec2(300.0, 300.0)),
                     );
                 } else {
                     ui.vertical_centered(|ui| {
@@ -257,7 +258,6 @@ impl ChatApp {
                     });
                 }
             });
-
             ui.add_space(10.0);
             if ui.button("Terminar").clicked() {
                 self.frame_receiver = None;

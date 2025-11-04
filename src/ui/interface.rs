@@ -23,6 +23,7 @@ pub struct ChatApp {
     my_ip: String,
     frame_receiver: Option<Receiver<FrameRgb8>>,
     texture: Option<egui::TextureHandle>,
+    my_texture: Option<egui::TextureHandle>,
 }
 
 impl Default for ChatApp {
@@ -33,6 +34,7 @@ impl Default for ChatApp {
             my_ip: "192.168.10.91".to_string(),              
             frame_receiver: None,
             texture: None,
+            my_texture: None,
         }
     }
 }
@@ -200,20 +202,40 @@ impl ChatApp {
             ui.heading("En llamada");
             ui.add_space(10.0);
 
-            ui.group(|ui| {
-                ui.set_min_size(egui::vec2(750.0, 400.0));
-                if let Some(texture) = &self.texture {
-                    ui.add(
-                        egui::Image::new(texture)
-                            .fit_to_exact_size(egui::vec2(750.0, 500.0)),
-                    );
-                } else {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(120.0);
-                        ui.spinner();
-                        ui.label("Esperando video...");
-                    });
-                }
+            ui.horizontal(|ui|{
+                ui.group(|ui| {
+                    ui.set_max_size(egui::vec2(750.0, 400.0));
+                    if let Some(texture) = &self.texture {
+                        ui.add(
+                            egui::Image::new(texture)
+                                .fit_to_exact_size(egui::vec2(750.0, 500.0)),
+                        );
+                    } else {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(120.0);
+                            ui.spinner();
+                            ui.label("Esperando video...");
+                        });
+                    }
+                });
+
+                ui.group(|ui| {
+                    ui.set_min_size(egui::vec2(750.0, 400.0));
+                    if let Some(texture) = &self.texture {
+                        ui.add(
+                            egui::Image::new(texture)
+                                .fit_to_exact_size(egui::vec2(750.0, 500.0)),
+                        );
+                    } else {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(120.0);
+                            ui.spinner();
+                            ui.label("Esperando video...");
+                        });
+                    }
+                });
+
+
             });
 
             ui.add_space(10.0);

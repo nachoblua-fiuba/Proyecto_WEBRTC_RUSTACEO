@@ -62,7 +62,7 @@ impl eframe::App for ChatApp {
                 match &mut self.my_texture {
                     Some(texture) => texture.set(video, egui::TextureOptions::default()),
                     None => {
-                        self.texture =
+                        self.my_texture =
                             Some(ctx.load_texture("video", video, egui::TextureOptions::default()))
                     }
                 }

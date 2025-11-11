@@ -108,7 +108,7 @@ impl ChatApp {
             });
         }
 
-        let _ = videopipeline_ui::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_receiver, ssrc_sender, ui_tx);
+        let _ = videopipeline::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_receiver, ssrc_sender, ui_tx);
 
         Ok(())
     }
@@ -145,7 +145,7 @@ impl ChatApp {
             });
         }
 
-        let _ = videopipeline_ui::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_receiver, ssrc_sender, ui_tx);
+        let _ = videopipeline::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_receiver, ssrc_sender, ui_tx);
 
         Ok(())
     }

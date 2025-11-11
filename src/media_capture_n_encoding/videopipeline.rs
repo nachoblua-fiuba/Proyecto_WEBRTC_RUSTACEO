@@ -16,9 +16,12 @@ use super::decodedframeiterator::DecodeFrame;
 use std::net::UdpSocket;
 use crate::media_capture_n_encoding::mediaerror::MediaError;
 
+use std::time::Duration;
+
 pub struct MediaPipeline {
     ssrc_sender: u32,
     ssrc_receiver: u32,
+    shutdown_lock: Arc<RwLock<bool>>,
 }
 
 impl MediaPipeline {
@@ -26,6 +29,7 @@ impl MediaPipeline {
         Self {
             ssrc_sender,
             ssrc_receiver,
+            shutdown_lock: Arc::new(RwLock::new(false)),
         }
     }
 
@@ -152,6 +156,8 @@ impl MediaPipeline {
         local_ssrc: u32,
     ) -> Result<(), MediaError> {
         println!("[RTCP-LISTENER] Started, listening for PLI requests");
+        socket.set_read_timeout(Some(Duration::from_secs(10)))
+        .map_err(|_| MediaError::SocketError("Failed to set timeout".to_string()))?;
         
         loop {
             let mut buf = [0u8; 1500];
@@ -184,6 +190,14 @@ impl MediaPipeline {
                             continue;
                         }
                     }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    println!("[RTCP-LISTENER] Timeout: no packets in 10 seconds");
+                    let mut shutdown = self.shutdown_lock.write()
+                    .map_err(|_| MediaError::LockError("Failed to acquire shutdown lock".to_string()))?;
+                    *shutdown = true;
+                    break Ok(());
+
                 }
                 Err(e) => {
                     eprintln!("[RTCP-LISTENER] Socket error: {}", e);
@@ -234,7 +248,7 @@ impl MediaPipeline {
         buffer: Arc<RwLock<Option<FrameRgb8>>>, 
         feed_local: Option<SyncSender<FrameRgb8>>
     ) -> Result<(), MediaError> {
-        let mut source = opencvsource::OpencvSource::new(0)
+        let mut source = opencvsource::OpencvSource::new(1)
             .map_err(|_| MediaError::CaptureError("No se pudo abrir la camara".to_string()))?;
         
         loop {

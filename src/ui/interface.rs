@@ -1,4 +1,5 @@
 use crate::ice::{Component, IceAgent};
+use crate::media_capture_n_encoding::videopipeline::MediaPipeline;
 use crate::media_capture_n_encoding::{framergb8::FrameRgb8, videopipeline, videopipeline_ui};
 use crate::peer::errors::PeerError;
 use crate::peer::identity::Identity;
@@ -7,6 +8,7 @@ use crate::peer::signaling::Signaling;
 use crate::peer::transport::TcpTransport;
 use eframe::egui;
 use std::net::TcpStream;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
@@ -25,6 +27,7 @@ pub struct ChatApp {
     my_frame_receiver: Option<Receiver<FrameRgb8>>,
     texture: Option<egui::TextureHandle>,
     my_texture: Option<egui::TextureHandle>,
+    media_pipeline: Option<Arc<MediaPipeline>>
 }
 
 impl Default for ChatApp {
@@ -37,6 +40,7 @@ impl Default for ChatApp {
             my_frame_receiver: None,
             texture: None,
             my_texture: None,
+            media_pipeline: None,
         }
     }
 }
@@ -80,7 +84,7 @@ impl eframe::App for ChatApp {
 
 impl ChatApp {
 
-    fn start_initial_peer(signaling_ip: String, my_ip: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>, feed_local: Option<std::sync::mpsc::SyncSender<FrameRgb8>>) -> Result<(), PeerError>{
+    fn start_initial_peer(signaling_ip: String, my_ip: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>, feed_local: Option<std::sync::mpsc::SyncSender<FrameRgb8>>) -> Result<Arc<MediaPipeline>, PeerError>{
         let addr = format!("{my_ip}:9001");
         let identity = Identity::new("peer_a", "Peer A", None, Some(&addr));
         let signaling = Signaling::new();
@@ -100,20 +104,28 @@ impl ChatApp {
         let ssrc_sender = peer.get_ssrc_sender()[0].id();
         let ssrc_receiver = peer.get_ssrc_receiver()[0].id();
 
+        let pipeline = Arc::new(MediaPipeline::new(ssrc_sender, ssrc_receiver));
+
         {
             let rtp_send = rtp_transport.clone();
             let rtcp_send = rtcp_transport.clone();
+            let pipeline_clone = Arc::clone(&pipeline);
             thread::spawn(move || {
-                let _ = videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_sender, ssrc_receiver, feed_local);
+                let _ = pipeline_clone.start_sender(rtp_send, rtcp_send, feed_local);
             });
         }
 
-        let _ = videopipeline::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_receiver, ssrc_sender, ui_tx);
+        {
+            let pipeline_clone = Arc::clone(&pipeline);
+            thread::spawn(move || {
+                let _ = pipeline_clone.start_receiver_with_ui(rtp_transport, rtcp_transport, ui_tx);
+            });
+        }
 
-        Ok(())
+        Ok(pipeline)
     }
 
-    fn start_joining_peer(signaling_ip: String, my_ip: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>,feed_local: Option<std::sync::mpsc::SyncSender<FrameRgb8>>) -> Result<(), PeerError>{
+    fn start_joining_peer(signaling_ip: String, my_ip: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>,feed_local: Option<std::sync::mpsc::SyncSender<FrameRgb8>>) -> Result<Arc<MediaPipeline>, PeerError>{
         let addr = format!("{my_ip}:9002");
         let identity = Identity::new("peer_b", "Peer B", None, Some(&addr));
         let signaling = Signaling::new();
@@ -137,17 +149,25 @@ impl ChatApp {
         let ssrc_sender = peer.get_ssrc_sender()[0].id();
         let ssrc_receiver = peer.get_ssrc_receiver()[0].id();
 
+        let pipeline = Arc::new(MediaPipeline::new(ssrc_sender, ssrc_receiver));
+
         {
             let rtp_send = rtp_transport.clone();
             let rtcp_send = rtcp_transport.clone();
+            let pipeline_clone = Arc::clone(&pipeline);
             thread::spawn(move || {
-                let _ = videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_sender, ssrc_receiver, feed_local);
+                let _ = pipeline_clone.start_sender(rtp_send, rtcp_send, feed_local);
             });
         }
 
-        let _ = videopipeline::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_receiver, ssrc_sender, ui_tx);
-
-        Ok(())
+        {
+            let pipeline_clone = Arc::clone(&pipeline);
+            thread::spawn(move || {
+                let _ = pipeline_clone.start_receiver_with_ui(rtp_transport, rtcp_transport, ui_tx);
+            });
+        }
+        
+        Ok(pipeline)
     }
 
     fn show_home_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -179,13 +199,22 @@ impl ChatApp {
                 let signaling_ip = self.signaling_ip.clone();
                 let my_ip = self.my_ip.clone();
 
+                let (pipeline_tx, pipeline_rx) = mpsc::sync_channel::<Arc<MediaPipeline>>(1);
+
                 thread::spawn(move || {
-                    if let Err(e) =
-                        ChatApp::start_initial_peer(signaling_ip, my_ip, tx, Some(my_tx))
-                    {
-                        eprintln!("[UI] Error peer initial: {e}. Try creating a new call");
+                    match ChatApp::start_initial_peer(signaling_ip, my_ip, tx, Some(my_tx)) {
+                        Ok(pipeline) => {
+                            let _ = pipeline_tx.send(pipeline);
+                        }
+                        Err(e) => {
+                            eprintln!("[UI] Error peer initial: {e}");
+                        }
                     }
                 });
+
+                if let Ok(pipeline) = pipeline_rx.recv() {
+                    self.media_pipeline = Some(pipeline);
+                }
             }
 
             ui.add_space(8.0);
@@ -203,13 +232,22 @@ impl ChatApp {
                 let signaling_ip = self.signaling_ip.clone();
                 let my_ip = self.my_ip.clone();
 
+                let (pipeline_tx, pipeline_rx) = mpsc::sync_channel::<Arc<MediaPipeline>>(1);
+
                 thread::spawn(move || {
-                    if let Err(e) =
-                        ChatApp::start_joining_peer(signaling_ip, my_ip, tx, Some(my_tx))
-                    {
-                        eprintln!("[UI] Error peer joiner: {e}. Try joining again");
+                    match ChatApp::start_joining_peer(signaling_ip, my_ip, tx, Some(my_tx)) {
+                        Ok(pipeline) => {
+                            let _ = pipeline_tx.send(pipeline);
+                        }
+                        Err(e) => {
+                            eprintln!("[UI] Error peer joining: {e}");
+                        }
                     }
                 });
+
+                if let Ok(pipeline) = pipeline_rx.recv() {
+                    self.media_pipeline = Some(pipeline);
+                }
             }
 
             ui.add_space(20.0);
@@ -260,8 +298,16 @@ impl ChatApp {
             });
             ui.add_space(10.0);
             if ui.button("Terminar").clicked() {
+                if let Some(pipeline) = &self.media_pipeline {
+                    println!("[UI] Shutting down...");
+                    pipeline.shutdown();
+                }
+
+                self.media_pipeline = None;
                 self.frame_receiver = None;
+                self.my_frame_receiver = None;
                 self.texture = None;
+                self.my_texture = None;
                 self.state = AppState::Home;
             }
         });

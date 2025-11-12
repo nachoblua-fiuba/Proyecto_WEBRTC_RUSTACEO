@@ -33,6 +33,13 @@ impl MediaPipeline {
         }
     }
 
+    pub fn shutdown(&self) {
+        if let Ok(mut lock) = self.shutdown_lock.write() {
+            *lock = true;
+            println!("[SHUTDOWN] Shutdown signal sent to all threads");
+        }
+    }
+
     pub fn start_sender(
         &self,
         rtp_transport: IceTransport,
@@ -58,39 +65,45 @@ impl MediaPipeline {
         
         // Create channel for PLI requests from RTCP listener to encoding thread
         let (pli_tx, pli_rx) = mpsc::channel();
+
+        let shutdown_lock = Arc::clone(&self.shutdown_lock);
         
         // Create capture thread
         let buffer_clone = Arc::clone(&buffer);
+        let shutdown_clone = Arc::clone(&shutdown_lock);
         let capture_handle = thread::Builder::new()
             .name("capture-thread".to_string())
             .spawn(move || {
-                let _ = Self::capture_loop(buffer_clone, feed_local);
+                let _ = Self::capture_loop(buffer_clone, feed_local, shutdown_clone);
             })
             .map_err(|_| MediaError::SpawnError("Failed to spawn capture thread".to_string()))?;
         
         // Create RTCP listener thread (receives PLI from receiver)
         let ssrc = self.ssrc_sender;
+        let shutdown_clone = Arc::clone(&shutdown_lock);
         let rtcp_listener_handle = thread::Builder::new()
             .name("rtcp-listener-thread".to_string())
             .spawn(move || {
-                let _ = Self::rtcp_listener_loop(rtcp_socket, pli_tx, ssrc);
+                let _ = Self::rtcp_listener_loop(rtcp_socket, pli_tx, ssrc, shutdown_clone);
             })
             .map_err(|_| MediaError::SpawnError("Failed to spawn RTCP listener thread".to_string()))?;
         
         // Create encoding thread
         let buffer_clone = Arc::clone(&buffer);
+        let shutdown_clone = Arc::clone(&shutdown_lock);
         let encoding_handle = thread::Builder::new()
             .name("encoding-thread".to_string())
             .spawn(move || {
-                let _ = Self::encoding_loop(buffer_clone, tx, ready_rx, pli_rx);
+                let _ = Self::encoding_loop(buffer_clone, tx, ready_rx, pli_rx,shutdown_clone);
             })
             .map_err(|_| MediaError::SpawnError("Failed to spawn encoding thread".to_string()))?;
         
         // Create sending thread
+        let shutdown_clone = Arc::clone(&shutdown_lock);
         let sending_handle = thread::Builder::new()
             .name("sending-thread".to_string())
             .spawn(move || {
-                let _ = Self::sending_loop(rx, ready_tx, rtp_socket, receiver_rtp_addr);
+                let _ = Self::sending_loop(rx, ready_tx, rtp_socket, receiver_rtp_addr, shutdown_clone);
             })
             .map_err(|_| MediaError::SpawnError("Failed to spawn sending thread".to_string()))?;
 
@@ -118,27 +131,32 @@ impl MediaPipeline {
         
         let (encoded_tx, encoded_rx) = mpsc::sync_channel(0);
         let (pli_tx, pli_rx) = mpsc::channel();
+
+        let shutdown_lock = Arc::clone(&self.shutdown_lock);
         
+        let shutdown_clone = Arc::clone(&shutdown_lock);
         let receiving_handle = thread::Builder::new()
             .name("receiving-thread".to_string())
             .spawn(move || {
-                let _ = Self::receiving_loop(rtp_socket, encoded_tx);
+                let _ = Self::receiving_loop(rtp_socket, encoded_tx, shutdown_clone);
             })
             .map_err(|_| MediaError::SpawnError("Failed to spawn receiving thread".to_string()))?;
         
         let local_ssrc = self.ssrc_receiver;
         let remote_ssrc = self.ssrc_sender;
+        let shutdown_clone = Arc::clone(&shutdown_lock);
         let rtcp_sender_handle = thread::Builder::new()
             .name("rtcp-sender-thread".to_string())
             .spawn(move || {
-                let _ = Self::rtcp_sender_loop(rtcp_socket, pli_rx, remote_rtcp_addr, local_ssrc, remote_ssrc);
+                let _ = Self::rtcp_sender_loop(rtcp_socket, pli_rx, remote_rtcp_addr, local_ssrc, remote_ssrc, shutdown_clone);
             })
             .map_err(|_| MediaError::SpawnError("Failed to spawn RTCP sender thread".to_string()))?;
         
+        let shutdown_clone = Arc::clone(&shutdown_lock);
         let decoding_handle = thread::Builder::new()
             .name("decoding-thread".to_string())
             .spawn(move || {
-                let _ = Self::decoding_loop(encoded_rx, feed_remote, pli_tx);
+                let _ = Self::decoding_loop(encoded_rx, feed_remote, pli_tx, shutdown_clone);
             })
             .map_err(|_| MediaError::SpawnError("Failed to spawn decoding thread".to_string()))?;
 
@@ -154,13 +172,23 @@ impl MediaPipeline {
         socket: UdpSocket,
         pli_sender: Sender<()>,
         local_ssrc: u32,
+        shutdown_lock: Arc<RwLock<bool>>
     ) -> Result<(), MediaError> {
         println!("[RTCP-LISTENER] Started, listening for PLI requests");
         socket.set_read_timeout(Some(Duration::from_secs(10)))
         .map_err(|_| MediaError::SocketError("Failed to set timeout".to_string()))?;
         
         loop {
+
+            if let Ok(lock) = shutdown_lock.read() {
+                if *lock {
+                    println!("[RTCP-LISTENER] Shutdown signal received, terminating");
+                    break Ok(());
+                }
+            }
+            
             let mut buf = [0u8; 1500];
+            
             
             match socket.recv_from(&mut buf) {
                 Ok((size, src_addr)) => {
@@ -182,9 +210,14 @@ impl MediaPipeline {
                                 }
                             } else if rtcp.es_bye() {
                                 println!("[RTCP-LISTENER] Received BYE from {}", src_addr);
-                                continue;
+                                
+                                if let Ok(mut lock) = shutdown_lock.write() {
+                                    *lock = true;
+                                }
+                                break Ok(());
                             }
                         }
+                        
                         Err(e) => {
                             eprintln!("[RTCP-LISTENER] RTCP Parsing Error: {}", e);
                             continue;
@@ -192,11 +225,7 @@ impl MediaPipeline {
                     }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    println!("[RTCP-LISTENER] Timeout: no packets in 10 seconds");
-                    let mut shutdown = self.shutdown_lock.write()
-                    .map_err(|_| MediaError::LockError("Failed to acquire shutdown lock".to_string()))?;
-                    *shutdown = true;
-                    break Ok(());
+                    continue;
 
                 }
                 Err(e) => {
@@ -214,11 +243,23 @@ impl MediaPipeline {
         remote_rtcp_addr: SocketAddr,
         local_ssrc: u32,
         remote_ssrc: u32,
+        shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
         println!("[RTCP-SENDER] Started, will send PLI to {}", remote_rtcp_addr);
         
         loop {
-            match pli_receiver.recv() {
+
+            if let Ok(lock) = shutdown_lock.read() {
+                if *lock {
+                    println!("[RTCP-SENDER] Shutdown signal received, sending BYE packet");
+                    // Send BYE packet before terminating
+                    let bye_packet = Rtcp::nuevo_bye(local_ssrc, Some("Connection closed".to_string()));
+                    let _ = socket.send_to(&bye_packet.a_bytes(), remote_rtcp_addr);
+                    break Ok(());
+                }
+            }
+
+            match pli_receiver.recv_timeout(Duration::from_secs(10)) {
                 Ok(()) => {
                     println!("[RTCP-SENDER] Decoder requested keyframe, sending PLI to {}", remote_rtcp_addr);
                     
@@ -235,9 +276,12 @@ impl MediaPipeline {
                         }
                     }
                 }
-                Err(e) => {
-                    eprintln!("[RTCP-SENDER] Channel error: {}", e);
-                    Err(MediaError::ChannelError("RTCP sender channel error".to_string()))?;
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    eprintln!("[RTCP-SENDER] Channel disconnected");
+                    break Ok(());
                 }
             }
         }
@@ -246,12 +290,21 @@ impl MediaPipeline {
     // Capture loop
     fn capture_loop(
         buffer: Arc<RwLock<Option<FrameRgb8>>>, 
-        feed_local: Option<SyncSender<FrameRgb8>>
+        feed_local: Option<SyncSender<FrameRgb8>>,
+        shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
         let mut source = opencvsource::OpencvSource::new(1)
             .map_err(|_| MediaError::CaptureError("No se pudo abrir la camara".to_string()))?;
         
         loop {
+
+            if let Ok(lock) = shutdown_lock.read() {
+                if *lock {
+                    println!("[CAPTURE] Shutdown signal received, terminating");
+                    break Ok(());
+                }
+            }
+
             let nuevo_frame = source.next_frame()
                 .map_err(|_| MediaError::CaptureError("No se pudo conseguir un nuevo frame".to_string()))?;
 
@@ -271,11 +324,20 @@ impl MediaPipeline {
         sender: SyncSender<EncodedFrame>,
         receiver: Receiver<()>,
         pli_receiver: Receiver<()>,
+        shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
         let mut encoder = H264Encoder::new()
             .map_err(|_| MediaError::EncodingError("No se pudo crear el encoder".to_string()))?;
 
         loop {
+
+            if let Ok(lock) = shutdown_lock.read() {
+                if *lock {
+                    println!("[ENCODING] Shutdown signal received, terminating");
+                    break Ok(());
+                }
+            }
+
             match pli_receiver.try_recv() {
                 Ok(()) => {
                     encoder.force_intra_frame();
@@ -325,12 +387,21 @@ impl MediaPipeline {
         sender: SyncSender<()>,
         socket: UdpSocket,
         receiver_addr: SocketAddr,
+        shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
         let mut packetizer = H264RtpPacketizer::new(1400, 96);
         let mut timestamp: u32 = 0;
         const TIMESTAMP_INCREMENTO: u32 = 3000;
 
         loop {
+
+            if let Ok(lock) = shutdown_lock.read() {
+                if *lock {
+                    println!("[SENDING] Shutdown signal received, terminating");
+                    break Ok(());
+                }
+            }
+
             let encoded_frame = receiver.recv()
                 .map_err(|_| MediaError::ChannelError("Failed to receive encoded frame".to_string()))?;
             println!("[SENDING] Received encoded frame");
@@ -358,13 +429,22 @@ impl MediaPipeline {
     fn receiving_loop(
         socket: UdpSocket,
         sender: SyncSender<Option<EncodedFrame>>,
+        shutdown_lock: Arc<RwLock<bool>>,
+
     ) -> Result<(), MediaError> {
         let mut current_timestamp: Option<u32> = None;
         let mut frame_nals: Vec<Vec<u8>> = Vec::new();
         let mut fu_buffer: Vec<u8> = Vec::new();
         let mut last_sequence: Option<u16> = None;
-
         loop {
+
+            if let Ok(lock) = shutdown_lock.read() {
+                if *lock {
+                    println!("[RECEIVING] Shutdown signal received, terminating");
+                    break Ok(());
+                }
+            }
+
             let mut buf = [0u8; 2000];
             match socket.recv_from(&mut buf) {
                 Ok((size, _)) => {
@@ -452,6 +532,10 @@ impl MediaPipeline {
                         frame_nals.clear();
                     }
                 }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock ||
+                              e.kind() == std::io::ErrorKind::TimedOut => {
+                    continue;
+                }
                 Err(_e) => {
                     continue;
                 }
@@ -463,12 +547,21 @@ impl MediaPipeline {
         receiver: Receiver<Option<EncodedFrame>>,
         sender: SyncSender<FrameRgb8>,
         pli_requester: Sender<()>,
+        shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
         let mut decoder = decodedframeiterator::H264Decoder::new()
             .map_err(|_| MediaError::DecodingError("no se pudo crear el decoder".to_string()))?;
         
         let mut contador_errores_seguidos = 0;
         loop {
+
+            if let Ok(lock) = shutdown_lock.read() {
+                if *lock {
+                    println!("[DECODING] Shutdown signal received, terminating");
+                    break Ok(());
+                }
+            }
+
             let encoded_option = receiver.recv()
                 .map_err(|_| MediaError::ChannelError("no se pudo leer del channel recv->decoder".to_string()))?;
 
@@ -525,26 +618,31 @@ impl MediaPipeline {
         let (tx1, rx1) = mpsc::sync_channel(0);
         let (pli_request_tx, pli_request_rx) = mpsc::channel::<()>();
         
+        let shutdown_lock = Arc::clone(&self.shutdown_lock);
+
         let local_ssrc = self.ssrc_receiver;
         let remote_ssrc = self.ssrc_sender;
+        let shutdown_clone = Arc::clone(&shutdown_lock);
         let rtcp_sender_handle = thread::Builder::new()
             .name("rtcp-sender-thread".to_string())
             .spawn(move || {
-                let _ = Self::rtcp_sender_loop(rtcp_socket_clone, pli_request_rx, sender_rtcp_addr, local_ssrc, remote_ssrc);
+                let _ = Self::rtcp_sender_loop(rtcp_socket_clone, pli_request_rx, sender_rtcp_addr, local_ssrc, remote_ssrc, shutdown_clone);
             })
             .map_err(|_| MediaError::SpawnError("Failed to spawn RTCP sender thread".to_string()))?;
         
+        let shutdown_clone = Arc::clone(&shutdown_lock);
         let receiving_handle = thread::Builder::new()
             .name("receiving-thread".to_string())
             .spawn(move || {
-                let _ = Self::receiving_loop(rtp_socket, tx);
+                let _ = Self::receiving_loop(rtp_socket, tx, shutdown_clone);
             })
             .map_err(|_| MediaError::SpawnError("Failed to spawn receiving thread".to_string()))?;
         
+        let shutdown_clone = Arc::clone(&shutdown_lock);
         let decoding_handle = thread::Builder::new()
             .name("decoding-thread".to_string())
             .spawn(move || {
-                let _ = Self::decoding_loop(rx, tx1, pli_request_tx);
+                let _ = Self::decoding_loop(rx, tx1, pli_request_tx, shutdown_clone);
             })
             .map_err(|_| MediaError::SpawnError("Failed to spawn decoding thread".to_string()))?;
         

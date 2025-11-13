@@ -7,6 +7,7 @@ use crate::rtp::h264rtp_packetizer::H264RtpPacketizer;
 use crate::rtp::rtcp::Rtcp; 
 use crate::ice::IceTransport;
 
+use std::io::ErrorKind;
 use std::sync::{Arc, RwLock};
 use std::thread;
 use std::sync::mpsc::{self, Receiver, SyncSender, Sender};
@@ -224,8 +225,12 @@ impl MediaPipeline {
                         }
                     }
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    continue;
+                Err(e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
+                    println!("[RTCP-LISTENER] Se expiro el timeout de lectura del socket RTCP, shutting down...");
+                    if let Ok(mut lock) = shutdown_lock.write() {
+                                    *lock = true;
+                                }
+                                break Ok(());
 
                 }
                 Err(e) => {
@@ -293,7 +298,7 @@ impl MediaPipeline {
         feed_local: Option<SyncSender<FrameRgb8>>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
-        let mut source = opencvsource::OpencvSource::new(1)
+        let mut source = opencvsource::OpencvSource::new(0)
             .map_err(|_| MediaError::CaptureError("No se pudo abrir la camara".to_string()))?;
         
         loop {

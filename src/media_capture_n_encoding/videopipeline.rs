@@ -264,7 +264,7 @@ impl MediaPipeline {
                 }
             }
 
-            match pli_receiver.recv_timeout(Duration::from_secs(10)) {
+            match pli_receiver.recv_timeout(Duration::from_secs(3)) {
                 Ok(()) => {
                     println!("[RTCP-SENDER] Decoder requested keyframe, sending PLI to {}", remote_rtcp_addr);
                     
@@ -282,6 +282,8 @@ impl MediaPipeline {
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
+                    // keep-alive: desp lo reemplazaremos por los sender reports
+                    socket.send_to(&[], remote_rtcp_addr);
                     continue;
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => {

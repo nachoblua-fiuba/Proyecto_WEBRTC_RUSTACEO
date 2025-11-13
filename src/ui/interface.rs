@@ -27,7 +27,8 @@ pub struct ChatApp {
     my_frame_receiver: Option<Receiver<FrameRgb8>>,
     texture: Option<egui::TextureHandle>,
     my_texture: Option<egui::TextureHandle>,
-    media_pipeline: Option<Arc<MediaPipeline>>
+    media_pipeline: Option<Arc<MediaPipeline>>,
+    disconnect_receiver: Option<Receiver<()>>,
 }
 
 impl Default for ChatApp {
@@ -41,6 +42,7 @@ impl Default for ChatApp {
             texture: None,
             my_texture: None,
             media_pipeline: None,
+            disconnect_receiver: None,
         }
     }
 }
@@ -73,6 +75,24 @@ impl eframe::App for ChatApp {
             }
         }
 
+        if let Some(disconnect_rx) = &self.disconnect_receiver {
+        if disconnect_rx.try_recv().is_ok() {
+            println!("[UI] REMOTE PEER DISCONNECTED - Returning to home");
+            
+            if let Some(pipeline) = &self.media_pipeline {
+                pipeline.shutdown();
+            }
+            
+            self.media_pipeline = None;
+            self.frame_receiver = None;
+            self.my_frame_receiver = None;
+            self.disconnect_receiver = None;
+            self.texture = None;
+            self.my_texture = None;
+            self.state = AppState::Home;
+        }
+    }
+
         ctx.request_repaint();
 
         egui::CentralPanel::default().show(ctx, |ui| match &self.state {
@@ -84,7 +104,12 @@ impl eframe::App for ChatApp {
 
 impl ChatApp {
 
-    fn start_initial_peer(signaling_ip: String, my_ip: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>, feed_local: Option<std::sync::mpsc::SyncSender<FrameRgb8>>) -> Result<Arc<MediaPipeline>, PeerError>{
+    fn start_initial_peer(signaling_ip: String, 
+        my_ip: String, 
+        ui_tx: std::sync::mpsc::Sender<FrameRgb8>, 
+        feed_local: Option<std::sync::mpsc::SyncSender<FrameRgb8>>, 
+        disconnect_tx: std::sync::mpsc::Sender<()>,
+    ) -> Result<Arc<MediaPipeline>, PeerError>{
         let addr = format!("{my_ip}:9001");
         let identity = Identity::new("peer_a", "Peer A", None, Some(&addr));
         let signaling = Signaling::new();
@@ -118,14 +143,19 @@ impl ChatApp {
         {
             let pipeline_clone = Arc::clone(&pipeline);
             thread::spawn(move || {
-                let _ = pipeline_clone.start_receiver_with_ui(rtp_transport, rtcp_transport, ui_tx);
+                let _ = pipeline_clone.start_receiver_with_ui(rtp_transport, rtcp_transport, ui_tx, disconnect_tx);
             });
         }
 
         Ok(pipeline)
     }
 
-    fn start_joining_peer(signaling_ip: String, my_ip: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>,feed_local: Option<std::sync::mpsc::SyncSender<FrameRgb8>>) -> Result<Arc<MediaPipeline>, PeerError>{
+    fn start_joining_peer(signaling_ip: String, 
+        my_ip: String, 
+        ui_tx: std::sync::mpsc::Sender<FrameRgb8>,
+        feed_local: Option<std::sync::mpsc::SyncSender<FrameRgb8>>,
+        disconnect_tx: std::sync::mpsc::Sender<()>,
+    ) -> Result<Arc<MediaPipeline>, PeerError>{
         let addr = format!("{my_ip}:9002");
         let identity = Identity::new("peer_b", "Peer B", None, Some(&addr));
         let signaling = Signaling::new();
@@ -163,7 +193,7 @@ impl ChatApp {
         {
             let pipeline_clone = Arc::clone(&pipeline);
             thread::spawn(move || {
-                let _ = pipeline_clone.start_receiver_with_ui(rtp_transport, rtcp_transport, ui_tx);
+                let _ = pipeline_clone.start_receiver_with_ui(rtp_transport, rtcp_transport, ui_tx, disconnect_tx);
             });
         }
         
@@ -190,8 +220,10 @@ impl ChatApp {
             if ui.button("Iniciar llamada").clicked() {
                 let (tx, rx) = mpsc::channel();
                 let (my_tx, my_rx) = mpsc::sync_channel::<FrameRgb8>(1);
+                let (disconnect_tx, disconnect_rx) = mpsc::channel::<()>();
                 self.frame_receiver = Some(rx);
                 self.my_frame_receiver = Some(my_rx);
+                self.disconnect_receiver = Some(disconnect_rx);
                 self.texture = None;
                 self.my_texture = None;
                 self.state = AppState::InCall;
@@ -202,7 +234,7 @@ impl ChatApp {
                 let (pipeline_tx, pipeline_rx) = mpsc::sync_channel::<Arc<MediaPipeline>>(1);
 
                 thread::spawn(move || {
-                    match ChatApp::start_initial_peer(signaling_ip, my_ip, tx, Some(my_tx)) {
+                    match ChatApp::start_initial_peer(signaling_ip, my_ip, tx, Some(my_tx), disconnect_tx) {
                         Ok(pipeline) => {
                             let _ = pipeline_tx.send(pipeline);
                         }
@@ -223,8 +255,10 @@ impl ChatApp {
             if ui.button("Unirse a llamada").clicked() {
                 let (tx, rx) = mpsc::channel();
                 let (my_tx, my_rx) = mpsc::sync_channel::<FrameRgb8>(1);
+                let (disconnect_tx, disconnect_rx) = mpsc::channel::<()>();
                 self.frame_receiver = Some(rx);
                 self.my_frame_receiver = Some(my_rx);
+                self.disconnect_receiver = Some(disconnect_rx);
                 self.texture = None;
                 self.my_texture = None;
                 self.state = AppState::InCall;
@@ -235,7 +269,7 @@ impl ChatApp {
                 let (pipeline_tx, pipeline_rx) = mpsc::sync_channel::<Arc<MediaPipeline>>(1);
 
                 thread::spawn(move || {
-                    match ChatApp::start_joining_peer(signaling_ip, my_ip, tx, Some(my_tx)) {
+                    match ChatApp::start_joining_peer(signaling_ip, my_ip, tx, Some(my_tx), disconnect_tx) {
                         Ok(pipeline) => {
                             let _ = pipeline_tx.send(pipeline);
                         }
@@ -308,6 +342,7 @@ impl ChatApp {
                 self.my_frame_receiver = None;
                 self.texture = None;
                 self.my_texture = None;
+                self.disconnect_receiver = None;
                 self.state = AppState::Home;
             }
         });

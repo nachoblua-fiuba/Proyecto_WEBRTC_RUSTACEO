@@ -439,10 +439,18 @@ impl MediaPipeline {
         shutdown_lock: Arc<RwLock<bool>>,
 
     ) -> Result<(), MediaError> {
+
+        socket.set_read_timeout(Some(Duration::from_secs(4)))
+            .map_err(|_| MediaError::SocketError("Failed to set timeout".to_string()))?;
+
         let mut current_timestamp: Option<u32> = None;
         let mut frame_nals: Vec<Vec<u8>> = Vec::new();
         let mut fu_buffer: Vec<u8> = Vec::new();
         let mut last_sequence: Option<u16> = None;
+
+        let mut consecutive_timeouts = 0;
+        const MAX_TIMEOUTS: u32 = 3;
+
         loop {
 
             if let Ok(lock) = shutdown_lock.read() {
@@ -455,6 +463,9 @@ impl MediaPipeline {
             let mut buf = [0u8; 2000];
             match socket.recv_from(&mut buf) {
                 Ok((size, _)) => {
+
+                    consecutive_timeouts=0;
+
                     let Some(rtp_info) = rtp::h264rtp_packetizer::parse_rtp_packet(&buf[..size]) else {
                         eprintln!("Failed to parse RTP packet");
                         continue;
@@ -540,7 +551,20 @@ impl MediaPipeline {
                     }
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock ||
-                              e.kind() == std::io::ErrorKind::TimedOut => {
+                                    e.kind() == std::io::ErrorKind::TimedOut => {
+                    consecutive_timeouts += 1;
+                    println!("[RECEIVER] Timeout {} of {} (no data for 4s)", 
+                        consecutive_timeouts, MAX_TIMEOUTS);
+                    
+                    if consecutive_timeouts >= MAX_TIMEOUTS {
+                        println!("[RECEIVER] REMOTE PEER DISCONNECTED (no data for 12s)");
+                        
+                        if let Ok(mut lock) = shutdown_lock.write() {
+                            *lock = true;
+                        }
+                        
+                        break Ok(());
+                    }
                     continue;
                 }
                 Err(_e) => {
@@ -605,6 +629,7 @@ impl MediaPipeline {
         rtp_transport: IceTransport,
         rtcp_transport: IceTransport,
         ui_sender: Sender<FrameRgb8>,
+        disconnect_notifier: Sender<()>,
     ) -> Result<(), MediaError> {
         let sender_rtcp_addr = *rtcp_transport.remote_addr();
         
@@ -646,10 +671,14 @@ impl MediaPipeline {
             .map_err(|_| MediaError::SpawnError("Failed to spawn receiving thread".to_string()))?;
         
         let shutdown_clone = Arc::clone(&shutdown_lock);
+        let disconnect_notifier_clone = disconnect_notifier.clone();
         let decoding_handle = thread::Builder::new()
             .name("decoding-thread".to_string())
             .spawn(move || {
-                let _ = Self::decoding_loop(rx, tx1, pli_request_tx, shutdown_clone);
+                let result = Self::decoding_loop(rx, tx1, pli_request_tx, shutdown_clone);
+                if result.is_ok() {
+                    disconnect_notifier_clone.send(()).ok();
+                }
             })
             .map_err(|_| MediaError::SpawnError("Failed to spawn decoding thread".to_string()))?;
         
@@ -692,13 +721,13 @@ pub fn main_thread_sender(
     pipeline.start_sender(rtp_transport, rtcp_transport, feed_local)
 }
 
-pub fn main_thread_receiver_with_ui(
-    rtp_transport: IceTransport,
-    rtcp_transport: IceTransport,
-    ssrc_sender: u32,
-    ssrc_receiver: u32,
-    ui_sender: Sender<FrameRgb8>,
-) -> Result<(), MediaError> {
-    let pipeline = MediaPipeline::new(ssrc_sender, ssrc_receiver);
-    pipeline.start_receiver_with_ui(rtp_transport, rtcp_transport, ui_sender)
-}
+// pub fn main_thread_receiver_with_ui(
+//     rtp_transport: IceTransport,
+//     rtcp_transport: IceTransport,
+//     ssrc_sender: u32,
+//     ssrc_receiver: u32,
+//     ui_sender: Sender<FrameRgb8>,
+// ) -> Result<(), MediaError> {
+//     let pipeline = MediaPipeline::new(ssrc_sender, ssrc_receiver);
+//     pipeline.start_receiver_with_ui(rtp_transport, rtcp_transport, ui_sender)
+// }

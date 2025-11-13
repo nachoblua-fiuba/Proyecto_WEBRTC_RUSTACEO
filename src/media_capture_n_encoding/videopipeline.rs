@@ -80,7 +80,7 @@ impl MediaPipeline {
             .map_err(|_| MediaError::SpawnError("Failed to spawn capture thread".to_string()))?;
         
         // Create RTCP listener thread (receives PLI from receiver)
-        let ssrc = self.ssrc_sender;
+        let ssrc = self.ssrc_receiver;
         let shutdown_clone = Arc::clone(&shutdown_lock);
         let rtcp_listener_handle = thread::Builder::new()
             .name("rtcp-listener-thread".to_string())

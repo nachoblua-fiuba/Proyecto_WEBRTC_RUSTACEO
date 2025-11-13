@@ -9,7 +9,7 @@ use crate::peer::transport::TcpTransport;
 use eframe::egui;
 use std::net::TcpStream;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
 #[derive(Default)]
@@ -47,16 +47,33 @@ impl Default for ChatApp {
 
 impl eframe::App for ChatApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Check if frame_receiver is disconnected
         if let Some(receiver) = &self.frame_receiver {
-            while let Ok(frame) = receiver.try_recv() {
-                let video = frame.render_egui();
-                match &mut self.texture {
-                    Some(texture) => texture.set(video, egui::TextureOptions::default()),
-                    None => {
-                        self.texture =
-                            Some(ctx.load_texture("video", video, egui::TextureOptions::default()))
+            let mut should_shutdown = false;
+            
+            loop {
+                match receiver.try_recv() {
+                    Ok(frame) => {
+                        let video = frame.render_egui();
+                        match &mut self.texture {
+                            Some(texture) => texture.set(video, egui::TextureOptions::default()),
+                            None => {
+                                self.texture =
+                                    Some(ctx.load_texture("video", video, egui::TextureOptions::default()))
+                            }
+                        }
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        // Channel is closed, trigger shutdown
+                        should_shutdown = true;
+                        break;
                     }
                 }
+            }
+            
+            if should_shutdown {
+                self.shutdown_call();
             }
         }
 
@@ -168,6 +185,21 @@ impl ChatApp {
         }
         
         Ok(pipeline)
+    }
+
+    fn shutdown_call(&mut self) {
+        println!("[UI] Connection lost - shutting down call...");
+        
+        if let Some(pipeline) = &self.media_pipeline {
+            pipeline.shutdown();
+        }
+
+        self.media_pipeline = None;
+        self.frame_receiver = None;
+        self.my_frame_receiver = None;
+        self.texture = None;
+        self.my_texture = None;
+        self.state = AppState::Home;
     }
 
     fn show_home_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -298,17 +330,7 @@ impl ChatApp {
             });
             ui.add_space(10.0);
             if ui.button("Terminar").clicked() {
-                if let Some(pipeline) = &self.media_pipeline {
-                    println!("[UI] Shutting down...");
-                    pipeline.shutdown();
-                }
-
-                self.media_pipeline = None;
-                self.frame_receiver = None;
-                self.my_frame_receiver = None;
-                self.texture = None;
-                self.my_texture = None;
-                self.state = AppState::Home;
+                self.shutdown_call();
             }
         });
     }

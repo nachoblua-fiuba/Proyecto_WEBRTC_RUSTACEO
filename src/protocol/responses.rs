@@ -1,6 +1,15 @@
 use std::collections::HashMap;
 use crate::protocol::message::Message;
 
+pub fn build_base_ack(command: &str, status: &str, reason: &str) -> Message {
+    let mut payload = HashMap::new();
+    payload.insert("command".to_string(), command.to_string());
+    payload.insert("status".to_string(), status.to_string());
+    payload.insert("reason".to_string(), reason.to_string());
+
+    Message::from_parts("ack", payload)
+}
+
 pub fn build_ack(status: &str, reason: &str) -> Message {
     let mut payload = HashMap::new();
     payload.insert("status".to_string(), status.to_string());
@@ -9,13 +18,8 @@ pub fn build_ack(status: &str, reason: &str) -> Message {
     Message::from_parts("ack", payload)
 }
 
-/// Construye la respuesta del servidor al REGISTER.
-pub fn build_register_response_(status: &str, reason: &str) -> Message {
-    let mut payload = HashMap::new();
-    payload.insert("status".to_string(), status.to_string());
-    payload.insert("reason".to_string(), reason.to_string());
-
-    Message::from_parts("register", payload)
+pub fn build_register_response() -> Message {
+    build_base_ack("register", "ok", "")
 }
 
 /// Respuesta del servidor a un LOGIN.
@@ -23,25 +27,18 @@ pub fn build_register_response_(status: &str, reason: &str) -> Message {
 /// status: "ok" o "error"
 /// id: id numérico del usuario si status="ok", sino ""
 /// reason: "" si ok, o motivo del error
-pub fn build_login_response_(status: &str, id: &str, reason: &str) -> Message {
-    let mut payload = HashMap::new();
-    payload.insert("status".to_string(), status.to_string());
-    payload.insert("id".to_string(), id.to_string());
-    payload.insert("reason".to_string(), reason.to_string());
-
-    Message::from_parts("login", payload)
+pub fn build_login_response(id: u64) -> Message {
+    let mut msg = build_base_ack("login", "ok", "");
+    msg.insert("id".to_string(), id.to_string());
+    msg
 }
 
 /// Respuesta del servidor a un LOGOUT.
 ///
 /// status: "ok" o "error"
 /// reason: vacío si ok, o descripción del error.
-pub fn build_logout_response_(status: &str, reason: &str) -> Message {
-    let mut payload = HashMap::new();
-    payload.insert("status".to_string(), status.to_string());
-    payload.insert("reason".to_string(), reason.to_string());
-
-    Message::from_parts("logout", payload)
+pub fn build_logout_response() -> Message {
+    build_base_ack("logout", "ok", "")
 }
 
 /// Notificación enviada al target de la llamada.
@@ -70,25 +67,15 @@ pub fn build_incoming_answer(sdp: &str) -> Message {
 
 /// Respuesta del servidor al mensaje bye enviado por un peer.
 pub fn build_bye_response(status: &str, reason: &str) -> Message {
-    let mut payload = HashMap::new();
-    payload.insert("status".to_string(), status.to_string());
-    payload.insert("reason".to_string(), reason.to_string());
-    Message::from_parts("bye", payload)
+    build_base_ack("bye", status, reason)
 }
+
 
 
     // =============================================
     // ===============   Estas no van ahora, luego las saco   ====================
     // =============================================
 
-
-/// Función auxiliar: construir respuesta de register
-pub fn build_register_response(user_id: u64) -> Message {
-    let mut response_payload = HashMap::new();
-    response_payload.insert("status".to_string(), "ok".to_string());
-    response_payload.insert("id".to_string(), user_id.to_string());
-    Message::from_parts("register", response_payload)
-}
 
 /// Función auxiliar: construir respuesta de error
 pub fn build_error_message(reason: &str) -> Message {
@@ -99,21 +86,12 @@ pub fn build_error_message(reason: &str) -> Message {
 }
 
 /// Función auxiliar: construir respuesta de login
-pub fn build_login_response(user_id: u64) -> Message {
+pub fn build_login_response_(user_id: u64) -> Message {
     let mut response_payload = HashMap::new();
     response_payload.insert("status".to_string(), "ok".to_string());
     response_payload.insert("id".to_string(), user_id.to_string());
     Message::from_parts("login", response_payload)
 }
-
-/// Función auxiliar: construir respuesta de logout
-pub fn build_logout_response(user_id: u64) -> Message {
-    let mut payload = HashMap::new();
-    payload.insert("status".to_string(), "ok".to_string());
-    payload.insert("id".to_string(), user_id.to_string());
-    Message::from_parts("logout", payload)
-}
-
 
 pub fn build_call_message(from_id: u64, from_username: &str) -> Message {
     let mut payload = HashMap::new();

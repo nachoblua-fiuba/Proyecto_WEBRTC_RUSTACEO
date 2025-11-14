@@ -17,8 +17,8 @@ use crate::signaling_server::utils_event::{
 
 use crate::protocol::responses::{
     build_register_response, build_login_response, 
-    build_logout_response, build_error_message,
-    build_call_ack, build_call_message,
+    build_logout_response,
+    build_base_ack, build_incoming_call,
 };
 
 use std::sync::{mpsc::Sender};
@@ -81,28 +81,30 @@ impl Event {
     }
 
     pub fn execute_register(&self, state: &Arc<RwLock<ServerState>>) -> Message {
-        let (username, password) = match get_username_password(self.message().get_payload(), self) {
-            Some(data) => data,
-            None => return build_error_message("Missing username or password"),
+        let msg_type = self.message().get_type();
+        let (username, password) = match get_username_password(self.message().get_payload()) {
+            Ok(data) => data,
+            Err(reason) => return build_base_ack(msg_type, "error", reason),
         };
-        if let Err(err_msg) = check_username_available(state, username) {
+        if let Err(err_msg) = check_username_available(state, username, msg_type) {
             return err_msg;
         }
         let mut state_w = match state.write() {
             Ok(lock) => lock,
-            Err(_) => return build_error_message("Failed to acquire write lock"),
+            Err(_) => return build_base_ack(msg_type, "error", "Failed to acquire write lock"),
         };
         let user_id = add_new_user_locked(&mut state_w, username, password);
         if !persist_user_or_rollback(&mut state_w, user_id, |_| {}) {
-            return build_error_message("Failed to persist user");
+            return build_base_ack(msg_type, "error", "Failed to persist user");
         }
-        build_register_response(user_id)
+        build_register_response()
     }
 
     pub fn execute_login(&self, state: &Arc<RwLock<ServerState>>) -> Message {
-        let (username, password) = match get_username_password(self.message().get_payload(), self) {
-            Some(data) => data,
-            None => return build_error_message("Missing username or password"),
+        let msg_type = self.message().get_type();
+        let (username, password) = match get_username_password(self.message().get_payload()) {
+            Ok(data) => data,
+            Err(reason) => return build_base_ack(msg_type,"error", reason),
         };
         let user_id = match validate_login(state, username, password) {
             Ok(id) => id,
@@ -110,7 +112,7 @@ impl Event {
         };
         let mut state_w = match state.write() {
             Ok(lock) => lock,
-            Err(_) => return build_error_message("Failed to acquire write lock"),
+            Err(_) => return build_base_ack(msg_type, "error","Failed to acquire write lock"),
         };
         register_client_connection(&mut state_w, user_id, &self.client_tx);
         build_login_response(user_id)
@@ -118,51 +120,54 @@ impl Event {
 
 
     pub fn execute_logout(&self, state: &Arc<RwLock<ServerState>>) -> Message {
+        let msg_type = self.message().get_type();
         let payload = self.message().get_payload();
         let user_id = match parse_user_id_from_payload(payload) {
             Some(id) => id,
-            None => return build_error_message("Missing or invalid user id"),
+            None => return build_base_ack(msg_type, "error","Missing or invalid user id"),
         };
 
         let mut state_w = match state.write() {
             Ok(lock) => lock,
-            Err(_) => return build_error_message("Failed to acquire write lock"),
+            Err(_) => return build_base_ack(msg_type, "error","Failed to acquire write lock"),
         };
 
         deregister_client_connection(&mut state_w, user_id);
 
-        build_logout_response(user_id)
+        build_logout_response()
     }
 
     pub fn execute_users(&self, state: &Arc<RwLock<ServerState>>) -> Message {
         let state_r = match state.read() {
             Ok(lock) => lock,
-            Err(_) => return build_error_message("Failed to acquire read lock"),
+            Err(_) => return build_base_ack("users", "error", "Failed to acquire read lock"),
         };
-        let payload = build_users_payload(&state_r);
-
-        Message::from_parts("users", payload)
+        let users_payload = build_users_payload(&state_r);
+        let mut msg = build_base_ack("users", "ok", "");
+        msg.extend_payload(users_payload);
+        msg
     }
 
     pub fn execute_call(&self, state: &Arc<RwLock<ServerState>>) -> Message {
-        let (caller_id, target_id, caller_username, _target_username): (u64, u64, String, String) =
-            match get_ids_and_usernames(self, state) {
+        let msg_type = self.message().get_type(); // "call"
+        let (caller_id, target_id, caller_username, _target_username) =
+            match get_ids_and_usernames(self, state, msg_type) {
                 Ok(tuple) => tuple,
                 Err(msg) => return msg,
             };
-        if let Err(msg) = verify_users_connected(state, caller_id, target_id) {
+        if let Err(msg) = verify_users_connected(state, caller_id, target_id, msg_type) {
             return msg;
         }
         {
             let mut state_w = match state.write() {
                 Ok(lock) => lock,
-                Err(_) => return build_error_message("Failed to acquire write lock"),
+                Err(_) => return build_base_ack(msg_type, "error", "Failed to acquire write lock"),
             };
             set_caller_busy(&mut state_w, caller_id);
         }
-        let msg_to_target = build_call_message(caller_id, &caller_username);
-        let msg_to_caller = build_call_ack(target_id);
-        if let Err(msg) = send_to_target(state, target_id, msg_to_target) {
+        let msg_to_target = build_incoming_call(caller_id, &caller_username);
+        let msg_to_caller = build_base_ack(msg_type, "ok", "");
+        if let Err(msg) = send_to_target(state, target_id, msg_to_target, msg_type) {
             return msg;
         }
         msg_to_caller

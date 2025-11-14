@@ -17,7 +17,7 @@ use crate::protocol::message::Message;
 use std::sync::mpsc::Receiver;
 use std::sync::mpsc;
 use std::sync::mpsc::Sender;
-use crate::protocol::responses::build_error_message;
+use crate::protocol::responses::build_ack;
 
 /// Loop que escucha el canal rx y envía cada mensaje al cliente.
 pub fn client_writer_loop(mut writer: BufWriter<TcpStream>, rx: Receiver<Message>) {
@@ -113,7 +113,7 @@ pub fn message_loop<R: BufRead>(
         let client_id = match msg.get_client_id() {
             Ok(id) => id,
             Err(_) => {
-                let _ = resp_tx.send(build_error_message("Missing or invalid client id"));
+                let _ = resp_tx.send(build_ack("error","Missing or invalid client id"));
                 continue;
             }
         };

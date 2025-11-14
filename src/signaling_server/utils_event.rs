@@ -1,63 +1,25 @@
 // utils_event.rs
 use crate::signaling_server::server_state::ServerState;
-use std::sync::{Arc, RwLock, RwLockReadGuard};
+use std::sync::{Arc, RwLock};
 
 use std::collections::HashMap;
 use crate::signaling_server::server_entities::{User, UserState};
 use crate::signaling_server::send_error::SendError;
 use crate::signaling_server::event_c::Event;
 use crate::protocol::message::Message;
-use crate::protocol::responses::build_error_message;
-
-pub fn with_read_lock<F>(
-    state: &Arc<RwLock<ServerState>>,
-    sender: &impl SendError,
-    f: F,
-    ) where
-        F: FnOnce(&RwLockReadGuard<ServerState>),
-    {
-        match state.read() {
-            Ok(lock) => f(&lock),
-            Err(_) => {
-                sender.send_error("Internal server error");
-            }
-        }
-    }
-
-pub fn with_write_lock<F>(
-    state: &Arc<RwLock<ServerState>>,
-    sender: &impl SendError,
-    f: F,
-    ) where
-        F: FnOnce(&mut ServerState),
-    {
-        match state.write() {
-            Ok(mut lock) => f(&mut lock),
-            Err(_) => {
-                sender.send_error("Internal server error");
-            }
-        }
-    }
+use crate::protocol::responses::{build_base_ack, build_error_message};
 
 pub fn get_username_password<'a>(
     payload: &'a HashMap<String, String>,
-    sender: &impl SendError,
-) -> Option<(&'a str, &'a str)> {
-    let username = match payload.get("username") {
-        Some(u) => u.as_str(),
-        None => {
-            sender.send_error("Missing username");
-            return None;
-        }
-    };
-    let password = match payload.get("password") {
-        Some(p) => p.as_str(),
-        None => {
-            sender.send_error("Missing password");
-            return None;
-        }
-    };
-    Some((username, password))
+) -> Result<(&'a str, &'a str), &'static str> {
+    let username = payload.get("username")
+        .map(|s| s.as_str())
+        .ok_or("Missing username")?;
+    let password = payload.get("password")
+        .map(|s| s.as_str())
+        .ok_or("Missing password")?;
+
+    Ok((username, password))
 }
 
 /// Verifica si un username ya existe (ya tenemos &mut ServerState)
@@ -129,37 +91,20 @@ pub fn get_target_id_from_payload(event: &Event) -> Option<u64> {
     }
 }
 
-// Envía un mensaje a un usuario conectado
+// Envío al target con el nuevo patrón
 pub fn send_to_target(
     state: &Arc<RwLock<ServerState>>,
     target_id: u64,
     msg: Message,
+    msg_type: &str,
 ) -> Result<(), Message> {
-    let state = state.read().map_err(|_| build_error_message("Failed to acquire read lock"))?;
-    if let Some(tx) = state.get_connection(target_id) {
+    let state_r = state.read().map_err(|_| build_base_ack(msg_type, "error", "Failed to acquire read lock"))?;
+    if let Some(tx) = state_r.get_connection(target_id) {
         tx.send(msg)
-            .map_err(|_| build_error_message("Failed to send message"))?;
+            .map_err(|_| build_base_ack(msg_type, "error", "Failed to send message"))?;
         Ok(())
     } else {
-        Err(build_error_message("Target not connected"))
-    }
-}
-
-// Versión de with_read_lock que devuelve valor
-pub fn with_read_lock_return<F, R>(
-    state: &Arc<RwLock<ServerState>>,
-    sender: &impl crate::signaling_server::send_error::SendError,
-    f: F,
-) -> Option<R>
-where
-    F: FnOnce(&ServerState) -> Option<R>,
-{
-    match state.read() {
-        Ok(lock) => f(&lock),
-        Err(_) => {
-            sender.send_error("Internal server error");
-            None
-        }
+        Err(build_base_ack(msg_type, "error", "Target not connected"))
     }
 }
 
@@ -175,39 +120,28 @@ pub fn get_caller_and_target_usernames(
     Some((caller_username, target_username))
 }
 
-pub fn verify_caller_connected(
+pub fn check_username_available(
     state: &Arc<RwLock<ServerState>>,
-    caller_id: u64,
-    event: &Event,
-) -> Result<(), ()> {
-    let caller_state = match with_read_lock_return(state, event, |state| {
-        state.get_user(caller_id).map(|u| u.get_state().clone())
-    }) {
-        Some(s) => s,
-        None => {
-            event.send_error("Caller not found");
-            return Err(());
-        }
-    };
-
-    if caller_state != UserState::Connected {
-        event.send_error("Caller is busy or disconnected");
-        return Err(());
-    }
-
-    Ok(())
-}
-
-pub fn check_username_available(state: &Arc<RwLock<ServerState>>, username: &str) -> Result<(), Message> {
+    username: &str,
+    msg_type: &str,      
+) -> Result<(), Message> {
     let state_r = match state.read() {
         Ok(lock) => lock,
-        Err(_) => return Err(build_error_message("Failed to acquire read lock")),
+        Err(_) => {
+            return Err(build_base_ack(
+                msg_type,
+                "error",
+                "Failed to acquire read lock",
+            ))
+        }
     };
-
     if username_exists_locked(&state_r, username) {
-        return Err(build_error_message("Username already exists"));
+        return Err(build_base_ack(
+            msg_type,
+            "error",
+            "Username already exists",
+        ));
     }
-
     Ok(())
 }
 
@@ -223,17 +157,19 @@ pub fn validate_login(state: &Arc<RwLock<ServerState>>, username: &str, password
     }
 }
 
+
 pub fn get_ids_and_usernames(
     event: &Event,
     state: &Arc<RwLock<ServerState>>,
+    msg_type: &str,
 ) -> Result<(u64, u64, String, String), Message> {
-    let caller_id = event.client_id().ok_or_else(|| build_error_message("Caller ID missing"))?;
-    let target_id = get_target_id_from_payload(event).ok_or_else(|| build_error_message("Target ID missing"))?;
+    let caller_id = event.client_id().ok_or_else(|| build_base_ack(msg_type, "error", "Caller ID missing"))?;
+    let target_id = get_target_id_from_payload(event).ok_or_else(|| build_base_ack(msg_type, "error", "Target ID missing"))?;
 
-    let state_r = state.read().map_err(|_| build_error_message("Failed to acquire read lock"))?;
+    let state_r = state.read().map_err(|_| build_base_ack(msg_type, "error", "Failed to acquire read lock"))?;
     let (caller_username, target_username) =
         get_caller_and_target_usernames(&state_r, caller_id, target_id)
-            .ok_or_else(|| build_error_message("Caller or target user not found"))?;
+            .ok_or_else(|| build_base_ack(msg_type, "error", "Caller or target user not found"))?;
     
     Ok((caller_id, target_id, caller_username, target_username))
 }
@@ -242,13 +178,14 @@ pub fn verify_users_connected(
     state: &Arc<RwLock<ServerState>>,
     caller_id: u64,
     target_id: u64,
+    msg_type: &str,
 ) -> Result<(), Message> {
-    let state_r = state.read().map_err(|_| build_error_message("Failed to acquire read lock"))?;
+    let state_r = state.read().map_err(|_| build_base_ack(msg_type, "error", "Failed to acquire read lock"))?;
     if !state_r.is_user_connected(caller_id) {
-        return Err(build_error_message("Caller not connected"));
+        return Err(build_base_ack(msg_type, "error", "Caller not connected"));
     }
     if !state_r.is_user_connected(target_id) {
-        return Err(build_error_message("Target not connected"));
+        return Err(build_base_ack(msg_type, "error", "Target not connected"));
     }
     Ok(())
 }

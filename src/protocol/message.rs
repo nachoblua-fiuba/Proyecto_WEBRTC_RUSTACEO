@@ -100,7 +100,10 @@ impl Message {
                 .map_err(|_| ProtocolError::DecodeError(format!("Invalid client id '{}'", val))),
             None => Err(ProtocolError::DecodeError("Missing client id".to_string())),
         }
-}
+    }
+    pub fn extend_payload(&mut self, extra: HashMap<String, String>) {
+        self.payload.extend(extra);
+    }
 }
 
 impl fmt::Display for Message {

@@ -2,7 +2,7 @@ use std::io::{BufRead, Write};
 use std::sync::{mpsc, Arc};
 use crate::protocol::message::Message;
 use std::sync::mpsc::Sender;
-use crate::protocol::responses::build_error_message;
+use crate::protocol::responses::build_ack;
 
 pub fn receive_message<R: BufRead>(
     reader: &mut R,
@@ -13,14 +13,14 @@ pub fn receive_message<R: BufRead>(
         Ok(0) => return None,
         Ok(_) => {}
         Err(_) => {
-            let _ = resp_tx.send(build_error_message("Failed to read from socket"));
+            let _ = resp_tx.send(build_ack("error","Failed to read from socket"));
             return None;
         }
     }
     match Message::new(&line) {
         Ok(msg) => Some(msg),
         Err(_) => {
-            let _ = resp_tx.send(build_error_message("Malformed message"));
+            let _ = resp_tx.send(build_ack("error","Malformed message"));
             None
         }
     }
@@ -31,7 +31,7 @@ pub fn validate_message_type(resp_tx: &Arc<Sender<Message>>, msg: &Message) -> b
     let msg_type = msg.get_type();
 
     if msg_type != "login" && msg_type != "register" {
-        let _ = resp_tx.send(build_error_message("Expected login or register message"));
+        let _ = resp_tx.send(build_ack("error","Expected login or register message"));
         false
     } else {
         true
@@ -58,15 +58,6 @@ pub fn should_exit_loop(msg: &Message, response: &Message) -> bool {
     }
 }
 
-/// Envía un mensaje de error al cliente
-pub fn send_error<W: Write>(writer: &mut W, reason: &str) {
-    let mut payload = std::collections::HashMap::new();
-    payload.insert("reason".to_string(), reason.to_string());
-    let msg = Message::from_parts("error", payload);
-    let _ = send_response_to_client(writer, &msg);
-}
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,17 +78,6 @@ mod tests {
         }
         let output = String::from_utf8(buffer).unwrap();
         assert!(output.contains("login|status=ok"));
-    }
-
-    #[test]
-    fn test_send_error() {
-        let mut buffer = Vec::new();
-        {
-            let mut writer = BufWriter::new(&mut buffer);
-            send_error(&mut writer, "Something went wrong");
-        }
-        let output = String::from_utf8(buffer).unwrap();
-        assert!(output.contains("error|reason=Something went wrong"));
     }
 
     #[test]

@@ -76,6 +76,12 @@ pub fn build_bye_response(status: &str, reason: &str) -> Message {
     Message::from_parts("bye", payload)
 }
 
+
+    // =============================================
+    // ===============   Estas no van ahora, luego las saco   ====================
+    // =============================================
+
+
 /// Función auxiliar: construir respuesta de register
 pub fn build_register_response(user_id: u64) -> Message {
     let mut response_payload = HashMap::new();

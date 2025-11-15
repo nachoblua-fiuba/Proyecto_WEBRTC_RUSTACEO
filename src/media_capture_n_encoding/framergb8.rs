@@ -22,6 +22,7 @@ impl<E> From<FrameError> for CaptureError<E> {
     }
 }
 
+#[derive(Clone)]
 pub struct FrameRgb8 { //fijarse mas adelante el tema de los sealed trait pattern para hacer que solamente sea generic sobre un conjunto de tipos....
     data: Vec<u8>,
     width: usize,

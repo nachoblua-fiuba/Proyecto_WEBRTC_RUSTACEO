@@ -15,5 +15,8 @@ pub enum MediaError {
 
     ChannelError(String),
 
+    LockError(String),
+
     UnknownError(String),
+
 }

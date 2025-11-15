@@ -26,7 +26,7 @@ pub fn process_register(
     let mut state_w = state.write()
         .map_err(|_| build_base_ack(msg_type, "error", "Failed to acquire write lock"))?;
     let user_id = add_new_user_locked(&mut state_w, username, password);
-    if persist_user_or_rollback(&mut state_w, user_id, |_| {}) {
+    if !persist_user_or_rollback(&mut state_w, user_id) {
         state_w.remove_user(user_id);
         return Err(build_base_ack(msg_type, "error", "Failed to persist user"));
     }
@@ -47,15 +47,12 @@ pub fn process_reply(
         (responder_id, UserState::Connected),
         msg_type,
     )?;
-    let caller_state = if sdp.is_empty() {
-        UserState::Connected
-    } else {
-        UserState::Busy
-    };
+    let caller_state = if sdp.is_empty() { UserState::Connected } else { UserState::Busy };
+    let responder_state = if sdp.is_empty() { UserState::Connected } else { UserState::Busy };
     update_users_states(
         state,
         (caller_id, caller_state),
-        (responder_id, UserState::Busy),
+        (responder_id, responder_state),
     )?;
     let responder_username = get_username_locked(state, responder_id)?;
     notify_target_user(

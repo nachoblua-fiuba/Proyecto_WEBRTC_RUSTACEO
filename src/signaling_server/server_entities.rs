@@ -50,5 +50,9 @@ impl User {
     pub fn is_available(&self) -> bool {
         matches!(self.state, UserState::Connected)
     }
+
+    pub fn is_diconnected(&self) -> bool {
+        matches!(self.state, UserState::Disconnected)
+    }
 }
 

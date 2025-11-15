@@ -4,10 +4,9 @@ use std::sync::{Arc, RwLock};
 
 use std::collections::HashMap;
 use crate::signaling_server::server_entities::{User, UserState};
-use crate::signaling_server::send_error::SendError;
 use crate::signaling_server::event_c::Event;
 use crate::protocol::message::Message;
-use crate::protocol::responses::{build_base_ack, build_error_message};
+use crate::protocol::responses::build_base_ack;
 
 pub fn get_username_password<'a>(
     payload: &'a HashMap<String, String>,
@@ -76,16 +75,17 @@ pub fn build_users_payload(state: &ServerState) -> HashMap<String, String> {
 // Extrae el target_id del payload
 pub fn get_target_id_from_payload(event: &Event) -> Option<u64> {
     let payload = event.message().get_payload();
+    let msg_type = event.message().get_type();
     match payload.get("target_id") {
         Some(s) => match s.parse::<u64>() {
             Ok(id) => Some(id),
             Err(_) => {
-                event.send_error("Invalid target_id");
+                build_base_ack(msg_type, "error","Invalid target_id");
                 None
             }
         },
         None => {
-            event.send_error("Missing target_id");
+            build_base_ack(msg_type, "error","Missing target_id");
             None
         }
     }
@@ -148,12 +148,12 @@ pub fn check_username_available(
 pub fn validate_login(state: &Arc<RwLock<ServerState>>, username: &str, password: &str) -> Result<u64, Message> {
     let state_r = match state.read() {
         Ok(lock) => lock,
-        Err(_) => return Err(build_error_message("Failed to acquire read lock")),
+        Err(_) => return Err(build_base_ack("login","error", "Failed to acquire read lock")),
     };
 
     match validate_login_locked(&state_r, username, password) {
         Ok(id) => Ok(id),
-        Err(reason) => Err(build_error_message(reason)),
+        Err(reason) => Err(build_base_ack("login","error", reason)),
     }
 }
 

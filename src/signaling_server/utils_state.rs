@@ -23,18 +23,14 @@ pub fn add_new_user_locked(state: &mut ServerState, username: &str, password: &s
 pub fn persist_user_or_rollback(
     state: &mut ServerState,
     user_id: u64,
-    send_error: impl Fn(&str),
 ) -> bool {
     let user = match state.get_user(user_id) {
         Some(u) => u,
         None => {
-            send_error("User not found in state");
             return false;
         }
     };
-    if let Err(e) = save_user(user) {
-        state.remove_user(user_id);
-        send_error(&format!("Failed to save user: {:?}. Please try again.", e));
+    if let Err(_) = save_user(user) {
         return false;
     }
     true

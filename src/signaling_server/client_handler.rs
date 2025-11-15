@@ -1,8 +1,10 @@
 use std::io::{BufRead, Write};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, RwLock};
 use crate::protocol::message::Message;
 use std::sync::mpsc::Sender;
 use crate::protocol::responses::build_ack;
+use std::thread;
+use crate::signaling_server::server_state::ServerState;
 
 pub fn receive_message<R: BufRead>(
     reader: &mut R,
@@ -55,6 +57,24 @@ pub fn should_exit_loop(msg: &Message, response: &Message) -> bool {
     match response.get("status") {
         Some(s) if s == "ok" && msg.get_type() == "login" => true,
         _ => false,
+    }
+}
+
+pub fn extract_user_id(response: &Message) -> Option<u64> {
+    response
+        .get("id")
+        .and_then(|v| v.parse::<u64>().ok())
+}
+
+pub fn cleanup_client(client_tx: Arc<Sender<Message>>, writer_thread: thread::JoinHandle<()>) {
+    drop(client_tx);
+    writer_thread.join().ok();
+}
+
+pub fn cleanup_user_on_disconnect(client_id: u64, state: &Arc<RwLock<ServerState>>) {
+    if let Ok(mut st) = state.write() {
+        st.mark_user_disconnected(client_id);
+        st.remove_connection(client_id);
     }
 }
 

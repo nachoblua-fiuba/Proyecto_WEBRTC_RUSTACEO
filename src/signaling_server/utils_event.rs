@@ -189,3 +189,73 @@ pub fn verify_users_connected(
     }
     Ok(())
 }
+
+/// Valida que dos usuarios existen y que sus estados coinciden con los esperados.
+pub fn validate_users(
+    state: &Arc<RwLock<ServerState>>,
+    caller: (u64, UserState),
+    responder: (u64, UserState),
+    msg_type: &str,
+) -> Result<(), Message> {
+    let state_r = state.read()
+        .map_err(|_| build_base_ack(msg_type, "error", "Failed to acquire read lock"))?;
+    let (caller_id, expected_caller_state) = caller;
+    let (responder_id, expected_responder_state) = responder;
+    let caller_user = state_r.get_user(caller_id)
+        .ok_or_else(|| build_base_ack(msg_type, "error", "Caller does not exist"))?;
+    let responder_user = state_r.get_user(responder_id)
+        .ok_or_else(|| build_base_ack(msg_type, "error", "Responder does not exist"))?;
+    if *caller_user.get_state() != expected_caller_state {
+        return Err(build_base_ack(msg_type, "error", "Caller in invalid state"));
+    }
+    if *responder_user.get_state() != expected_responder_state {
+        return Err(build_base_ack(msg_type, "error", "Responder in invalid state"));
+    }
+    Ok(())
+}
+
+/// Actualiza los estados de dos usuarios según la lógica indicada.
+/// Recibe dos tuplas: (user_id, new_state)
+pub fn update_users_states(
+    state: &Arc<RwLock<ServerState>>,
+    caller: (u64, UserState),
+    responder: (u64, UserState),
+) -> Result<(), Message> {
+    let mut state_w = state.write()
+        .map_err(|_| build_base_ack("update_states", "error", "Failed to acquire write lock"))?;
+
+    state_w.set_user_state(caller.0, caller.1);
+    state_w.set_user_state(responder.0, responder.1);
+
+    Ok(())
+}
+
+/// Envía un mensaje al target. Se pasa una función de construcción del mensaje (`msg_builder`)
+pub fn notify_target_user<F>(
+    state: &Arc<RwLock<ServerState>>,
+    target_id: u64,
+    msg_type: &str,
+    msg_builder: F,
+) -> Result<(), Message>
+where
+    F: FnOnce() -> Message,
+{
+    let msg_to_target = msg_builder();
+    send_to_target(state, target_id, msg_to_target, msg_type)
+        .map_err(|_| build_base_ack(msg_type, "error", "Failed to send message to target"))
+}
+
+pub fn get_username_locked(
+    state: &Arc<RwLock<ServerState>>,
+    user_id: u64,
+) -> Result<String, Message> {
+    let state_r = state
+        .read()
+        .map_err(|_| build_base_ack("internal", "error", "Failed to acquire read lock"))?;
+
+    let user = state_r
+        .get_user(user_id)
+        .ok_or_else(|| build_base_ack("internal", "error", "User not found"))?;
+
+    Ok(user.get_username().to_string())
+}

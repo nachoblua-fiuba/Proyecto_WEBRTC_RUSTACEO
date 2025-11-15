@@ -7,7 +7,8 @@ use std::sync::mpsc::Sender;
 
 pub struct ServerState {
     users: HashMap<u64, User>,
-    connections: HashMap<u64, Arc<Sender<Message>>>
+    connections: HashMap<u64, Arc<Sender<Message>>>,
+    call_peers: HashMap<u64, u64>,
 }
 
 impl ServerState {
@@ -15,6 +16,7 @@ impl ServerState {
         Self {
             users: HashMap::new(),
             connections: HashMap::new(),
+            call_peers: HashMap::new(),
         }
     }
 
@@ -51,6 +53,25 @@ impl ServerState {
     pub fn remove_connection(&mut self, client_id: u64) {
         self.connections.remove(&client_id);
     }
+    
+    // Llamadas
+    pub fn add_call_pair(&mut self, a: u64, b: u64) {
+        self.call_peers.insert(a, b);
+        self.call_peers.insert(b, a);
+    }
+
+    pub fn remove_call_pair(&mut self, user_id: u64) {
+        if let Some(peer) = self.call_peers.remove(&user_id) {
+            self.call_peers.remove(&peer);
+
+            self.mark_user_available(user_id);
+            self.mark_user_available(peer);
+        }
+    }
+
+    pub fn is_in_call(&self, user_id: u64) -> bool {
+    self.call_peers.contains_key(&user_id)
+}
 
     // Actualizar estado del usuario
     pub fn set_user_state(&mut self, client_id: u64, state: UserState) {

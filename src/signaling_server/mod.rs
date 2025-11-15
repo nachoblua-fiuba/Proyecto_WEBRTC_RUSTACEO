@@ -8,6 +8,8 @@ pub mod utils_event;
 pub mod send_error;
 pub mod utils_state;
 pub mod event_c;
+pub mod process_events;
+pub mod rollback;
 
 pub use server_entities::UserState;
 pub use server_entities::User;

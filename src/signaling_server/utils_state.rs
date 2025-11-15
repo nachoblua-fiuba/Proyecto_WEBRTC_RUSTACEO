@@ -55,6 +55,7 @@ pub fn deregister_client_connection(state: &mut ServerState, user_id: u64) {
     state.mark_user_disconnected(user_id);
 }
 
+
 // Devuelve username si el usuario existe y está conectado
 pub fn get_connected_target_username(state: &ServerState, target_id: u64) -> Option<String> {
     state.get_user(target_id).and_then(|u| {
@@ -70,4 +71,3 @@ pub fn get_connected_target_username(state: &ServerState, target_id: u64) -> Opt
 pub fn set_caller_busy(state: &mut ServerState, caller_id: u64) {
     state.set_user_state(caller_id, UserState::Busy);
 }
-

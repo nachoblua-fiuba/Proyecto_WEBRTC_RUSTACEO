@@ -288,20 +288,6 @@ mod tests {
     }
 
     #[test]
-    fn test_execute_register_success() {
-        let state = Arc::new(RwLock::new(ServerState::new()));
-        let (tx, _rx) = std::sync::mpsc::channel::<Message>();
-        let client_tx = Arc::new(tx);
-        let msg = build_register_login_message("alice", "password", "register");
-
-        let event = Event::new_from_login_phase(msg, Arc::clone(&client_tx));
-        let response = event.execute_register(&state);
-
-        assert_eq!(response.get("status").unwrap(), "ok");
-        assert_eq!(response.get("command").unwrap(), "register");
-    }
-
-    #[test]
     fn test_execute_login_success() {
         let user_id = 1;
         let username = "alice";

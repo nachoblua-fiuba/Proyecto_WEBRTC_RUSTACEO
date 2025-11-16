@@ -7,7 +7,8 @@ use crate::signaling_server::client_handler::{
     receive_message,
     validate_message_type,
     send_response_to_client,
-    should_exit_loop,
+    should_exit_loop, extract_user_id,
+    cleanup_client, cleanup_user_on_disconnect,
 };
 use crate::signaling_server::errors::ServerError;
 use crate::signaling_server::server_state::ServerState;
@@ -50,7 +51,6 @@ pub fn accept_loop(
     Ok(())
 }
 
-/// Maneja un cliente individual.
 pub fn handle_client(
     socket: TcpStream,
     state: Arc<RwLock<ServerState>>,
@@ -62,61 +62,69 @@ pub fn handle_client(
     let writer = BufWriter::new(socket);
     let writer_thread = thread::spawn(move || client_writer_loop(writer, rx));
 
-    if !login_register_loop(&mut reader, &client_tx, &state) {
-        return Ok(());
-    }
-    message_loop(&mut reader, &client_tx, &state);
-    drop(client_tx);
-    writer_thread.join().ok();
+    let user_id = match login_register_loop(&mut reader, &client_tx, &state) {
+        Some(id) => id,
+        None => {
+            cleanup_client(Arc::clone(&client_tx), writer_thread);
+            return Ok(());
+        }
+    };
+    message_loop(&mut reader, &client_tx, &state, user_id);
+    cleanup_client(client_tx, writer_thread);
     Ok(())
 }
 
-/// Loop que maneja login y registro de un cliente.
 pub fn login_register_loop<R: BufRead>(
     reader: &mut R,
     resp_tx: &Arc<Sender<Message>>,
     state: &Arc<RwLock<ServerState>>,
-) -> bool {
+) -> Option<u64> {
     loop {
         let msg = match receive_message(reader, resp_tx) {
             Some(m) => m,
-            None => return false,
+            None => return None,        
         };
-
         if !validate_message_type(resp_tx, &msg) {
             continue;
         }
         let event = Event::new_from_login_phase(msg, Arc::clone(resp_tx));
         let response = event.execute_login_or_register(state);
         let should_exit = should_exit_loop(event.message(), &response);
-        if resp_tx.send(response).is_err() {
-            return false;
+        if resp_tx.send(response.clone()).is_err() {
+            return None;                 
         }
         if should_exit {
-            return true;
+            return extract_user_id(&response);
         }
     }
 }
 
 /// Loop principal de mensajes luego del login.
-
 pub fn message_loop<R: BufRead>(
     reader: &mut R,
     resp_tx: &Arc<Sender<Message>>,
     state: &Arc<RwLock<ServerState>>,
+    client_id: u64,
 ) {
     loop {
         let msg = match receive_message(reader, resp_tx) {
             Some(m) => m,
-            None => return,
+            None => {
+                cleanup_user_on_disconnect(client_id, state);
+                return;
+            }
         };
-        let client_id = match msg.get_client_id() {
+        let msg_client_id = match msg.get_client_id() {
             Ok(id) => id,
             Err(_) => {
-                let _ = resp_tx.send(build_ack("error","Missing or invalid client id"));
+                let _ = resp_tx.send(build_ack("error", "Missing or invalid client id"));
                 continue;
             }
         };
+        if msg_client_id != client_id {
+            let _ = resp_tx.send(build_ack("error", "Client ID mismatch"));
+            continue;
+        }
         let event = Event::new_from_client_message(msg, client_id, Arc::clone(resp_tx));
         let response = event.execute(state);
         let _ = resp_tx.send(response);

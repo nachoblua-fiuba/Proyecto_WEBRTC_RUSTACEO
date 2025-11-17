@@ -5,3 +5,4 @@ pub mod peer;
 pub mod peer_state;
 pub mod signaling;
 pub mod transport;
+pub mod authenticator;

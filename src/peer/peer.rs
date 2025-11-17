@@ -1,163 +1,294 @@
 use crate::peer::errors::PeerError;
 use crate::peer::identity::Identity;
 use crate::peer::peer_state::PeerState;
-use crate::peer::signaling::Signaling;
-use crate::peer::transport::Transport;
-use crate::peer::utils::{complete_ice_connection, create_ice_agent, generate_offer};
-
-use crate::protocol::peer_server::Message;
-use crate::protocol::peer_server::{
-    encode_message, make_guest_choice_call_message, make_guest_join_call_message,
-    make_guest_view_calls_message, make_host_create_call_message,
-};
-
+use crate::peer::authenticator::AuthClient;
+use crate::peer::utils::{complete_ice_connection_with_sdp, create_ice_agent, generate_offer_with_identity};
 use crate::sdp::ssrc::Ssrc;
-
+use crate::sdp::SessionDescription;
 use crate::ice::agent::IceAgent;
 use crate::ice::ice_transport::IceTransport;
+use crate::protocol::message::Message;
+use crate::protocol::senders::{build_call_message, build_reply_message, build_answer_message, build_bye_message, build_users_message};
+use std::collections::HashMap;
 
-pub struct Peer<T: Transport> {
+/// Peer que maneja videollamadas P2P con autenticación
+pub struct Peer {
     identity: Identity,
     state: PeerState,
-    signaling: Signaling<T>,
+    auth_client: AuthClient,
+    user_id: Option<u64>,
+    local_sdp: Option<SessionDescription>,
+    remote_sdp: Option<SessionDescription>,
+    current_target: Option<u64>,
 }
 
-impl<T: Transport> Peer<T> {
-    /// Crea un nuevo Peer con la identidad dada.
-    pub fn new(identity: Identity, signaling: Signaling<T>) -> Self {
-        Peer {
+impl Peer {
+    /// Crea un nuevo Peer conectándose al servidor
+    pub fn connect(server_ip: &str, server_port: u16, username: &str) -> Result<Self, PeerError> {
+        let auth_client = AuthClient::connect(server_ip, server_port)?;
+        let identity = Identity::new(username, username, None, None);
+        
+        Ok(Peer {
             identity,
             state: PeerState::Idle,
-            signaling,
+            auth_client,
+            user_id: None,
+            local_sdp: None,
+            remote_sdp: None,
+            current_target: None,
+        })
+    }
+
+    /// Registra un nuevo usuario
+    pub fn register(&mut self, username: &str, password: &str) -> Result<(), PeerError> {
+        self.auth_client.register(username, password)
+    }
+
+    /// Inicia sesión
+    pub fn login(&mut self, username: &str, password: &str) -> Result<u64, PeerError> {
+        let user_id = self.auth_client.login(username, password)?;
+        self.user_id = Some(user_id);
+        Ok(user_id)
+    }
+
+    /// Obtiene la lista de usuarios conectados
+    pub fn get_users(&mut self) -> Result<HashMap<u64, (String, String)>, PeerError> {
+        let user_id = self.user_id.ok_or_else(|| 
+            PeerError::SignalingError("No hay sesión iniciada".into())
+        )?;
+
+        let msg = build_users_message(user_id);
+        let response = self.send_and_receive(&msg)?;
+
+        if response.get_type() != "users" {
+            return Err(PeerError::SignalingError(
+                "Respuesta inesperada del servidor en users".into(),
+            ));
         }
+
+        let mut users = HashMap::new();
+        for (key, value) in response.get_payload() {
+            if key == "command" || key == "status" || key == "reason" {
+                continue;
+            }
+            
+            if let Ok(uid) = key.parse::<u64>() {
+                let parts: Vec<&str> = value.split(':').collect();
+                if parts.len() == 2 {
+                    users.insert(uid, (parts[0].to_string(), parts[1].to_string()));
+                }
+            }
+        }
+
+        Ok(users)
     }
 
-    pub fn connect_server(&mut self, transport: T) -> Result<(), PeerError> {
-        self.signaling.connect_transport(transport)?;
-        Ok(())
-    }
+    /// Inicia una videollamada como controlling peer (firma similar a la anterior)
+    pub fn start_videocall(&mut self, target_id: u64) -> Result<IceAgent, PeerError> {
+        let user_id = self.user_id.ok_or_else(|| 
+            PeerError::SignalingError("No hay sesión iniciada".into())
+        )?;
 
-    // start_videocall ahora devuelve el IceAgent creado
-    pub fn start_videocall(&mut self) -> Result<IceAgent, PeerError> {
+         self.current_target = Some(target_id);
+
+        // 1. Crear agente ICE
         let agent = create_ice_agent(true, 2)?;
-        let offer_text = generate_offer(&agent, &mut self.signaling, &self.identity)?;
-        self.send_offer(&offer_text)?;
+        
+        // 2. Generar offer SDP
+        let offer = generate_offer_with_identity(&agent, &self.identity)?;
+        self.local_sdp = Some(offer);
+        
+        // 3. Enviar call al servidor
+        let msg = build_call_message(user_id, target_id);
+        let response = self.send_and_receive(&msg)?;
+        
+        if response.get_type() != "call_ack" && response.get_type() != "ack" {
+            return Err(PeerError::SignalingError(
+                format!("Respuesta inesperada: {:?}", response.get_type())
+            ));
+        }
+        
         self.state = PeerState::Connected;
         Ok(agent)
     }
 
+    /// Espera y recibe el reply (SDP offer) del peer remoto
     pub fn receive_answer_and_connect(
         &mut self,
         agent: &mut IceAgent,
     ) -> Result<Vec<IceTransport>, PeerError> {
-        self.signaling.receive_sdp()?;
-        self.validate_remote_sdp_or_clear()?;
-        let transport = complete_ice_connection(agent, &self.signaling)?;
-        Ok(transport)
-    }
+        let user_id = self.user_id.ok_or_else(|| 
+        PeerError::SignalingError("No hay sesión iniciada".into())
+        )?;
 
-    /// Se une a una llamada existente (como controlled)
-    pub fn join_videocall(&mut self, call_id: &str) -> Result<Vec<IceTransport>, PeerError> {
-        let mut agent = create_ice_agent(false, 2)?;
-        let _offer_text = generate_offer(&agent, &mut self.signaling, &self.identity)?;
+        let target_id = self.current_target.ok_or_else(|| 
+            PeerError::SignalingError("No hay target_id guardado".into())
+        )?;
 
-        self.validate_remote_sdp_or_clear()?;
-        self.signaling.generate_answer()?;
-
-        let answer_text = self.signaling.get_local_sdp_text()?;
-        self.send_call_request(|addr| make_guest_join_call_message(call_id, addr, &answer_text))?;
-        let transport = complete_ice_connection(&mut agent, &self.signaling)?;
-
-        Ok(transport)
-    }
-
-    pub fn view_videocalls(&mut self) -> Result<(), PeerError> {
-        self.send_call_request(make_guest_view_calls_message)
-    }
-
-    pub fn choice_videocall(&mut self, call_id: &str) -> Result<(), PeerError> {
-        self.send_call_request(|addr| make_guest_choice_call_message(call_id, addr))?;
-        let _offer_sdp = self.receive_remote_sdp()?;
-        Ok(())
-    }
-
-    pub fn hangup(&mut self) {
-        // 1. Si existe un IceTransport activo, cerrarlo.
-        // 2. Limpiar la llamada activa.
-        // 3. Cambiar el estado del peer a Idle.
-        // 4. (Opcional) Notificar al signaling server que el peer se ha desconectado.
-    }
-
-    pub fn send_offer(&mut self, offer_text: &str) -> Result<(), PeerError> {
-        // Obtener dirección del peer
-        let addr = self.identity.get_addr().ok_or(PeerError::ConnectionError(
-            "No se tiene dirección del peer".to_string(),
-        ))?;
-
-        // Crear mensaje de tipo host_create_call
-        let msg = make_host_create_call_message(addr, offer_text);
-
-        // Codificar el mensaje
-        let encoded =
-            encode_message(&msg).map_err(|e| PeerError::SignalingError(format!("{:?}", e)))?;
-
-        // Enviar por signaling
-        self.signaling.send_sdp(encoded.as_bytes())?;
-
-        Ok(())
-    }
-
-    pub fn receive_answer(&mut self) -> Result<(), PeerError> {
-        self.signaling.receive_sdp()?;
-        self.validate_remote_sdp_or_clear()?;
-        Ok(())
-    }
-
-    pub fn receive_calls(&mut self) -> Result<Vec<String>, PeerError> {
-        let calls = self.signaling.receive_calls()?;
-        if calls.is_empty() {
+        // Esperar evento "reply" con el SDP offer del target
+        let event = self.receive_event()?;
+        
+        if event.get_type() != "event" {
             return Err(PeerError::SignalingError(
-                "No hay llamadas disponibles".into(),
+                format!("Esperaba evento, recibido: {}", event.get_type())
             ));
         }
-        Ok(calls)
-    }
 
-    pub fn receive_remote_sdp(&mut self) -> Result<String, PeerError> {
-        self.signaling.receive_sdp()?;
-        let sdp = self.signaling.get_remote_sdp()?;
-        Ok(sdp.to_string())
-    }
+        let command = event.get("command")
+            .ok_or_else(|| PeerError::SignalingError("Evento sin comando".into()))?;
 
-    pub fn get_ssrc_sender(&self) -> Vec<Ssrc> {
-        self.signaling.get_ssrc_sender()
-    }
-
-    pub fn get_ssrc_receiver(&self) -> Vec<Ssrc> {
-        self.signaling.get_ssrc_receiver()
-    }
-
-    fn send_call_request<F>(&mut self, msg_builder: F) -> Result<(), PeerError>
-    where
-        F: FnOnce(&str) -> Message,
-    {
-        let addr = self.identity.get_addr().ok_or(PeerError::ConnectionError(
-            "No se tiene dirección del peer".to_string(),
-        ))?;
-        let msg = msg_builder(addr);
-        let encoded =
-            encode_message(&msg).map_err(|e| PeerError::SignalingError(format!("{:?}", e)))?;
-        self.signaling.send_sdp(encoded.as_bytes())?;
-        Ok(())
-    }
-
-    fn validate_remote_sdp_or_clear(&mut self) -> Result<(), PeerError> {
-        if self.signaling.has_remote_sdp()
-            && let Err(e) = self.signaling.validate_remote_sdp() {
-                self.signaling.clear_remote_sdp();
-                return Err(e);
+        if command != "reply" {
+            return Err(PeerError::SignalingError(
+                format!("Esperaba reply, recibido: {}", command)
+            ));
         }
+
+        let sdp_text = event.get("sdp")
+            .ok_or_else(|| PeerError::SignalingError("Reply sin SDP".into()))?;
+
+        // Parsear SDP remoto
+        let remote_sdp = SessionDescription::parsear_cadena(sdp_text)?;
+        
+        // Generar answer (pasamos &remote_sdp, no self.remote_sdp)
+        let local_sdp_ref = self.local_sdp.as_ref()
+            .ok_or_else(|| PeerError::SignalingError("No hay SDP local".into()))?;
+        
+        let answer = local_sdp_ref.generate_answer(&remote_sdp)?;
+        
+        // Guardar SDPs (move, no clone)
+        self.remote_sdp = Some(remote_sdp);
+        self.local_sdp = Some(answer);
+
+        // Enviar answer al servidor
+        let answer_text = self.local_sdp.as_ref()
+            .ok_or_else(|| PeerError::SignalingError("No hay SDP local para enviar answer".into()))?
+            .to_string();
+        let msg = build_answer_message(user_id, target_id, &answer_text);
+        self.send_message(&msg)?;
+
+        // Completar conexión ICE
+        let remote_sdp_ref = self.remote_sdp.as_ref()
+            .ok_or_else(|| PeerError::SignalingError("No hay SDP remoto para ICE".into()))?;
+        let transports = complete_ice_connection_with_sdp(agent, remote_sdp_ref)?;
+        
+        Ok(transports)
+    }
+
+    /// Se une a una llamada existente (como controlled peer)
+    /// Mantiene firma similar para compatibilidad
+    pub fn join_videocall(&mut self, caller_id: u64) -> Result<Vec<IceTransport>, PeerError> {
+        let user_id = self.user_id.ok_or_else(|| 
+            PeerError::SignalingError("No hay sesión iniciada".into())
+        )?;
+
+        // 1. Crear agente ICE como controlled
+        let mut agent = create_ice_agent(false, 2)?;
+        
+        // 2. Generar nuestro offer (que será el reply)
+        let offer = generate_offer_with_identity(&agent, &self.identity)?;
+        let offer_text = offer.to_string();
+        self.local_sdp = Some(offer);
+        
+        // 3. Enviar reply con nuestro SDP
+        let msg = build_reply_message(caller_id, user_id, &offer_text);
+        self.send_message(&msg)?;
+        
+        // 4. Esperar answer del caller
+        let event = self.receive_event()?;
+        
+        if event.get_type() != "event" {
+            return Err(PeerError::SignalingError(
+                format!("Esperaba evento, recibido: {}", event.get_type())
+            ));
+        }
+
+        let command = event.get("command")
+            .ok_or_else(|| PeerError::SignalingError("Evento sin comando".into()))?;
+
+        if command != "answer" {
+            return Err(PeerError::SignalingError(
+                format!("Esperaba answer, recibido: {}", command)
+            ));
+        }
+
+        // Parsear answer remoto
+        let remote_sdp_ref = self.remote_sdp.as_ref()
+        .ok_or_else(|| PeerError::SignalingError("No hay SDP remoto para ICE".into()))?;
+
+        // Completar conexión ICE
+        let transports = complete_ice_connection_with_sdp(&mut agent, remote_sdp_ref)?;
+        
+        Ok(transports)
+    }
+
+    /// Espera una llamada entrante
+    pub fn wait_for_incoming_call(&mut self) -> Result<(u64, String), PeerError> {
+        loop {
+            let event = self.receive_event()?;
+            
+            if event.get_type() != "event" {
+                continue;
+            }
+
+            let command = event.get("command");
+            if command != Some(&"call".to_string()) {
+                continue;
+            }
+
+            let caller_id = event.get("id")
+                .ok_or_else(|| PeerError::SignalingError("Call sin id".into()))?
+                .parse::<u64>()
+                .map_err(|_| PeerError::SignalingError("ID inválido".into()))?;
+
+            let username = event.get("username")
+                .ok_or_else(|| PeerError::SignalingError("Call sin username".into()))?
+                .clone();
+
+            return Ok((caller_id, username));
+        }
+    }
+
+    /// Finaliza la llamada
+    pub fn hangup(&mut self) -> Result<(), PeerError> {
+        if let Some(user_id) = self.user_id {
+            let msg = build_bye_message(user_id);
+            let _response = self.send_and_receive(&msg)?;
+        }
+        
+        self.local_sdp = None;
+        self.remote_sdp = None;
+        self.current_target = None;
+        self.state = PeerState::Idle;
         Ok(())
     }
 
+    /// Obtiene SSRCs del sender
+    pub fn get_ssrc_sender(&self) -> Vec<Ssrc> {
+        self.local_sdp
+            .as_ref()
+            .map(|sdp| sdp.get_ssrcs())
+            .unwrap_or_default()
+    }
+
+    /// Obtiene SSRCs del receiver
+    pub fn get_ssrc_receiver(&self) -> Vec<Ssrc> {
+        self.remote_sdp
+            .as_ref()
+            .map(|sdp| sdp.get_ssrcs())
+            .unwrap_or_default()
+    }
+
+    // Métodos auxiliares privados
+
+    fn send_and_receive(&mut self, msg: &Message) -> Result<Message, PeerError> {
+        self.auth_client.send_and_receive(msg)
+    }
+
+    fn send_message(&mut self, msg: &Message) -> Result<(), PeerError> {
+        self.auth_client.send_message(msg)
+    }
+
+    fn receive_event(&mut self) -> Result<Message, PeerError> {
+        self.auth_client.receive_event()
+    }
 }

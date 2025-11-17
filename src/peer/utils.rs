@@ -178,6 +178,45 @@ pub fn create_media(identity: &Identity) -> Result<Vec<MediaDescription>, PeerEr
 
     Ok(medias)
 }
+
+pub fn generate_offer_with_identity(
+    agent: &IceAgent,
+    identity: &Identity,
+) -> Result<SessionDescription, PeerError> {
+    let session_id = rand::rng().random::<u64>().to_string();
+    let session_version = 0;
+    
+    let mut sdp = SessionDescription::nueva_oferta(&session_id, session_version, Vec::new());
+    
+    // Crear medias
+    let medias = create_media(identity)?;
+    sdp.set_media_descriptions(medias);
+    
+    // Agregar información ICE
+    for medio in sdp.media_descriptions_iter_mut() {
+        let (ufrag, pwd) = agent.get_local_credential();
+        medio.insert_attribute("ice-ufrag", ufrag);
+        medio.insert_attribute("ice-pwd", pwd);
+
+        for candidate in agent.local_candidates_iter() {
+            let line = candidate.to_sdp();
+            medio.append_candidate_line(&line);
+        }
+    }
+    
+    Ok(sdp)
+}
+
+/// Completa la conexión ICE usando directamente un SessionDescription
+pub fn complete_ice_connection_with_sdp(
+    agent: &mut IceAgent,
+    remote_sdp: &SessionDescription,
+) -> Result<Vec<IceTransport>, PeerError> {
+    let _added_ids = add_remote_candidates_from_sdp(agent, remote_sdp)?;
+    let transports = run_connectivity_checks(agent)?;
+    Ok(transports)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -7,30 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 fn main() {
-    if let Err(e) = run() {
-        eprintln!("Error: {}", e);
-    }
-}
-
-fn run() -> Result<(), IoError> {
-    let listener = TcpListener::bind("0.0.0.0:9000")?;
-    let server = Arc::new(Mutex::new(SignalingServer::new()));
-
-    for stream_result in listener.incoming() {
-        match stream_result {
-            Ok(stream) => {
-                let server_clone = Arc::clone(&server);
-                thread::spawn(move || {
-                    if let Err(e) = accept_peer(stream, server_clone) {
-                        eprintln!("Error en peer: {}", e);
-                    }
-                });
-            }
-            Err(e) => eprintln!("Error aceptando conexión: {}", e),
-        }
-    }
-
-    Ok(())
+    roomrtc::signaling_server::signaling_server::main();
 }
 
 fn accept_peer(stream: TcpStream, server: Arc<Mutex<SignalingServer>>) -> Result<(), IoError> {

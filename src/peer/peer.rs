@@ -60,9 +60,11 @@ impl Peer {
         let msg = build_users_message(user_id);
         let response = self.send_and_receive(&msg)?;
 
-        if response.get_type() != "users" {
+        let response_type = response.get_type();
+        if response_type != "users" && response_type != "ack" {
             return Err(PeerError::SignalingError(
-                "Respuesta inesperada del servidor en users".into(),
+                format!("Respuesta inesperada del servidor en users: tipo='{}', contenido='{}'",
+                        response_type, response.encode())
             ));
         }
 

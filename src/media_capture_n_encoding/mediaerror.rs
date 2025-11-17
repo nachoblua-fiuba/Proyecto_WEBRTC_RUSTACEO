@@ -1,3 +1,4 @@
+#[derive(Debug)]
 pub enum MediaError {
     CaptureError(String),
     /// Error al codificar los datos de medios

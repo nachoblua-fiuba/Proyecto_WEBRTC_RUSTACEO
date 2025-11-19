@@ -147,9 +147,8 @@ impl Peer {
 
         let sdp_text = event.get("sdp")
             .ok_or_else(|| PeerError::SignalingError("Reply sin SDP".into()))?;
-
-        // Parsear SDP remoto
-        let remote_sdp = SessionDescription::parsear_cadena(sdp_text)?;
+        let sdp_unescaped = sdp_text.replace("\\n", "\n");
+        let remote_sdp = SessionDescription::parsear_cadena(&sdp_unescaped)?;
         
         // Generar answer (pasamos &remote_sdp, no self.remote_sdp)
         let local_sdp_ref = self.local_sdp.as_ref()
@@ -165,7 +164,8 @@ impl Peer {
         let answer_text = self.local_sdp.as_ref()
             .ok_or_else(|| PeerError::SignalingError("No hay SDP local para enviar answer".into()))?
             .to_string();
-        let msg = build_answer_message(user_id, target_id, &answer_text);
+        let escaped_sdp = answer_text.replace('\n', "\\n");
+        let msg = build_answer_message(user_id, target_id, &escaped_sdp);
         self.send_message(&msg)?;
 
         // Consumir el ACK del servidor
@@ -207,7 +207,8 @@ impl Peer {
         self.local_sdp = Some(offer);
         
         // 3. Enviar reply con nuestro SDP
-        let msg = build_reply_message(caller_id, user_id, &offer_text);
+        let escaped_sdp = offer_text.replace('\n', "\\n");
+        let msg = build_reply_message(caller_id, user_id, &escaped_sdp);
         self.send_message(&msg)?;
 
         let ack = self.receive_event()?;
@@ -245,9 +246,10 @@ impl Peer {
         }
 
         let sdp_text = event.get("sdp")
-            .ok_or_else(|| PeerError::SignalingError("Answer sin SDP".into()))?;
+            .ok_or_else(|| PeerError::SignalingError("Reply sin SDP".into()))?;
+        let sdp_unescaped = sdp_text.replace("\\n", "\n");
+        let remote_sdp = SessionDescription::parsear_cadena(&sdp_unescaped)?;
 
-        let remote_sdp = SessionDescription::parsear_cadena(sdp_text)?;
         self.remote_sdp = Some(remote_sdp);
 
         // Completar conexión ICE

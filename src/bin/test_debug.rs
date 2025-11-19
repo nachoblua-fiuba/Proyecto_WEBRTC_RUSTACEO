@@ -48,20 +48,45 @@ fn caller_flow() -> Result<(), String> {
     println!("2. Esperando a Bob... (5 segundos)");
     thread::sleep(Duration::from_secs(5));
     
-    let bob_id = 2; // Asumimos que Bob tiene ID 2
+    // Obtener lista de usuarios para encontrar el ID de Bob
+    println!("3. Obteniendo lista de usuarios...");
+    let users_msg = roomrtc::protocol::senders::build_users_message(alice_id);
+    let users_response = alice.send_and_receive(&users_msg)
+        .map_err(|e| format!("Error obteniendo usuarios: {:?}", e))?;
     
-    // 3. Enviar CALL
-    println!("3. Enviando CALL a Bob (ID: {})...", bob_id);
+    // Parsear la respuesta para encontrar a Bob
+    let users_payload = users_response.get_payload();
+    println!("   ← Usuarios: {:?}", users_payload);
+    
+    // Buscar el ID de Bob en la lista
+    let bob_id = users_payload
+        .iter() 
+        .find(|(_, user_info)| user_info.starts_with("bob:")) 
+        .and_then(|(id_str, _)| id_str.parse::<u64>().ok())
+        .ok_or_else(|| "Bob no está conectado".to_string())?;
+        
+    println!("   ✅ Bob encontrado con ID: {}\n", bob_id);
+    
+    // 4. Enviar CALL
+    println!("4. Enviando CALL a Bob (ID: {})...", bob_id);
     let call_msg = build_call_message(alice_id, bob_id);
     println!("   → Enviado: {}", call_msg.encode());
     
-    let call_response = alice.send_and_receive(&call_msg)
-        .map_err(|e| format!("Error en send_and_receive: {:?}", e))?;
-    println!("   ← Respuesta tipo: {}", call_response.get_type());
-    println!("   ← Respuesta: {}\n", call_response.encode());
+    // Primero enviamos el mensaje
+    alice.send_message(&call_msg)
+        .map_err(|e| format!("Error enviando call: {:?}", e))?;
+    
+    // Luego recibimos el ACK del servidor
+    let call_ack = alice.receive_event()
+        .map_err(|e| format!("Error recibiendo ACK: {:?}", e))?;
+    println!("   ← ACK del servidor: {}", call_ack.encode());
+    
+    if call_ack.get_type() != "ack" {
+        println!("   ⚠️  Advertencia: Esperaba ACK, recibí: {}", call_ack.get_type());
+    }
 
-    // 4. Esperar REPLY de Bob
-    println!("4. Esperando REPLY de Bob...");
+    // 5. Esperar REPLY de Bob
+    println!("5. Esperando REPLY de Bob...");
     let reply_event = alice.receive_event()
         .map_err(|e| format!("Error recibiendo evento: {:?}", e))?;
     
@@ -84,17 +109,30 @@ fn caller_flow() -> Result<(), String> {
     
     let sdp = reply_event.get("sdp")
         .ok_or_else(|| "No hay campo 'sdp'".to_string())?;
-    println!("   ← SDP recibido: {} caracteres", sdp.len());
-    println!("   ← Primeras 100 chars: {}...\n", &sdp.chars().take(100).collect::<String>());
+    
+    // Desescapar saltos de línea
+    let sdp_unescaped = sdp.replace("\\n", "\n");
+    
+    println!("   ← SDP recibido: {} caracteres", sdp_unescaped.len());
+    println!("   ← Primeras 100 chars: {}...\n", &sdp_unescaped.chars().take(100).collect::<String>());
 
-    // 5. Enviar ANSWER a Bob
-    println!("5. Enviando ANSWER a Bob...");
+    // 6. Enviar ANSWER a Bob
+    println!("6. Enviando ANSWER a Bob...");
     let fake_answer_sdp = "v=0\no=- 123 0 IN IP4 192.168.1.38\ns=-\nt=0 0\n";
-    let answer_msg = build_answer_message(alice_id, bob_id, fake_answer_sdp);
+    
+    // Escapar saltos de línea (el protocolo usa \n como delimitador de mensajes)
+    let escaped_sdp = fake_answer_sdp.replace('\n', "\\n");
+    
+    let answer_msg = build_answer_message(alice_id, bob_id, &escaped_sdp);
     println!("   → Enviado: {}", answer_msg.encode());
     
     alice.send_message(&answer_msg)
         .map_err(|e| format!("Error enviando answer: {:?}", e))?;
+    
+    // Recibir ACK del servidor
+    let answer_ack = alice.receive_event()
+        .map_err(|e| format!("Error recibiendo ACK de answer: {:?}", e))?;
+    println!("   ← ACK del servidor: {}", answer_ack.encode());
     println!("   ✅ Answer enviado\n");
 
     println!("✅ Flujo de signaling completado exitosamente!");
@@ -150,11 +188,20 @@ fn callee_flow() -> Result<(), String> {
     // 3. Enviar REPLY a Alice
     println!("3. Enviando REPLY a Alice...");
     let fake_offer_sdp = "v=0\no=- 456 0 IN IP4 192.168.1.38\ns=-\nt=0 0\n";
-    let reply_msg = build_reply_message(caller_id, bob_id, fake_offer_sdp);
+    
+    // Escapar saltos de línea (el protocolo usa \n como delimitador de mensajes)
+    let escaped_sdp = fake_offer_sdp.replace('\n', "\\n");
+    
+    let reply_msg = build_reply_message(caller_id, bob_id, &escaped_sdp);
     println!("   → Enviado: {}", reply_msg.encode());
     
     bob.send_message(&reply_msg)
         .map_err(|e| format!("Error enviando reply: {:?}", e))?;
+    
+    // Recibir ACK del servidor
+    let reply_ack = bob.receive_event()
+        .map_err(|e| format!("Error recibiendo ACK de reply: {:?}", e))?;
+    println!("   ← ACK del servidor: {}", reply_ack.encode());
     println!("   ✅ Reply enviado\n");
 
     // 4. Esperar ANSWER de Alice
@@ -181,7 +228,11 @@ fn callee_flow() -> Result<(), String> {
     
     let sdp = answer_event.get("sdp")
         .ok_or_else(|| "No hay campo 'sdp'".to_string())?;
-    println!("   ← SDP recibido: {} caracteres\n", sdp.len());
+    
+    // Desescapar saltos de línea
+    let sdp_unescaped = sdp.replace("\\n", "\n");
+    
+    println!("   ← SDP recibido: {} caracteres\n", sdp_unescaped.len());
 
     println!("✅ Flujo de signaling completado exitosamente!");
     

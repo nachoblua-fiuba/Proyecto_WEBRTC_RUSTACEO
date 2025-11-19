@@ -168,6 +168,21 @@ impl Peer {
         let msg = build_answer_message(user_id, target_id, &answer_text);
         self.send_message(&msg)?;
 
+        // Consumir el ACK del servidor
+        let ack = self.receive_event()?;
+        if ack.get_type() == "ack" {
+            if ack.get("status") != Some(&"ok".to_string()) {
+                return Err(PeerError::SignalingError(
+                    format!("Servidor rechazó answer: {:?}", ack.get("reason"))
+                ));
+            }
+            // ACK exitoso, continuar
+        } else {
+            return Err(PeerError::SignalingError(
+                format!("Esperaba ack después de answer, recibido: {}", ack.get_type())
+            ));
+        }
+
         // Completar conexión ICE
         let remote_sdp_ref = self.remote_sdp.as_ref()
             .ok_or_else(|| PeerError::SignalingError("No hay SDP remoto para ICE".into()))?;
@@ -194,6 +209,22 @@ impl Peer {
         // 3. Enviar reply con nuestro SDP
         let msg = build_reply_message(caller_id, user_id, &offer_text);
         self.send_message(&msg)?;
+
+        let ack = self.receive_event()?;
+        if ack.get_type() == "ack" {
+            // Verificar que fue exitoso
+            if ack.get("status") != Some(&"ok".to_string()) {
+                return Err(PeerError::SignalingError(
+                    format!("Servidor rechazó reply: {:?}", ack.get("reason"))
+                ));
+            }
+            // ACK exitoso, continuar
+        } else {
+            // Si no es ACK, es raro pero continuamos (tal vez es el evento que esperamos)
+            return Err(PeerError::SignalingError(
+                format!("Esperaba ack después de reply, recibido: {}", ack.get_type())
+            ));
+        }
         
         // 4. Esperar answer del caller
         let event = self.receive_event()?;
@@ -213,11 +244,15 @@ impl Peer {
             ));
         }
 
-        // Parsear answer remoto
-        let remote_sdp_ref = self.remote_sdp.as_ref()
-        .ok_or_else(|| PeerError::SignalingError("No hay SDP remoto para ICE".into()))?;
+        let sdp_text = event.get("sdp")
+            .ok_or_else(|| PeerError::SignalingError("Answer sin SDP".into()))?;
+
+        let remote_sdp = SessionDescription::parsear_cadena(sdp_text)?;
+        self.remote_sdp = Some(remote_sdp);
 
         // Completar conexión ICE
+        let remote_sdp_ref = self.remote_sdp.as_ref()
+            .ok_or_else(|| PeerError::SignalingError("No hay SDP remoto para ICE".into()))?;
         let transports = complete_ice_connection_with_sdp(&mut agent, remote_sdp_ref)?;
         
         Ok(transports)

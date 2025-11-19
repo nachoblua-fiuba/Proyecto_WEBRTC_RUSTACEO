@@ -37,7 +37,7 @@ fn run_caller() {
 fn caller_flow() -> Result<(), String> {
     // 1. Login
     println!("1. Login como Alice...");
-    let mut alice = AuthClient::connect("127.0.0.1", 9000)
+    let mut alice = AuthClient::connect("192.168.1.38", 9000)
         .map_err(|e| format!("Error conectando: {:?}", e))?;
     let _ = alice.register("alice", "pass");
     let alice_id = alice.login("alice", "pass")
@@ -89,7 +89,7 @@ fn caller_flow() -> Result<(), String> {
 
     // 5. Enviar ANSWER a Bob
     println!("5. Enviando ANSWER a Bob...");
-    let fake_answer_sdp = "v=0\no=- 123 0 IN IP4 127.0.0.1\ns=-\nt=0 0\n";
+    let fake_answer_sdp = "v=0\no=- 123 0 IN IP4 192.168.1.38\ns=-\nt=0 0\n";
     let answer_msg = build_answer_message(alice_id, bob_id, fake_answer_sdp);
     println!("   → Enviado: {}", answer_msg.encode());
     
@@ -114,7 +114,7 @@ fn run_callee() {
 fn callee_flow() -> Result<(), String> {
     // 1. Login
     println!("1. Login como Bob...");
-    let mut bob = AuthClient::connect("127.0.0.1", 9000)
+    let mut bob = AuthClient::connect("192.168.1.38", 9000)
         .map_err(|e| format!("Error conectando: {:?}", e))?;
     let _ = bob.register("bob", "pass");
     let bob_id = bob.login("bob", "pass")
@@ -149,7 +149,7 @@ fn callee_flow() -> Result<(), String> {
 
     // 3. Enviar REPLY a Alice
     println!("3. Enviando REPLY a Alice...");
-    let fake_offer_sdp = "v=0\no=- 456 0 IN IP4 127.0.0.1\ns=-\nt=0 0\n";
+    let fake_offer_sdp = "v=0\no=- 456 0 IN IP4 192.168.1.38\ns=-\nt=0 0\n";
     let reply_msg = build_reply_message(caller_id, bob_id, fake_offer_sdp);
     println!("   → Enviado: {}", reply_msg.encode());
     

@@ -1,6 +1,6 @@
 use crate::ice::{Component, IceAgent};
-use crate::media_capture_n_encoding::videopipeline::MediaPipeline;
-use crate::media_capture_n_encoding::{framergb8::FrameRgb8, videopipeline, videopipeline_ui};
+use crate::media_capture_n_encoding::videopipeline::{MediaPipelineSender, MediaPipelineReceiver};
+use crate::media_capture_n_encoding::framergb8::FrameRgb8;
 use crate::peer::errors::PeerError;
 use crate::peer::identity::Identity;
 use crate::peer::peer::Peer;
@@ -8,9 +8,37 @@ use crate::peer::signaling::Signaling;
 use crate::peer::transport::TcpTransport;
 use eframe::egui;
 use std::net::TcpStream;
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
+
+// Dummy DTLS keys for testing SRTP in isolation
+// In production, these would come from actual DTLS handshake
+fn generate_dummy_dtls_keys() -> [u8; 60] {
+    // Format: [client_key(16) | server_key(16) | client_salt(14) | server_salt(14)]
+    let mut keys = [0u8; 60];
+    
+    // Client key (16 bytes)
+    for i in 0..16 {
+        keys[i] = 0x10 + (i as u8);
+    }
+    
+    // Server key (16 bytes)
+    for i in 0..16 {
+        keys[16 + i] = 0x20 + (i as u8);
+    }
+    
+    // Client salt (14 bytes)
+    for i in 0..14 {
+        keys[32 + i] = 0x30 + (i as u8);
+    }
+    
+    // Server salt (14 bytes)
+    for i in 0..14 {
+        keys[46 + i] = 0x40 + (i as u8);
+    }
+    
+    keys
+}
 
 #[derive(Default)]
 enum AppState {
@@ -27,7 +55,8 @@ pub struct ChatApp {
     my_frame_receiver: Option<Receiver<FrameRgb8>>,
     texture: Option<egui::TextureHandle>,
     my_texture: Option<egui::TextureHandle>,
-    media_pipeline: Option<Arc<MediaPipeline>>
+    sender_shutdown: Option<std::sync::Arc<std::sync::RwLock<bool>>>,
+    receiver_shutdown: Option<std::sync::Arc<std::sync::RwLock<bool>>>,
 }
 
 impl Default for ChatApp {
@@ -40,7 +69,8 @@ impl Default for ChatApp {
             my_frame_receiver: None,
             texture: None,
             my_texture: None,
-            media_pipeline: None,
+            sender_shutdown: None,
+            receiver_shutdown: None,
         }
     }
 }
@@ -65,7 +95,6 @@ impl eframe::App for ChatApp {
                     }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
-                        // Channel is closed, trigger shutdown
                         should_shutdown = true;
                         break;
                     }
@@ -101,7 +130,12 @@ impl eframe::App for ChatApp {
 
 impl ChatApp {
 
-    fn start_initial_peer(signaling_ip: String, my_ip: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>, feed_local: Option<std::sync::mpsc::SyncSender<FrameRgb8>>) -> Result<Arc<MediaPipeline>, PeerError>{
+    fn start_initial_peer(
+        signaling_ip: String, 
+        my_ip: String, 
+        ui_tx: std::sync::mpsc::Sender<FrameRgb8>, 
+        feed_local: Option<std::sync::mpsc::SyncSender<FrameRgb8>>
+    ) -> Result<(std::sync::Arc<std::sync::RwLock<bool>>, std::sync::Arc<std::sync::RwLock<bool>>), PeerError> {
         let addr = format!("{my_ip}:9001");
         let identity = Identity::new("peer_a", "Peer A", None, Some(&addr));
         let signaling = Signaling::new();
@@ -121,35 +155,62 @@ impl ChatApp {
         let ssrc_sender = peer.get_ssrc_sender()[0].id();
         let ssrc_receiver = peer.get_ssrc_receiver()[0].id();
 
-        let pipeline = Arc::new(MediaPipeline::new(ssrc_sender, ssrc_receiver));
+        // Generate dummy DTLS keys for testing
+        let dtls_keys = generate_dummy_dtls_keys();
+        let i_am_client = true; // Initial peer acts as client
 
+        println!("[CHATAPP] Initializing pipelines with dummy DTLS keys");
+        println!("[CHATAPP] SSRC sender: {:x}, receiver: {:x}", ssrc_sender, ssrc_receiver);
+
+        // Create and initialize sender pipeline
+        let mut sender = MediaPipelineSender::new(ssrc_sender, ssrc_receiver);
+        sender.initialize_srtp(&dtls_keys, i_am_client)
+            .map_err(|_| PeerError::ConnectionError("SRTP sender init failed".into()))?;
+        
+        let sender_shutdown = sender.get_shutdown_lock();
+
+        // Create and initialize receiver pipeline
+        let mut receiver = MediaPipelineReceiver::new(ssrc_sender, ssrc_receiver);
+        receiver.initialize_srtp(&dtls_keys, i_am_client)
+            .map_err(|_| PeerError::ConnectionError("SRTP receiver init failed".into()))?;
+        
+        let receiver_shutdown = receiver.get_shutdown_lock();
+
+        // Start sender thread
         {
             let rtp_send = rtp_transport.clone();
             let rtcp_send = rtcp_transport.clone();
-            let pipeline_clone = Arc::clone(&pipeline);
+            
             thread::spawn(move || {
-                let _ = pipeline_clone.start_sender(rtp_send, rtcp_send, feed_local);
+                println!("[SENDER-THREAD] Starting sender pipeline");
+                let _ = sender.start(rtp_send, rtcp_send, feed_local);
             });
         }
 
+        // Start receiver thread
         {
-            let pipeline_clone = Arc::clone(&pipeline);
             thread::spawn(move || {
-                let _ = pipeline_clone.start_receiver_with_ui(rtp_transport, rtcp_transport, ui_tx);
+                println!("[RECEIVER-THREAD] Starting receiver pipeline");
+                let _ = receiver.start_with_ui(rtp_transport, rtcp_transport, ui_tx);
             });
         }
 
-        Ok(pipeline)
+        Ok((sender_shutdown, receiver_shutdown))
     }
 
-    fn start_joining_peer(signaling_ip: String, my_ip: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>,feed_local: Option<std::sync::mpsc::SyncSender<FrameRgb8>>) -> Result<Arc<MediaPipeline>, PeerError>{
+    fn start_joining_peer(
+        signaling_ip: String, 
+        my_ip: String, 
+        ui_tx: std::sync::mpsc::Sender<FrameRgb8>,
+        feed_local: Option<std::sync::mpsc::SyncSender<FrameRgb8>>
+    ) -> Result<(std::sync::Arc<std::sync::RwLock<bool>>, std::sync::Arc<std::sync::RwLock<bool>>), PeerError> {
         let addr = format!("{my_ip}:9002");
         let identity = Identity::new("peer_b", "Peer B", None, Some(&addr));
         let signaling = Signaling::new();
         let mut peer: Peer<TcpTransport> = Peer::new(identity, signaling);
 
         let stream = TcpStream::connect(format!("{signaling_ip}:9000"))
-        .map_err(|_| PeerError::ConnectionError("No se pudo conectar al servidor".into()))?;
+            .map_err(|_| PeerError::ConnectionError("No se pudo conectar al servidor".into()))?;
 
         let transport = TcpTransport::new(stream);
         peer.connect_server(transport)?;
@@ -166,35 +227,66 @@ impl ChatApp {
         let ssrc_sender = peer.get_ssrc_sender()[0].id();
         let ssrc_receiver = peer.get_ssrc_receiver()[0].id();
 
-        let pipeline = Arc::new(MediaPipeline::new(ssrc_sender, ssrc_receiver));
+        // Generate dummy DTLS keys (must match the ones used by initial peer)
+        let dtls_keys = generate_dummy_dtls_keys();
+        let i_am_client = false; // Joining peer acts as server
 
+        println!("[CHATAPP] Initializing pipelines with dummy DTLS keys");
+        println!("[CHATAPP] SSRC sender: {:x}, receiver: {:x}", ssrc_sender, ssrc_receiver);
+
+        // Create and initialize sender pipeline
+        let mut sender = MediaPipelineSender::new(ssrc_sender, ssrc_receiver);
+        sender.initialize_srtp(&dtls_keys, i_am_client)
+            .map_err(|_| PeerError::ConnectionError("SRTP sender init failed".into()))?;
+        
+        let sender_shutdown = sender.get_shutdown_lock();
+
+        // Create and initialize receiver pipeline
+        let mut receiver = MediaPipelineReceiver::new(ssrc_sender, ssrc_receiver);
+        receiver.initialize_srtp(&dtls_keys, i_am_client)
+            .map_err(|_| PeerError::ConnectionError("SRTP receiver init failed".into()))?;
+        
+        let receiver_shutdown = receiver.get_shutdown_lock();
+
+        // Start sender thread
         {
             let rtp_send = rtp_transport.clone();
             let rtcp_send = rtcp_transport.clone();
-            let pipeline_clone = Arc::clone(&pipeline);
+            
             thread::spawn(move || {
-                let _ = pipeline_clone.start_sender(rtp_send, rtcp_send, feed_local);
+                println!("[SENDER-THREAD] Starting sender pipeline");
+                let _ = sender.start(rtp_send, rtcp_send, feed_local);
             });
         }
 
+        // Start receiver thread
         {
-            let pipeline_clone = Arc::clone(&pipeline);
             thread::spawn(move || {
-                let _ = pipeline_clone.start_receiver_with_ui(rtp_transport, rtcp_transport, ui_tx);
+                println!("[RECEIVER-THREAD] Starting receiver pipeline");
+                let _ = receiver.start_with_ui(rtp_transport, rtcp_transport, ui_tx);
             });
         }
         
-        Ok(pipeline)
+        Ok((sender_shutdown, receiver_shutdown))
     }
 
     fn shutdown_call(&mut self) {
         println!("[UI] Connection lost - shutting down call...");
         
-        if let Some(pipeline) = &self.media_pipeline {
-            pipeline.shutdown();
+        if let Some(sender_lock) = &self.sender_shutdown {
+            if let Ok(mut lock) = sender_lock.write() {
+                *lock = true;
+            }
+        }
+        
+        if let Some(receiver_lock) = &self.receiver_shutdown {
+            if let Ok(mut lock) = receiver_lock.write() {
+                *lock = true;
+            }
         }
 
-        self.media_pipeline = None;
+        self.sender_shutdown = None;
+        self.receiver_shutdown = None;
         self.frame_receiver = None;
         self.my_frame_receiver = None;
         self.texture = None;
@@ -203,7 +295,7 @@ impl ChatApp {
     }
 
     fn show_home_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-         ui.vertical_centered(|ui| {
+        ui.vertical_centered(|ui| {
             ui.add_space(40.0);
             ui.heading("Chat Rustaceo");
             ui.add_space(15.0);
@@ -217,8 +309,7 @@ impl ChatApp {
 
             ui.add_space(15.0);
 
-
-            //Iniciar llamada
+            // Iniciar llamada
             if ui.button("Iniciar llamada").clicked() {
                 let (tx, rx) = mpsc::channel();
                 let (my_tx, my_rx) = mpsc::sync_channel::<FrameRgb8>(1);
@@ -231,12 +322,12 @@ impl ChatApp {
                 let signaling_ip = self.signaling_ip.clone();
                 let my_ip = self.my_ip.clone();
 
-                let (pipeline_tx, pipeline_rx) = mpsc::sync_channel::<Arc<MediaPipeline>>(1);
+                let (shutdown_tx, shutdown_rx) = mpsc::sync_channel(1);
 
                 thread::spawn(move || {
                     match ChatApp::start_initial_peer(signaling_ip, my_ip, tx, Some(my_tx)) {
-                        Ok(pipeline) => {
-                            let _ = pipeline_tx.send(pipeline);
+                        Ok(shutdowns) => {
+                            let _ = shutdown_tx.send(shutdowns);
                         }
                         Err(e) => {
                             eprintln!("[UI] Error peer initial: {e}");
@@ -244,14 +335,15 @@ impl ChatApp {
                     }
                 });
 
-                if let Ok(pipeline) = pipeline_rx.recv() {
-                    self.media_pipeline = Some(pipeline);
+                if let Ok((sender_shutdown, receiver_shutdown)) = shutdown_rx.recv() {
+                    self.sender_shutdown = Some(sender_shutdown);
+                    self.receiver_shutdown = Some(receiver_shutdown);
                 }
             }
 
             ui.add_space(8.0);
 
-            //Unirse a llamada
+            // Unirse a llamada
             if ui.button("Unirse a llamada").clicked() {
                 let (tx, rx) = mpsc::channel();
                 let (my_tx, my_rx) = mpsc::sync_channel::<FrameRgb8>(1);
@@ -264,12 +356,12 @@ impl ChatApp {
                 let signaling_ip = self.signaling_ip.clone();
                 let my_ip = self.my_ip.clone();
 
-                let (pipeline_tx, pipeline_rx) = mpsc::sync_channel::<Arc<MediaPipeline>>(1);
+                let (shutdown_tx, shutdown_rx) = mpsc::sync_channel(1);
 
                 thread::spawn(move || {
                     match ChatApp::start_joining_peer(signaling_ip, my_ip, tx, Some(my_tx)) {
-                        Ok(pipeline) => {
-                            let _ = pipeline_tx.send(pipeline);
+                        Ok(shutdowns) => {
+                            let _ = shutdown_tx.send(shutdowns);
                         }
                         Err(e) => {
                             eprintln!("[UI] Error peer joining: {e}");
@@ -277,8 +369,9 @@ impl ChatApp {
                     }
                 });
 
-                if let Ok(pipeline) = pipeline_rx.recv() {
-                    self.media_pipeline = Some(pipeline);
+                if let Ok((sender_shutdown, receiver_shutdown)) = shutdown_rx.recv() {
+                    self.sender_shutdown = Some(sender_shutdown);
+                    self.receiver_shutdown = Some(receiver_shutdown);
                 }
             }
 
@@ -313,7 +406,7 @@ impl ChatApp {
             });
         });
         ui.vertical_centered(|ui|{  
-                ui.group(|ui| {
+            ui.group(|ui| {
                 ui.set_max_size(egui::vec2(300.0, 300.0));
                 if let Some(my_texture) = &self.my_texture {
                     ui.add(
@@ -335,7 +428,6 @@ impl ChatApp {
         });
     }
 }
-
 
 fn split_rtp_rtcp(transports: Vec<crate::ice::IceTransport>) -> Result<(crate::ice::IceTransport, crate::ice::IceTransport), PeerError> {
     let mut rtp_transport = None;

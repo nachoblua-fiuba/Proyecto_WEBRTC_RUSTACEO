@@ -147,7 +147,7 @@ impl Peer {
 
         let sdp_text = event.get("sdp")
             .ok_or_else(|| PeerError::SignalingError("Reply sin SDP".into()))?;
-        let sdp_unescaped = sdp_text.replace("\\n", "\n");
+        let sdp_unescaped = sdp_text.replace("\\n", "\r\n");
         let remote_sdp = SessionDescription::parsear_cadena(&sdp_unescaped)?;
         
         // Generar answer (pasamos &remote_sdp, no self.remote_sdp)
@@ -164,7 +164,29 @@ impl Peer {
         let answer_text = self.local_sdp.as_ref()
             .ok_or_else(|| PeerError::SignalingError("No hay SDP local para enviar answer".into()))?
             .to_string();
-        let escaped_sdp = answer_text.replace('\n', "\\n");
+
+        // ====== DEBUG: PRINT 1 ======
+        println!("\n🔵 ALICE: SDP ANSWER ORIGINAL (antes de escapar):");
+        println!("Longitud: {} bytes", answer_text.len());
+        println!("Primeras 200 chars: {:?}", &answer_text[..answer_text.len().min(200)]);
+        println!("Contiene \\r\\n? {}", answer_text.contains("\r\n"));
+        println!("Contiene candidates? {}", answer_text.contains("a=candidate"));
+        // ============================
+
+        // Escapar saltos de línea (el SDP usa \r\n como par)
+        // Primero reemplazamos \r\n, luego cualquier \n suelto
+        let escaped_sdp = answer_text
+            .replace("\r\n", "\\n")
+            .replace('\n', "\\n");
+
+        // ====== DEBUG: PRINT 2 ======
+        println!("\n🔵 ALICE: SDP ANSWER ESCAPADO:");
+        println!("Longitud: {} bytes", escaped_sdp.len());
+        println!("Primeras 200 chars: {:?}", &escaped_sdp[..escaped_sdp.len().min(200)]);
+        println!("Contiene \\n real (byte 10)? {}", escaped_sdp.as_bytes().contains(&10));
+        println!("Contiene \\\\n (escapado)? {}", escaped_sdp.contains("\\n"));
+        // ============================
+
         let msg = build_answer_message(user_id, target_id, &escaped_sdp);
         self.send_message(&msg)?;
 
@@ -207,7 +229,7 @@ impl Peer {
         self.local_sdp = Some(offer);
         
         // 3. Enviar reply con nuestro SDP
-        let escaped_sdp = offer_text.replace('\n', "\\n");
+        let escaped_sdp = offer_text.replace("\r\n", "\\n");
         let msg = build_reply_message(caller_id, user_id, &escaped_sdp);
         self.send_message(&msg)?;
 
@@ -246,11 +268,37 @@ impl Peer {
         }
 
         let sdp_text = event.get("sdp")
-            .ok_or_else(|| PeerError::SignalingError("Reply sin SDP".into()))?;
-        let sdp_unescaped = sdp_text.replace("\\n", "\n");
+            .ok_or_else(|| PeerError::SignalingError("Answer sin SDP".into()))?;
+
+        // ====== DEBUG: PRINT 3 ======
+        println!("\n🟢 BOB: SDP ANSWER RECIBIDO (escapado):");
+        println!("Longitud: {} bytes", sdp_text.len());
+        println!("Primeras 200 chars: {:?}", &sdp_text[..sdp_text.len().min(200)]);
+        println!("Contiene \\\\n (escapado)? {}", sdp_text.contains("\\n"));
+        println!("Contiene \\n real (byte 10)? {}", sdp_text.as_bytes().contains(&10));
+        // ============================
+
+        // Desescapar saltos de línea (el SDP usa \r\n)
+        let sdp_unescaped = sdp_text.replace("\\n", "\r\n");
+
+        // ====== DEBUG: PRINT 4 ======
+        println!("\n🟢 BOB: SDP ANSWER DESESCAPADO:");
+        println!("Longitud: {} bytes", sdp_unescaped.len());
+        println!("Primeras 200 chars: {:?}", &sdp_unescaped[..sdp_unescaped.len().min(200)]);
+        println!("Contiene \\r\\n? {}", sdp_unescaped.contains("\r\n"));
+        println!("Contiene candidates? {}", sdp_unescaped.contains("a=candidate"));
+        // ============================
+
         let remote_sdp = SessionDescription::parsear_cadena(&sdp_unescaped)?;
 
-        self.remote_sdp = Some(remote_sdp);
+        // ====== DEBUG: PRINT 5 ======
+        println!("\n🟢 BOB: SDP PARSEADO:");
+        println!("Número de media descriptions: {}", remote_sdp.media_descriptions().len());
+        for (i, media) in remote_sdp.media_descriptions().iter().enumerate() {
+            println!("  Media {}: {} candidates", i, 
+                media.atributos().iter().filter(|a| a.candidate().is_some()).count());
+        }
+        // ============================
 
         // Completar conexión ICE
         let remote_sdp_ref = self.remote_sdp.as_ref()

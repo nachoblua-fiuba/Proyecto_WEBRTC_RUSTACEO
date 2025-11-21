@@ -8,7 +8,7 @@ use crate::ice_stun::stun_response::StunResponse;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::net::UdpSocket;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, mpsc, atomic::{AtomicBool, Ordering}};
 use std::thread;
 use std::time::Duration;
 
@@ -76,22 +76,39 @@ pub fn run_controlled(
     password: &str,
 ) -> Result<Vec<IceTransport>, IceError> {
     let (tx, rx) = mpsc::channel::<IncomingMsg>();
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let mut handles = Vec::new();
     let mut sockets = Vec::new();
+
     for checklist in checklists.values() {
         let mut list_socks = checklist.unique_sockets();
         sockets.append(&mut list_socks);
     }
+
     for sock in sockets {
         let tx_clone = tx.clone();
         let local_ufrag = local_ufrag.to_string();
         let remote_ufrag = remote_ufrag.to_string();
         let password = password.to_string();
-        thread::spawn(move || {
-            handle_requests(sock, tx_clone, &local_ufrag, &remote_ufrag, &password)
+        let stop_clone = Arc::clone(&stop_flag);
+
+        let handle = thread::spawn(move || {
+            handle_requests(sock, tx_clone, &local_ufrag, &remote_ufrag, &password, stop_clone)
         });
+        handles.push(handle);
     }
+
     let mut transports: Vec<IceTransport> = Vec::new();
     handle_incoming_messages(checklists, &rx, &mut transports)?;
+
+    // Señal para que los hilos terminen
+    stop_flag.store(true, Ordering::SeqCst);
+
+    // Esperar que todos los hilos finalicen
+    for handle in handles {
+        let _ = handle.join();
+    }
+
     Ok(transports)
 }
 
@@ -155,6 +172,7 @@ fn handle_requests(
     local_ufrag: &str,
     remote_ufrag: &str,
     password: &str,
+    stop: Arc<AtomicBool>,
 ) {
     let mut buf = [0u8; 1500];
     let local_addr = match socket.local_addr() {
@@ -162,9 +180,11 @@ fn handle_requests(
         Err(_) => return,
     };
     let _ = socket.set_read_timeout(Some(Duration::from_secs(5)));
-    loop {
+
+    while !stop.load(Ordering::SeqCst) {
         let (len, src) = match socket.recv_from(&mut buf) {
             Ok((len, src)) => (len, src),
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
             Err(_) => break,
         };
         let parsed = match stun_binding_response(

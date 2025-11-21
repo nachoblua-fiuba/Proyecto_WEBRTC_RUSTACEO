@@ -325,10 +325,10 @@ impl MediaPipelineSender {
                 }
                 Err(e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
                     println!("[SRTCP-LISTENER] Read timeout, shutting down...");
-                    if let Ok(mut lock) = shutdown_lock.write() {
-                        *lock = true;
-                    }
-                    break Ok(());
+                    // if let Ok(mut lock) = shutdown_lock.write() {
+                    //     *lock = true;
+                    // }
+                    // break Ok(());
                 }
                 Err(e) => {
                     eprintln!("[SRTCP-LISTENER] Socket error: {}", e);

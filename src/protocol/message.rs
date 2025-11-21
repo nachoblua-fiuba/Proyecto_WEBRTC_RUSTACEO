@@ -62,22 +62,11 @@ impl Message {
         let mut parts: Vec<String> = Vec::new();
         for (k, v) in &self.payload {
             // Escapamos caracteres reservados
-            let key = k.replace(['|', ';'], "_");
-            let val = v.replace(['|', ';'], "_");
+            let key = k.replace(['|', ';', '='], "_");
+            let val = v.replace(['|', ';', '='], "_");
             parts.push(format!("{}={}", key, val));
         }
-        let encoded = format!("{}|{}", self.msg_type, parts.join(";"));
-    
-        // ====== DEBUG: PRINT 6 ======
-        if self.msg_type == "answer" {
-            println!("\n📤 MENSAJE ANSWER CODIFICADO:");
-            println!("Longitud total: {} bytes", encoded.len());
-            println!("Primeros 300 chars: {:?}", &encoded[..encoded.len().min(300)]);
-            println!("Contiene \\n real (byte 10)? {}", encoded.as_bytes().contains(&10));
-        }
-        // ============================
-        
-        encoded
+        format!("{}|{}", self.msg_type, parts.join(";"))
     }
 
     /// Devuelve el valor asociado a una clave, si existe.

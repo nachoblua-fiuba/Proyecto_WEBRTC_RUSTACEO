@@ -1,4 +1,5 @@
-use crate::ice::{Component, IceAgent};
+use crate::ice_stun::Component;
+use crate::ice_stun::agent::IceAgent;
 use crate::media_capture_n_encoding::{framergb8::FrameRgb8, videopipeline, videopipeline_ui};
 use crate::peer::errors::PeerError;
 use crate::peer::identity::Identity;
@@ -30,7 +31,7 @@ impl Default for ChatApp {
         Self {
             state: AppState::Home,
             signaling_ip: "192.168.10.91".to_string(),
-            my_ip: "192.168.10.91".to_string(),              
+            my_ip: "192.168.10.91".to_string(),
             frame_receiver: None,
             texture: None,
         }
@@ -61,8 +62,11 @@ impl eframe::App for ChatApp {
 }
 
 impl ChatApp {
-
-    fn start_initial_peer(signaling_ip: String, my_ip: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>) -> Result<(), PeerError>{
+    fn start_initial_peer(
+        signaling_ip: String,
+        my_ip: String,
+        ui_tx: std::sync::mpsc::Sender<FrameRgb8>,
+    ) -> Result<(), PeerError> {
         let addr = format!("{my_ip}:9001");
         let identity = Identity::new("peer_a", "Peer A", None, Some(&addr));
         let signaling = Signaling::new();
@@ -86,23 +90,38 @@ impl ChatApp {
             let rtp_send = rtp_transport.clone();
             let rtcp_send = rtcp_transport.clone();
             thread::spawn(move || {
-                let _ = videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_sender, ssrc_receiver);
+                let _ = videopipeline::main_thread_sender(
+                    rtp_send,
+                    rtcp_send,
+                    ssrc_sender,
+                    ssrc_receiver,
+                );
             });
         }
 
-        let _ = videopipeline_ui::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_receiver, ssrc_sender, ui_tx);
+        let _ = videopipeline_ui::main_thread_receiver_with_ui(
+            rtp_transport,
+            rtcp_transport,
+            ssrc_receiver,
+            ssrc_sender,
+            ui_tx,
+        );
 
         Ok(())
     }
 
-    fn start_joining_peer(signaling_ip: String, my_ip: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>,) -> Result<(), PeerError>{
+    fn start_joining_peer(
+        signaling_ip: String,
+        my_ip: String,
+        ui_tx: std::sync::mpsc::Sender<FrameRgb8>,
+    ) -> Result<(), PeerError> {
         let addr = format!("{my_ip}:9002");
         let identity = Identity::new("peer_b", "Peer B", None, Some(&addr));
         let signaling = Signaling::new();
         let mut peer: Peer<TcpTransport> = Peer::new(identity, signaling);
 
         let stream = TcpStream::connect(format!("{signaling_ip}:9000"))
-        .map_err(|_| PeerError::ConnectionError("No se pudo conectar al servidor".into()))?;
+            .map_err(|_| PeerError::ConnectionError("No se pudo conectar al servidor".into()))?;
 
         let transport = TcpTransport::new(stream);
         peer.connect_server(transport)?;
@@ -123,17 +142,28 @@ impl ChatApp {
             let rtp_send = rtp_transport.clone();
             let rtcp_send = rtcp_transport.clone();
             thread::spawn(move || {
-                let _ = videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_sender, ssrc_receiver);
+                let _ = videopipeline::main_thread_sender(
+                    rtp_send,
+                    rtcp_send,
+                    ssrc_sender,
+                    ssrc_receiver,
+                );
             });
         }
 
-        let _ = videopipeline_ui::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_receiver, ssrc_sender, ui_tx);
+        let _ = videopipeline_ui::main_thread_receiver_with_ui(
+            rtp_transport,
+            rtcp_transport,
+            ssrc_receiver,
+            ssrc_sender,
+            ui_tx,
+        );
 
         Ok(())
     }
 
     fn show_home_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-         ui.vertical_centered(|ui| {
+        ui.vertical_centered(|ui| {
             ui.add_space(40.0);
             ui.heading("Chat Rustaceo");
             ui.add_space(15.0);
@@ -147,7 +177,6 @@ impl ChatApp {
 
             ui.add_space(15.0);
 
-
             //Iniciar llamada
             if ui.button("Iniciar llamada").clicked() {
                 let (tx, rx) = mpsc::channel();
@@ -159,9 +188,7 @@ impl ChatApp {
                 let my_ip = self.my_ip.clone();
 
                 thread::spawn(move || {
-                    if let Err(e) =
-                        ChatApp::start_initial_peer(signaling_ip, my_ip, tx)
-                    {
+                    if let Err(e) = ChatApp::start_initial_peer(signaling_ip, my_ip, tx) {
                         eprintln!("[UI] Error peer initial: {e}. Try creating a new call");
                     }
                 });
@@ -180,9 +207,7 @@ impl ChatApp {
                 let my_ip = self.my_ip.clone();
 
                 thread::spawn(move || {
-                    if let Err(e) =
-                        ChatApp::start_joining_peer(signaling_ip, my_ip, tx)
-                    {
+                    if let Err(e) = ChatApp::start_joining_peer(signaling_ip, my_ip, tx) {
                         eprintln!("[UI] Error peer joiner: {e}. Try joining again");
                     }
                 });
@@ -203,10 +228,7 @@ impl ChatApp {
             ui.group(|ui| {
                 ui.set_min_size(egui::vec2(750.0, 400.0));
                 if let Some(texture) = &self.texture {
-                    ui.add(
-                        egui::Image::new(texture)
-                            .fit_to_exact_size(egui::vec2(750.0, 500.0)),
-                    );
+                    ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(750.0, 500.0)));
                 } else {
                     ui.vertical_centered(|ui| {
                         ui.add_space(120.0);
@@ -226,8 +248,9 @@ impl ChatApp {
     }
 }
 
-
-fn split_rtp_rtcp(transports: Vec<crate::ice::IceTransport>) -> Result<(crate::ice::IceTransport, crate::ice::IceTransport), PeerError> {
+fn split_rtp_rtcp(
+    transports: Vec<crate::ice_stun::IceTransport>,
+) -> Result<(crate::ice_stun::IceTransport, crate::ice_stun::IceTransport), PeerError> {
     let mut rtp_transport = None;
     let mut rtcp_transport = None;
     for t in transports {

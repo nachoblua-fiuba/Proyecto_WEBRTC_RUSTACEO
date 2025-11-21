@@ -1,10 +1,10 @@
 /// RTP header (12 bytes)
 #[derive(Debug, Clone)]
 struct RtpHeader {
-    version: u8,        // Siempre 2
+    version: u8, // Siempre 2
     padding: bool,
     extension: bool,
-    marker: bool,       
+    marker: bool,
     payload_type: u8,
     sequence_number: u16,
     timestamp: u32,
@@ -14,24 +14,23 @@ struct RtpHeader {
 impl RtpHeader {
     fn to_bytes(&self) -> [u8; 12] {
         let mut header = [0u8; 12];
-        
+
         // Byte 0: V(2), P(1), X(1), CC(4)
-        header[0] = (self.version << 6) 
-                  | ((self.padding as u8) << 5)
-                  | ((self.extension as u8) << 4);
-        
+        header[0] =
+            (self.version << 6) | ((self.padding as u8) << 5) | ((self.extension as u8) << 4);
+
         // Byte 1: M(1), PT(7)
         header[1] = ((self.marker as u8) << 7) | (self.payload_type & 0x7F);
-        
+
         // Bytes 2-3: numero secuencia
         header[2..4].copy_from_slice(&self.sequence_number.to_be_bytes());
-        
+
         // Bytes 4-7: Timestamp
         header[4..8].copy_from_slice(&self.timestamp.to_be_bytes());
-        
+
         // Bytes 8-11: SSRC
         header[8..12].copy_from_slice(&self.ssrc.to_be_bytes());
-        
+
         header
     }
 }
@@ -61,17 +60,19 @@ impl H264RtpPacketizer {
     pub fn packetize(&mut self, encoded_data: &[u8], timestamp: u32) -> Vec<Vec<u8>> {
         let mut packets = Vec::new();
         let nal_units: Vec<&[u8]> = openh264::nal_units(encoded_data)
-    .map(|nal| {
-        
-        if nal.len() >= 3 && nal[0..3] == [0x00, 0x00, 0x01] {
-            &nal[3..]
-        } else {
-            nal
-        }
-    })
-    .collect();
-        println!("[PACKETIZER] H264RtpPacketizer: encontró {} NAL units", nal_units.len());
-        
+            .map(|nal| {
+                if nal.len() >= 3 && nal[0..3] == [0x00, 0x00, 0x01] {
+                    &nal[3..]
+                } else {
+                    nal
+                }
+            })
+            .collect();
+        println!(
+            "[PACKETIZER] H264RtpPacketizer: encontró {} NAL units",
+            nal_units.len()
+        );
+
         if nal_units.is_empty() {
             return packets;
         }
@@ -83,32 +84,50 @@ impl H264RtpPacketizer {
             let is_last_in_frame = idx == total_nals - 1;
 
             if nal_unit.len() <= self.mtu {
-                if self.enable_aggregation 
-                   && nal_unit.len() <= self.aggregation_threshold 
-                   && !is_last_in_frame 
+                if self.enable_aggregation
+                    && nal_unit.len() <= self.aggregation_threshold
+                    && !is_last_in_frame
                 {
                     pending_aggregation.push(nal_unit);
 
                     // Checkear si el aggregation buffer se está llenando
-                    let total_size: usize = pending_aggregation.iter()
+                    let total_size: usize = pending_aggregation
+                        .iter()
                         .map(|n| n.len() + 2) // +2 para size field
                         .sum();
-                    
-                    if total_size + 1 >= self.mtu { // +1 STAP-A header
-                        packets.extend(self.flush_aggregation(&mut pending_aggregation, timestamp, false));
+
+                    if total_size + 1 >= self.mtu {
+                        // +1 STAP-A header
+                        packets.extend(self.flush_aggregation(
+                            &mut pending_aggregation,
+                            timestamp,
+                            false,
+                        ));
                     }
                 } else {
                     // Flushear cualquier agregación pendiente
                     if !pending_aggregation.is_empty() {
-                        packets.extend(self.flush_aggregation(&mut pending_aggregation, timestamp, false));
+                        packets.extend(self.flush_aggregation(
+                            &mut pending_aggregation,
+                            timestamp,
+                            false,
+                        ));
                     }
                     // single NAL unit
-                    packets.push(self.create_single_nal_packet(nal_unit, timestamp, is_last_in_frame));
+                    packets.push(self.create_single_nal_packet(
+                        nal_unit,
+                        timestamp,
+                        is_last_in_frame,
+                    ));
                 }
             } else {
                 // Necesita fragmentación
                 if !pending_aggregation.is_empty() {
-                    packets.extend(self.flush_aggregation(&mut pending_aggregation, timestamp, false));
+                    packets.extend(self.flush_aggregation(
+                        &mut pending_aggregation,
+                        timestamp,
+                        false,
+                    ));
                 }
                 packets.extend(self.fragment_nal_unit(nal_unit, timestamp, is_last_in_frame));
             }
@@ -116,14 +135,19 @@ impl H264RtpPacketizer {
 
         // flushear cualquier agregacion que haya quedado pendiente al final
         if !pending_aggregation.is_empty() {
-            let is_last = true; 
+            let is_last = true;
             packets.extend(self.flush_aggregation(&mut pending_aggregation, timestamp, is_last));
         }
 
         packets
     }
 
-    fn create_single_nal_packet(&mut self, nal_unit: &[u8], timestamp: u32, is_last: bool) -> Vec<u8> {
+    fn create_single_nal_packet(
+        &mut self,
+        nal_unit: &[u8],
+        timestamp: u32,
+        is_last: bool,
+    ) -> Vec<u8> {
         let header = RtpHeader {
             version: 2,
             padding: false,
@@ -144,33 +168,36 @@ impl H264RtpPacketizer {
         packet
     }
 
-    fn fragment_nal_unit(&mut self, nal_unit: &[u8], timestamp: u32, is_last_nal: bool) -> Vec<Vec<u8>> {
+    fn fragment_nal_unit(
+        &mut self,
+        nal_unit: &[u8],
+        timestamp: u32,
+        is_last_nal: bool,
+    ) -> Vec<Vec<u8>> {
         let mut packets = Vec::new();
-        
+
         // NAL unit header, primer byte
         let nal_header = nal_unit[0];
         let nal_type = nal_header & 0x1F;
         let nri = (nal_header >> 5) & 0x03;
-        
+
         // FU indicator: F(1), NRI(2), Type=28(5)
         let fu_indicator = (nri << 5) | 28;
-        
-        // Calcular tamaño del payload 
+
+        // Calcular tamaño del payload
         let payload_size = self.mtu - 2;
-        
+
         // fragmentar NAL unit
         let nal_payload = &nal_unit[1..];
         let fragments: Vec<&[u8]> = nal_payload.chunks(payload_size).collect();
-        
+
         for (i, fragment) in fragments.iter().enumerate() {
             let is_first = i == 0;
             let is_last_fragment = i == fragments.len() - 1;
-            
+
             // FU header: S(1), E(1), R(1), Type(5)
-            let fu_header = ((is_first as u8) << 7) 
-                          | ((is_last_fragment as u8) << 6)
-                          | nal_type;
-            
+            let fu_header = ((is_first as u8) << 7) | ((is_last_fragment as u8) << 6) | nal_type;
+
             let header = RtpHeader {
                 version: 2,
                 padding: false,
@@ -181,23 +208,28 @@ impl H264RtpPacketizer {
                 timestamp,
                 ssrc: self.ssrc,
             };
-            
+
             self.sequence_number = self.sequence_number.wrapping_add(1);
-            
+
             let header_bytes = header.to_bytes();
             let mut packet = Vec::with_capacity(12 + 2 + fragment.len());
             packet.extend_from_slice(&header_bytes);
             packet.push(fu_indicator);
             packet.push(fu_header);
             packet.extend_from_slice(fragment);
-            
+
             packets.push(packet);
         }
-        
+
         packets
     }
 
-    fn flush_aggregation(&mut self, pending: &mut Vec<&[u8]>, timestamp: u32, is_last: bool) -> Vec<Vec<u8>> {
+    fn flush_aggregation(
+        &mut self,
+        pending: &mut Vec<&[u8]>,
+        timestamp: u32,
+        is_last: bool,
+    ) -> Vec<Vec<u8>> {
         if pending.is_empty() {
             return Vec::new();
         }
@@ -208,17 +240,18 @@ impl H264RtpPacketizer {
             return vec![self.create_single_nal_packet(nal, timestamp, is_last)];
         }
 
-        // Crear paquete STAP-A 
-        let max_nri = pending.iter()
+        // Crear paquete STAP-A
+        let max_nri = pending
+            .iter()
             .map(|n| (n[0] >> 5) & 0x03)
             .max()
             .unwrap_or(0);
-        
+
         let stap_header = (max_nri << 5) | 24;
-        
+
         // Tamano total
         let payload_size: usize = 1 + pending.iter().map(|n| 2 + n.len()).sum::<usize>();
-        
+
         let header = RtpHeader {
             version: 2,
             padding: false,
@@ -229,9 +262,9 @@ impl H264RtpPacketizer {
             timestamp,
             ssrc: self.ssrc,
         };
-        
+
         self.sequence_number = self.sequence_number.wrapping_add(1);
-        
+
         let header_bytes = header.to_bytes();
         let mut packet = Vec::with_capacity(12 + payload_size);
         packet.extend_from_slice(&header_bytes);
@@ -243,9 +276,9 @@ impl H264RtpPacketizer {
             packet.extend_from_slice(&size.to_be_bytes());
             packet.extend_from_slice(nal);
         }
-        
+
         pending.clear();
-        
+
         vec![packet]
     }
 }
@@ -285,16 +318,16 @@ pub fn depacketize_rtp_payload(payload: &[u8]) -> Vec<Vec<u8>> {
     match nal_type {
         // Single NAL unit (types 1-23)
         1..=23 => vec![payload.to_vec()],
-        
+
         // STAP-A (type 24) - agregar multiple NAL units
         24 => {
             let mut nals = Vec::new();
-            let mut offset = 1; 
-            
+            let mut offset = 1;
+
             while offset + 2 <= payload.len() {
                 let size = u16::from_be_bytes([payload[offset], payload[offset + 1]]) as usize;
                 offset += 2;
-                
+
                 if offset + size <= payload.len() {
                     nals.push(payload[offset..offset + size].to_vec());
                     offset += size;
@@ -305,7 +338,7 @@ pub fn depacketize_rtp_payload(payload: &[u8]) -> Vec<Vec<u8>> {
             nals
         }
         28 => Vec::new(),
-        
+
         _ => Vec::new(),
     }
 }

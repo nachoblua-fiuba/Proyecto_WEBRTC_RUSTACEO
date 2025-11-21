@@ -1,13 +1,13 @@
-use std::net::{UdpSocket, SocketAddr};
+use std::net::{SocketAddr, UdpSocket};
 
 use std::collections::HashMap;
 
 use crate::ice::candidate::Candidate;
 use crate::ice::check_list::CheckList;
+use crate::ice::component::Component;
 use crate::ice::errors::IceError;
 use crate::ice::ice_transport::IceTransport;
 use crate::ice::pair::CandidatePair;
-use crate::ice::component::Component;
 
 const CONNECTIVITY_TIMEOUT_MS: u64 = 500;
 
@@ -31,17 +31,21 @@ fn prepare_connectivity_check<'a>(
 }
 
 fn send_ping(socket: &UdpSocket, remote: SocketAddr, component_id: u8) -> Result<(), IceError> {
-    socket.send_to(format!("PING:{}", component_id).as_bytes(), remote).map_err(|e| IceError::ConnectivityCheckFailed {
-        local_candidate: "<local>".to_string(),
-        remote_candidate: format!("{}", remote),
-        reason: Some(format!("Error enviando PING: {}", e)),
-    })?;
+    socket
+        .send_to(format!("PING:{}", component_id).as_bytes(), remote)
+        .map_err(|e| IceError::ConnectivityCheckFailed {
+            local_candidate: "<local>".to_string(),
+            remote_candidate: format!("{}", remote),
+            reason: Some(format!("Error enviando PING: {}", e)),
+        })?;
     Ok(())
 }
 
 fn wait_for_pong(socket: &UdpSocket, remote: SocketAddr, timeout_ms: u64) -> Result<(), IceError> {
     let mut buf = [0u8; 64];
-    socket.set_read_timeout(Some(std::time::Duration::from_millis(timeout_ms))).ok();
+    socket
+        .set_read_timeout(Some(std::time::Duration::from_millis(timeout_ms)))
+        .ok();
 
     match socket.recv_from(&mut buf) {
         Ok((n, from)) if from == remote && &buf[..n] == b"PONG" => Ok(()),
@@ -97,7 +101,7 @@ fn nominate_and_take_socket(
 /// Función principal para ejecutar connectivity checks para un componente (Controlling)
 pub fn handle_connectivity_controlling(
     _component_id: u8,
-    checklist: &mut CheckList,  
+    checklist: &mut CheckList,
     pairs: &HashMap<String, CandidatePair>,
     local_candidates: &mut HashMap<String, Candidate>,
     remote_candidates: &HashMap<String, Candidate>,
@@ -108,11 +112,10 @@ pub fn handle_connectivity_controlling(
             Some(p) => p,
             None => continue,
         };
-        let (local, remote) =
-            match get_pair_candidates(pair, local_candidates, remote_candidates) {
-                Some(tuple) => tuple,
-                None => continue,
-            };
+        let (local, remote) = match get_pair_candidates(pair, local_candidates, remote_candidates) {
+            Some(tuple) => tuple,
+            None => continue,
+        };
         let component_id_new = checklist.component().index();
         let component_new = Component::from_index(component_id_new)?;
         let (local_socket, remote_addr) = prepare_connectivity_check(local, remote)?;

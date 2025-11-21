@@ -1,7 +1,6 @@
 use roomrtc::ui::ChatApp;
 
 fn main() -> Result<(), eframe::Error> {
-    
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([900.0, 700.0])

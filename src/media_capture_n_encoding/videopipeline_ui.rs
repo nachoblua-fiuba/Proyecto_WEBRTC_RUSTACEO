@@ -1,12 +1,13 @@
-
 use super::framergb8::FrameRgb8;
 
-use crate::media_capture_n_encoding::videopipeline::{decoding_loop, receiving_loop, rtcp_sender_loop};
-use crate::rtp::rtcp::Rtcp; 
-use crate::ice::IceTransport;
+use crate::ice_stun::IceTransport;
+use crate::media_capture_n_encoding::videopipeline::{
+    decoding_loop, receiving_loop, rtcp_sender_loop,
+};
+use crate::rtp::rtcp::Rtcp;
 
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::sync::mpsc::{self, Receiver,Sender};
 
 use crate::media_capture_n_encoding::mediaerror::MediaError;
 
@@ -19,16 +20,22 @@ pub fn main_thread_receiver_with_ui(
 ) -> Result<(), MediaError> {
     let sender_rtcp_addr = *rtcp_transport.remote_addr();
 
-    let rtp_socket = rtp_transport.socket().try_clone()
+    let rtp_socket = rtp_transport
+        .socket()
+        .try_clone()
         .map_err(|_| MediaError::SocketError("Failed to clone RTP socket".to_string()))?;
-    let rtcp_socket = rtcp_transport.socket().try_clone()
+    let rtcp_socket = rtcp_transport
+        .socket()
+        .try_clone()
         .map_err(|_| MediaError::SocketError("Failed to clone RTCP socket".to_string()))?;
 
     let pli_packet = Rtcp::nuevo_pli(ssrc_receiver, ssrc_sender);
-    rtcp_socket.send_to(&pli_packet.a_bytes(), sender_rtcp_addr)
+    rtcp_socket
+        .send_to(&pli_packet.a_bytes(), sender_rtcp_addr)
         .map_err(|_| MediaError::SocketError("Failed to send initial PLI request".to_string()))?;
 
-    let rtcp_socket_clone = rtcp_socket.try_clone()
+    let rtcp_socket_clone = rtcp_socket
+        .try_clone()
         .map_err(|_| MediaError::SocketError("Failed to clone RTCP socket".to_string()))?;
 
     let (tx, rx) = mpsc::sync_channel(0);
@@ -36,7 +43,13 @@ pub fn main_thread_receiver_with_ui(
     let (pli_request_tx, pli_request_rx) = mpsc::channel::<()>();
 
     let rtcp_sender_handle = thread::spawn(move || {
-        let _ = rtcp_sender_loop(rtcp_socket_clone, pli_request_rx, sender_rtcp_addr, ssrc_receiver, ssrc_sender);
+        let _ = rtcp_sender_loop(
+            rtcp_socket_clone,
+            pli_request_rx,
+            sender_rtcp_addr,
+            ssrc_receiver,
+            ssrc_sender,
+        );
     });
 
     let receiving_handle = thread::spawn(move || {
@@ -48,14 +61,13 @@ pub fn main_thread_receiver_with_ui(
     });
 
     displaying_loop_ui(rx1, ui_sender);
-    
+
     rtcp_sender_handle.join().ok();
     receiving_handle.join().ok();
     decoding_handle.join().ok();
 
     Ok(())
 }
-
 
 pub fn displaying_loop_ui(receiver: Receiver<FrameRgb8>, ui_sender: Sender<FrameRgb8>) {
     loop {

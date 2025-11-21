@@ -13,3 +13,6 @@ openh264 = {version = "0.9.0", features = ["source"]}
 rand = "0.9"
 eframe = "0.29"
 egui = "0.29"
+rustls = "0.21"
+rustls-pemfile = "1.0"
+webpki = "0.22"

@@ -2,8 +2,8 @@ use crate::peer::errors::PeerError;
 use crate::peer::transport::Transport;
 use crate::protocol::peer_server::{ACTION_LIST_CALLS, decode_message};
 use crate::sdp::errors::ErrorSDP;
-use crate::sdp::{MediaDescription, SessionDescription};
 use crate::sdp::ssrc::Ssrc;
+use crate::sdp::{MediaDescription, SessionDescription};
 
 /// Signaling parametrizado por el tipo de transporte T
 pub struct Signaling<T: Transport> {

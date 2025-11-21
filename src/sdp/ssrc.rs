@@ -1,4 +1,4 @@
-#[derive(Debug,PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Ssrc {
     id: u32,
     attribute: String,

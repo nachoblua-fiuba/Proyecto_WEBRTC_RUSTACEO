@@ -1,0 +1,189 @@
+use crate::ice_stun::checklist::CheckList;
+use crate::ice_stun::errors::IceError;
+use crate::ice_stun::ice_transport::IceTransport;
+use crate::ice_stun::message::IncomingMsg;
+use crate::ice_stun::pair::CandidatePair;
+use crate::ice_stun::stun_request::StunRequest;
+use crate::ice_stun::stun_response::StunResponse;
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::net::UdpSocket;
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::Duration;
+
+fn parse_stun_request(bytes: &[u8]) -> Result<StunRequest, IceError> {
+    let msg_type = u16::from_be_bytes([bytes[0], bytes[1]]);
+    let class = ((msg_type & 0x0110) >> 4) | ((msg_type & 0x0100) >> 7);
+    if class == 3 {
+        return Err(IceError::ConnectivityCheckFailed {
+            local_candidate: "".into(),
+            remote_candidate: "".into(),
+            reason: Some("Received STUN Error Request".into()),
+        });
+    }
+    StunRequest::from_bytes(bytes)
+}
+
+fn extract_request_info(req: &StunRequest) -> (u32, bool) {
+    let priority = req.priority();
+    let use_candidate = req.use_candidate();
+    (priority, use_candidate)
+}
+
+fn build_stun_binding_response(
+    req: &StunRequest,
+    mapped_addr: SocketAddr,
+    local_ufrag: &str,
+    remote_ufrag: &str,
+    include_message_integrity: bool,
+) -> Result<Vec<u8>, IceError> {
+    let mut resp = StunResponse::new(*req.transaction_id());
+
+    resp.set_xor_mapped_address(mapped_addr);
+
+    let username = format!("{}:{}", remote_ufrag, local_ufrag);
+    resp.set_username(username);
+
+    if include_message_integrity {
+        resp.set_message_integrity();
+    }
+
+    resp.to_bytes()
+}
+
+fn stun_binding_response(
+    bytes: &[u8],
+    src: SocketAddr,
+    socket: &UdpSocket,
+    _password: &str,
+    local_ufrag: &str,
+    remote_ufrag: &str,
+) -> Result<(u32, bool), IceError> {
+    let req = parse_stun_request(bytes)?;
+    let (priority, use_candidate) = extract_request_info(&req);
+    let mapped_addr = socket.local_addr()?;
+    let resp_bytes =
+        build_stun_binding_response(&req, mapped_addr, local_ufrag, remote_ufrag, false)?;
+    socket.send_to(&resp_bytes, src)?;
+    Ok((priority, use_candidate))
+}
+
+pub fn run_controlled(
+    checklists: &mut HashMap<u8, CheckList>,
+    local_ufrag: &str,
+    remote_ufrag: &str,
+    password: &str,
+) -> Result<Vec<IceTransport>, IceError> {
+    let (tx, rx) = mpsc::channel::<IncomingMsg>();
+    let mut sockets = Vec::new();
+    for checklist in checklists.values() {
+        let mut list_socks = checklist.unique_sockets();
+        sockets.append(&mut list_socks);
+    }
+    for sock in sockets {
+        let tx_clone = tx.clone();
+        let local_ufrag = local_ufrag.to_string();
+        let remote_ufrag = remote_ufrag.to_string();
+        let password = password.to_string();
+        thread::spawn(move || {
+            handle_requests(sock, tx_clone, &local_ufrag, &remote_ufrag, &password)
+        });
+    }
+    let mut transports: Vec<IceTransport> = Vec::new();
+    handle_incoming_messages(checklists, &rx, &mut transports)?;
+    Ok(transports)
+}
+
+fn handle_incoming_messages(
+    checklists: &mut HashMap<u8, CheckList>,
+    rx: &mpsc::Receiver<IncomingMsg>,
+    transports: &mut Vec<IceTransport>,
+) -> Result<(), IceError> {
+    use std::collections::HashSet;
+    let mut components_done: HashSet<u8> = HashSet::new();
+    let num_components = checklists.len();
+    while components_done.len() < num_components {
+        let msg = match rx.recv() {
+            Ok(m) => m,
+            Err(_) => {
+                return Err(IceError::UnknownState {
+                    state: "Channel closed unexpectedly".to_string(),
+                    context: None,
+                });
+            }
+        };
+        for (&component_id, checklist) in checklists.iter_mut() {
+            if components_done.contains(&component_id) {
+                continue;
+            }
+            if let Some(pair) = checklist
+                .pairs_mut()
+                .iter_mut()
+                .find(|p| p.matches_incoming(msg.socket_local(), msg.src(), Some(msg.priority())))
+            {
+                if let Err(_) = nominate_pair(pair, transports, msg.src()) {
+                    pair.mark_failed();
+                    continue;
+                }
+                components_done.insert(component_id);
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn nominate_pair(
+    pair: &mut CandidatePair,
+    transports: &mut Vec<IceTransport>,
+    remote_src: SocketAddr,
+) -> Result<(), IceError> {
+    pair.nominate();
+    let sock = pair.local_socket().ok_or(IceError::UnknownState {
+        state: "CandidatePair has no socket".to_string(),
+        context: None,
+    })?;
+    let transport = IceTransport::new(Arc::clone(sock), pair.local().component(), remote_src);
+    transports.push(transport);
+    Ok(())
+}
+
+fn handle_requests(
+    socket: Arc<UdpSocket>,
+    tx: mpsc::Sender<IncomingMsg>,
+    local_ufrag: &str,
+    remote_ufrag: &str,
+    password: &str,
+) {
+    let mut buf = [0u8; 1500];
+    let local_addr = match socket.local_addr() {
+        Ok(addr) => addr,
+        Err(_) => return,
+    };
+    let _ = socket.set_read_timeout(Some(Duration::from_secs(5)));
+    loop {
+        let (len, src) = match socket.recv_from(&mut buf) {
+            Ok((len, src)) => (len, src),
+            Err(_) => break,
+        };
+        let parsed = match stun_binding_response(
+            &buf[..len],
+            src,
+            &socket,
+            local_ufrag,
+            remote_ufrag,
+            password,
+        ) {
+            Ok(info) => info,
+            Err(_) => continue,
+        };
+        let (priority, use_candidate) = parsed;
+        if use_candidate {
+            let msg = IncomingMsg::new(local_addr, src, priority, use_candidate);
+            if tx.send(msg).is_err() {
+                break;
+            }
+        }
+    }
+}

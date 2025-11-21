@@ -66,8 +66,9 @@ fn peer_message_loop(
         match decode_message(&(message + "|\n")) {
             Ok(msg) => {
                 if let Ok(mut srv) = server.lock()
-                    && let Err(e) = srv.handle_message(msg, &peer_addr) {
-                        eprintln!("Error manejando mensaje de {}: {}", peer_addr, e);
+                    && let Err(e) = srv.handle_message(msg, &peer_addr)
+                {
+                    eprintln!("Error manejando mensaje de {}: {}", peer_addr, e);
                 }
             }
             Err(_) => eprintln!("Mensaje malformado"),

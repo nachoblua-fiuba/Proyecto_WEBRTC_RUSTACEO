@@ -2,7 +2,6 @@ use crate::ice::candidate_type::CandidateType;
 use crate::ice::component::Component;
 use crate::ice::errors::IceError;
 use crate::ice::utils::{build_candidate_from_parts, parse_candidate_line, parse_optional_fields};
-use std::hash::{Hash, Hasher};
 use std::net::UdpSocket;
 
 pub const HOST_ONLY: bool = true;
@@ -160,14 +159,6 @@ impl Candidate {
         self.candidate_type.priority()
     }
 
-    pub fn set_port(&mut self, new_port: u16) {
-        self.port = new_port;
-    }
-
-    pub fn equals_default(&self, other: &Candidate) -> bool {
-        self.equals(other, HOST_ONLY)
-    }
-
     pub fn get_socket(&self) -> &Option<UdpSocket> {
         &self.socket
     }
@@ -182,43 +173,5 @@ impl Candidate {
 
     pub fn socket_ref(&self) -> Option<&UdpSocket> {
         self.socket.as_ref()
-    }
-
-
-    pub fn equals(&self, other: &Candidate, host_only: bool) -> bool {
-        if self.foundation != other.foundation
-            || self.component != other.component
-            || self.candidate_type != other.candidate_type
-            || self.address != other.address
-            || self.port != other.port
-        {
-            return false;
-        }
-
-        if !host_only
-            && (self.related_address != other.related_address
-                || self.related_port != other.related_port)
-            {
-                return false;
-            }
-        true
-    }
-
-    pub fn hash_with_host_only<H: Hasher>(&self, state: &mut H, host_only: bool) {
-        self.foundation.hash(state);
-        self.component.hash(state);
-        self.candidate_type.hash(state);
-        self.address.hash(state);
-        self.port.hash(state);
-        if !host_only {
-            self.related_address.hash(state);
-            self.related_port.hash(state);
-        }
-    }
-}
-
-impl Hash for Candidate {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.hash_with_host_only(state, HOST_ONLY)
     }
 }

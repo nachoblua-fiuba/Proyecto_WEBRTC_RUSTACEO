@@ -13,8 +13,8 @@ use crate::protocol::peer_server::{
 
 use crate::sdp::ssrc::Ssrc;
 
-use crate::ice::agent::IceAgent;
-use crate::ice::ice_transport::IceTransport;
+use crate::ice_stun::agent::IceAgent;
+use crate::ice_stun::ice_transport::IceTransport;
 
 pub struct Peer<T: Transport> {
     identity: Identity,
@@ -153,11 +153,11 @@ impl<T: Transport> Peer<T> {
 
     fn validate_remote_sdp_or_clear(&mut self) -> Result<(), PeerError> {
         if self.signaling.has_remote_sdp()
-            && let Err(e) = self.signaling.validate_remote_sdp() {
-                self.signaling.clear_remote_sdp();
-                return Err(e);
+            && let Err(e) = self.signaling.validate_remote_sdp()
+        {
+            self.signaling.clear_remote_sdp();
+            return Err(e);
         }
         Ok(())
     }
-
 }

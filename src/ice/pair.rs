@@ -99,4 +99,3 @@ impl PartialEq for CandidatePair {
 }
 
 impl Eq for CandidatePair {}
-

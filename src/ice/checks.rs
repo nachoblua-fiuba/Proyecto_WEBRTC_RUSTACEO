@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 
 use crate::ice::candidate::Candidate;
+use crate::ice::check_controlled::checks_controlled;
+use crate::ice::check_controlling::handle_connectivity_controlling;
 use crate::ice::check_list::CheckList;
 use crate::ice::errors::IceError;
 use crate::ice::ice_transport::IceTransport;
 use crate::ice::pair::CandidatePair;
-use crate::ice::check_controlling::{handle_connectivity_controlling};
-use crate::ice::check_controlled::checks_controlled;
 
 pub fn run_all_connectivity_checks(
     pairs: &HashMap<String, CandidatePair>,

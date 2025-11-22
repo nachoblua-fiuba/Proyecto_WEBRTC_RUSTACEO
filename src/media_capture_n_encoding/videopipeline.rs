@@ -31,11 +31,11 @@ pub struct MediaPipelineSender {
 }
 
 impl MediaPipelineSender {
-    pub fn new(ssrc_sender: u32, ssrc_receiver: u32) -> Self {
+    pub fn new(ssrc_sender: u32, ssrc_receiver: u32, shutdown_lock: Arc<RwLock<bool>>) -> Self {
         Self {
             ssrc_sender,
             ssrc_receiver,
-            shutdown_lock: Arc::new(RwLock::new(false)),
+            shutdown_lock,
             srtp_send: None,
             srtcp_recv: None,
         }
@@ -170,7 +170,7 @@ impl MediaPipelineSender {
         feed_local: Option<SyncSender<FrameRgb8>>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
-        let mut source = opencvsource::OpencvSource::new(1)
+        let mut source = opencvsource::OpencvSource::new(0)
             .map_err(|_| MediaError::CaptureError("No se pudo abrir la camara".to_string()))?;
         
         loop {
@@ -401,11 +401,11 @@ pub struct MediaPipelineReceiver {
 }
 
 impl MediaPipelineReceiver {
-    pub fn new(ssrc_sender: u32, ssrc_receiver: u32) -> Self {
+    pub fn new(ssrc_sender: u32, ssrc_receiver: u32,shutdown_lock: Arc<RwLock<bool>>) -> Self {
         Self {
             ssrc_sender,
             ssrc_receiver,
-            shutdown_lock: Arc::new(RwLock::new(false)),
+            shutdown_lock,
             srtp_recv: None,
             srtcp_send: None,
         }
@@ -869,8 +869,9 @@ pub fn create_sender_pipeline(
     dtls_keying_material: &[u8],
     i_am_client: bool,
     feed_local: Option<SyncSender<FrameRgb8>>,
+    shutdown_lock: Arc<RwLock<bool>>,
 ) -> Result<(), MediaError> {
-    let mut pipeline = MediaPipelineSender::new(ssrc_sender, ssrc_receiver);
+    let mut pipeline = MediaPipelineSender::new(ssrc_sender, ssrc_receiver, shutdown_lock);
     pipeline.initialize_srtp(dtls_keying_material, i_am_client)?;
     pipeline.start(rtp_transport, rtcp_transport, feed_local)
 }
@@ -883,8 +884,9 @@ pub fn create_receiver_pipeline(
     dtls_keying_material: &[u8],
     i_am_client: bool,
     feed_remote: SyncSender<FrameRgb8>,
+    shutdown_lock: Arc<RwLock<bool>>,
 ) -> Result<(), MediaError> {
-    let mut pipeline = MediaPipelineReceiver::new(ssrc_sender, ssrc_receiver);
+    let mut pipeline = MediaPipelineReceiver::new(ssrc_sender, ssrc_receiver, shutdown_lock);
     pipeline.initialize_srtp(dtls_keying_material, i_am_client)?;
     pipeline.start(rtp_transport, rtcp_transport, feed_remote)
 }
@@ -897,8 +899,9 @@ pub fn create_receiver_pipeline_with_ui(
     dtls_keying_material: &[u8],
     i_am_client: bool,
     ui_sender: Sender<FrameRgb8>,
+    shutdown_lock: Arc<RwLock<bool>>
 ) -> Result<(), MediaError> {
-    let mut pipeline = MediaPipelineReceiver::new(ssrc_sender, ssrc_receiver);
+    let mut pipeline = MediaPipelineReceiver::new(ssrc_sender, ssrc_receiver,shutdown_lock);
     pipeline.initialize_srtp(dtls_keying_material, i_am_client)?;
     pipeline.start_with_ui(rtp_transport, rtcp_transport, ui_sender)
 }

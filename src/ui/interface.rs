@@ -162,15 +162,17 @@ impl ChatApp {
         println!("[CHATAPP] Initializing pipelines with dummy DTLS keys");
         println!("[CHATAPP] SSRC sender: {:x}, receiver: {:x}", ssrc_sender, ssrc_receiver);
 
+        let shutdown_lock = std::sync::Arc::new(std::sync::RwLock::new(false));
+
         // Create and initialize sender pipeline
-        let mut sender = MediaPipelineSender::new(ssrc_sender, ssrc_receiver);
+        let mut sender = MediaPipelineSender::new(ssrc_sender, ssrc_receiver, shutdown_lock.clone());
         sender.initialize_srtp(&dtls_keys, i_am_client)
             .map_err(|_| PeerError::ConnectionError("SRTP sender init failed".into()))?;
         
         let sender_shutdown = sender.get_shutdown_lock();
 
         // Create and initialize receiver pipeline
-        let mut receiver = MediaPipelineReceiver::new(ssrc_sender, ssrc_receiver);
+        let mut receiver = MediaPipelineReceiver::new(ssrc_sender, ssrc_receiver, shutdown_lock.clone());
         receiver.initialize_srtp(&dtls_keys, i_am_client)
             .map_err(|_| PeerError::ConnectionError("SRTP receiver init failed".into()))?;
         
@@ -234,15 +236,17 @@ impl ChatApp {
         println!("[CHATAPP] Initializing pipelines with dummy DTLS keys");
         println!("[CHATAPP] SSRC sender: {:x}, receiver: {:x}", ssrc_sender, ssrc_receiver);
 
+        let shutdown_lock = std::sync::Arc::new(std::sync::RwLock::new(false));
+
         // Create and initialize sender pipeline
-        let mut sender = MediaPipelineSender::new(ssrc_sender, ssrc_receiver);
+        let mut sender = MediaPipelineSender::new(ssrc_sender, ssrc_receiver, shutdown_lock.clone());
         sender.initialize_srtp(&dtls_keys, i_am_client)
             .map_err(|_| PeerError::ConnectionError("SRTP sender init failed".into()))?;
         
         let sender_shutdown = sender.get_shutdown_lock();
 
         // Create and initialize receiver pipeline
-        let mut receiver = MediaPipelineReceiver::new(ssrc_sender, ssrc_receiver);
+        let mut receiver = MediaPipelineReceiver::new(ssrc_sender, ssrc_receiver, shutdown_lock.clone());
         receiver.initialize_srtp(&dtls_keys, i_am_client)
             .map_err(|_| PeerError::ConnectionError("SRTP receiver init failed".into()))?;
         

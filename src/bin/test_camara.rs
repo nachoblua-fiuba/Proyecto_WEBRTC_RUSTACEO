@@ -119,19 +119,30 @@ fn caller_flow() -> Result<(), String> {
     // Canal para recibir frames del video remoto (opcional, para debug)
     let (frame_tx, frame_rx) = sync_channel::<FrameRgb8>(5);
     
-    // Iniciar sender (captura + codifica + envía)
-    println!("   → Iniciando sender...");
-    // CORRECCIÓN: start_sender retorna Result<(), MediaError>
-    pipeline.start_sender(rtp_transport.clone(), rtcp_transport.clone(), None)
-        .map_err(|e| format!("Error iniciando sender: {:?}", e))?;
-    
-    // Iniciar receiver (recibe + decodifica)
-    println!("   → Iniciando receiver...");
-    // CORRECCIÓN: pasar Some(frame_tx) en vez de solo frame_tx
-    pipeline.start_receiver(rtp_transport, rtcp_transport, frame_tx)
-        .map_err(|e| format!("Error iniciando receiver: {:?}", e))?;
-    
-    println!("   ✅ Pipeline activo\n");
+        // Clonar para los threads
+    let pipeline_sender = Arc::clone(&pipeline);
+    let rtp_sender = rtp_transport.clone();
+    let rtcp_sender = rtcp_transport.clone();
+
+    std::thread::spawn(move || {
+        println!("[THREAD-SENDER] Iniciando envío RTP...");
+        if let Err(e) = pipeline_sender.start_sender(rtp_sender, rtcp_sender, None) {
+            eprintln!("[ERROR-SENDER] {:?}", e);
+        }
+    });
+
+    let pipeline_receiver = Arc::clone(&pipeline);
+    let rtp_receiver = rtp_transport.clone();
+    let rtcp_receiver = rtcp_transport.clone();
+
+    std::thread::spawn(move || {
+        println!("[THREAD-RECEIVER] Iniciando recepción RTP...");
+        if let Err(e) = pipeline_receiver.start_receiver(rtp_receiver, rtcp_receiver, frame_tx) {
+            eprintln!("[ERROR-RECEIVER] {:?}", e);
+        }
+    });
+
+    println!("   🚀 Sender & Receiver activos\n");
 
     // 7. Mantener la llamada activa y monitorear
     println!("8. Videollamada en progreso...");
@@ -247,17 +258,30 @@ fn callee_flow() -> Result<(), String> {
     // Canal para recibir frames del video remoto
     let (frame_tx, frame_rx) = sync_channel::<FrameRgb8>(5);
     
-    // Iniciar sender
-    println!("   → Iniciando sender...");
-    pipeline.start_sender(rtp_transport.clone(), rtcp_transport.clone(), None)
-        .map_err(|e| format!("Error iniciando sender: {:?}", e))?;
-    
-    // Iniciar receiver
-    println!("   → Iniciando receiver...");
-    pipeline.start_receiver(rtp_transport, rtcp_transport, frame_tx)
-        .map_err(|e| format!("Error iniciando receiver: {:?}", e))?;
-    
-    println!("   ✅ Pipeline activo\n");
+        // Clonar para los threads
+    let pipeline_sender = Arc::clone(&pipeline);
+    let rtp_sender = rtp_transport.clone();
+    let rtcp_sender = rtcp_transport.clone();
+
+    std::thread::spawn(move || {
+        println!("[THREAD-SENDER] Iniciando envío RTP...");
+        if let Err(e) = pipeline_sender.start_sender(rtp_sender, rtcp_sender, None) {
+            eprintln!("[ERROR-SENDER] {:?}", e);
+        }
+    });
+
+    let pipeline_receiver = Arc::clone(&pipeline);
+    let rtp_receiver = rtp_transport.clone();
+    let rtcp_receiver = rtcp_transport.clone();
+
+    std::thread::spawn(move || {
+        println!("[THREAD-RECEIVER] Iniciando recepción RTP...");
+        if let Err(e) = pipeline_receiver.start_receiver(rtp_receiver, rtcp_receiver, frame_tx) {
+            eprintln!("[ERROR-RECEIVER] {:?}", e);
+        }
+    });
+
+println!("   🚀 Sender & Receiver activos\n");
 
     // 7. Mantener la llamada activa
     println!("7. Videollamada en progreso...");

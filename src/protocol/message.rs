@@ -62,8 +62,8 @@ impl Message {
         let mut parts: Vec<String> = Vec::new();
         for (k, v) in &self.payload {
             // Escapamos caracteres reservados
-            let key = k.replace(['|', ';', '='], "_");
-            let val = v.replace(['|', ';', '='], "_");
+            let key = k.replace(['|', ';'], "_");
+            let val = v.replace(['|', ';'], "_");
             parts.push(format!("{}={}", key, val));
         }
         format!("{}|{}", self.msg_type, parts.join(";"))

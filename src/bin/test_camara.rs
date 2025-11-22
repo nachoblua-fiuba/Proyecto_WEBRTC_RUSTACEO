@@ -1,18 +1,129 @@
 // src/bin/test_camara.rs
-// Test de videollamada BIDIRECCIONAL con visualización
+// Test de videollamada BIDIRECCIONAL con visualización y monitoreo de usuarios
 
 use roomrtc::peer::peer::Peer;
 use roomrtc::media_capture_n_encoding::videopipeline::MediaPipeline;
 use roomrtc::media_capture_n_encoding::framergb8::FrameRgb8;
-use opencv::highgui;  // ← AGREGAR ESTE IMPORT
+use opencv::highgui;
 
 use std::thread;
-use std::time::Duration;
-use std::sync::mpsc::sync_channel;
-use std::sync::Arc;
+use std::time::{Duration, Instant};
+use std::sync::mpsc::{sync_channel, channel, Sender};
+use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+
+// Estructura para representar el estado de un usuario
+#[derive(Clone, Debug)]
+struct UserInfo {
+    id: u64,
+    name: String,
+    status: String,
+    last_seen: Instant,
+}
+
+// Monitor de usuarios que actualiza el estado periódicamente
+struct UserMonitor {
+    users: Arc<Mutex<HashMap<u64, UserInfo>>>,
+    stop_signal: Arc<Mutex<bool>>,
+}
+
+impl UserMonitor {
+    fn new() -> Self {
+        UserMonitor {
+            users: Arc::new(Mutex::new(HashMap::new())),
+            stop_signal: Arc::new(Mutex::new(false)),
+        }
+    }
+
+    // Inicia el monitoreo en un thread separado
+    fn start(&self, peer: Arc<Mutex<Peer>>, update_interval: Duration) {
+        let users = Arc::clone(&self.users);
+        let stop_signal = Arc::clone(&self.stop_signal);
+
+        thread::spawn(move || {
+            println!("🔍 Monitor de usuarios iniciado");
+            
+            loop {
+                // Verificar si debemos detenernos
+                if *stop_signal.lock().unwrap() {
+                    println!("🔍 Monitor de usuarios detenido");
+                    break;
+                }
+
+                // Obtener lista actualizada de usuarios
+                if let Ok(mut peer_guard) = peer.lock() {
+                    match peer_guard.get_users() {
+                        Ok(user_list) => {
+                            let mut users_guard = users.lock().unwrap();
+                            let now = Instant::now();
+                            
+                            // Detectar cambios
+                            let mut new_users = Vec::new();
+                            let mut changed_users = Vec::new();
+                            
+                            for (id, (name, status)) in user_list.iter() {
+                                let user_info = UserInfo {
+                                    id: *id,
+                                    name: name.clone(),
+                                    status: status.clone(),
+                                    last_seen: now,
+                                };
+                                
+                                if let Some(existing) = users_guard.get(id) {
+                                    // Usuario existente - verificar cambios
+                                    if existing.status != *status {
+                                        changed_users.push((name.clone(), existing.status.clone(), status.clone()));
+                                    }
+                                } else {
+                                    // Usuario nuevo
+                                    new_users.push(name.clone());
+                                }
+                                
+                                users_guard.insert(*id, user_info);
+                            }
+                            
+                            // Mostrar notificaciones de cambios
+                            for name in new_users {
+                                println!("👤 ✨ Usuario conectado: {}", name);
+                            }
+                            
+                            for (name, old_status, new_status) in changed_users {
+                                println!("👤 🔄 {} cambió: {} → {}", name, old_status, new_status);
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("⚠️  Error al obtener usuarios: {}", e);
+                        }
+                    }
+                }
+
+                thread::sleep(update_interval);
+            }
+        });
+    }
+
+    fn stop(&self) {
+        *self.stop_signal.lock().unwrap() = true;
+    }
+
+    fn print_current_users(&self) {
+        let users = self.users.lock().unwrap();
+        
+        if users.is_empty() {
+            println!("👥 No hay otros usuarios conectados");
+            return;
+        }
+        
+        println!("👥 Usuarios conectados ({}):", users.len());
+        for user in users.values() {
+            println!("   • {} (ID: {}) - Estado: {}", 
+                user.name, user.id, user.status);
+        }
+    }
+}
 
 fn main() {
-    println!("=== Test Videollamada BIDIRECCIONAL ===\n");
+    println!("=== Test Videollamada BIDIRECCIONAL con Monitor de Usuarios ===\n");
     println!("Necesitas ejecutar en DOS terminales:\n");
     println!("  Terminal 1: cargo run --bin test_camara -- callee");
     println!("  Terminal 2: cargo run --bin test_camara -- caller\n");
@@ -54,11 +165,25 @@ fn caller_flow() -> Result<(), String> {
         .map_err(|e| format!("Error en login: {}", e))?;
     println!("   ✅ Alice conectada (ID: {})\n", alice_id);
 
-    // 2. Esperar a que Bob se conecte
-    println!("2. Esperando a que Bob se conecte...");
+    // 2. Iniciar monitor de usuarios
+    println!("2. Iniciando monitor de usuarios...");
+    let monitor = UserMonitor::new();
+    let alice_mutex = Arc::new(Mutex::new(alice));
+    monitor.start(Arc::clone(&alice_mutex), Duration::from_secs(2));
+    println!("   ✅ Monitor activo (actualizando cada 2 segundos)\n");
+
+    // 3. Esperar a que Bob se conecte
+    println!("3. Esperando a que Bob se conecte...");
+    thread::sleep(Duration::from_secs(1));
+    
     let bob_id = loop {
         thread::sleep(Duration::from_secs(2));
-        let users = alice.get_users()
+        
+        // Mostrar usuarios actuales
+        monitor.print_current_users();
+        
+        let mut alice_guard = alice_mutex.lock().unwrap();
+        let users = alice_guard.get_users()
             .map_err(|e| format!("Error obteniendo usuarios: {}", e))?;
         
         if let Some((id, _)) = users.iter().find(|(_, (name, _))| name == "bob") {
@@ -66,21 +191,23 @@ fn caller_flow() -> Result<(), String> {
             break *id;
         }
         println!("   ⏳ Esperando...");
+        drop(alice_guard); // Liberar el lock
     };
 
-    // 3. Iniciar llamada e ICE
-    println!("3. Iniciando llamada a Bob...");
-    let mut agent = alice.start_videocall(bob_id)
+    // 4. Iniciar llamada e ICE
+    println!("4. Iniciando llamada a Bob...");
+    let mut alice_guard = alice_mutex.lock().unwrap();
+    let mut agent = alice_guard.start_videocall(bob_id)
         .map_err(|e| format!("Error iniciando llamada: {}", e))?;
     println!("   ✅ Call enviado");
     
-    println!("4. Esperando reply de Bob y conectando ICE...");
-    let transports = alice.receive_answer_and_connect(&mut agent)
+    println!("5. Esperando reply de Bob y conectando ICE...");
+    let transports = alice_guard.receive_answer_and_connect(&mut agent)
         .map_err(|e| format!("Error conectando ICE: {}", e))?;
     println!("   ✅ ICE conectado. Transports: {}\n", transports.len());
 
-    // 4. Separar RTP y RTCP
-    println!("5. Configurando transports RTP/RTCP...");
+    // 5. Separar RTP y RTCP
+    println!("6. Configurando transports RTP/RTCP...");
     let (rtp_transport, rtcp_transport) = split_rtp_rtcp(transports)?;
     
     let rtp_local = rtp_transport.socket().local_addr()
@@ -93,9 +220,9 @@ fn caller_flow() -> Result<(), String> {
     println!("   ✅ RTCP local: {}", rtcp_local);
     println!("   ✅ RTCP remoto: {}\n", rtcp_transport.remote_addr());
 
-    // 5. Obtener SSRCs
-    let ssrcs_sender = alice.get_ssrc_sender();
-    let ssrcs_receiver = alice.get_ssrc_receiver();
+    // 6. Obtener SSRCs
+    let ssrcs_sender = alice_guard.get_ssrc_sender();
+    let ssrcs_receiver = alice_guard.get_ssrc_receiver();
     
     if ssrcs_sender.is_empty() || ssrcs_receiver.is_empty() {
         return Err("No hay SSRCs disponibles".into());
@@ -104,18 +231,21 @@ fn caller_flow() -> Result<(), String> {
     let ssrc_sender = ssrcs_sender[0].id();
     let ssrc_receiver = ssrcs_receiver[0].id();
     
-    println!("6. SSRCs configurados:");
+    println!("7. SSRCs configurados:");
     println!("   → Local (envío): {}", ssrc_sender);
     println!("   → Remoto (recibo): {}\n", ssrc_receiver);
 
-    // 6. Crear pipeline de video
-    println!("7. Iniciando pipeline de video BIDIRECCIONAL...");
+    // Liberar el lock de alice antes de continuar
+    drop(alice_guard);
+
+    // 7. Crear pipeline de video
+    println!("8. Iniciando pipeline de video BIDIRECCIONAL...");
     let pipeline = Arc::new(MediaPipeline::new(ssrc_sender, ssrc_receiver));
     
     // Canal para recibir frames del video remoto
     let (frame_tx, frame_rx) = sync_channel::<FrameRgb8>(5);
     
-    // ✅ Iniciar sender en thread SEPARADO
+    // Iniciar sender en thread separado
     println!("   → Iniciando sender (thread separado)...");
     {
         let pipeline_clone = Arc::clone(&pipeline);
@@ -129,7 +259,7 @@ fn caller_flow() -> Result<(), String> {
         });
     }
     
-    // ✅ Iniciar receiver en thread separado
+    // Iniciar receiver en thread separado
     println!("   → Iniciando receiver (thread separado)...");
     {
         let pipeline_clone = Arc::clone(&pipeline);
@@ -146,12 +276,14 @@ fn caller_flow() -> Result<(), String> {
     thread::sleep(Duration::from_millis(500));
     println!("   ✅ Pipeline activo (bidireccional)\n");
 
-    // 7. Mantener la llamada activa y monitorear
-    println!("8. Videollamada en progreso (enviando y recibiendo)...");
-    println!("   Presiona ESC o 'q' en la ventana para terminar\n");
+    // 8. Mantener la llamada activa y monitorear
+    println!("9. Videollamada en progreso (enviando y recibiendo)...");
+    println!("   Presiona ESC o 'q' en la ventana para terminar");
+    println!("   El monitor de usuarios continuará actualizando en segundo plano\n");
     
     let mut frame_count = 0;
-    let start = std::time::Instant::now();
+    let start = Instant::now();
+    let mut last_status_print = Instant::now();
     
     loop {
         // Verificar si recibimos frames
@@ -159,7 +291,7 @@ fn caller_flow() -> Result<(), String> {
             Ok(frame) => {
                 frame_count += 1;
 
-                // ✅ Mostrar frame en ventana
+                // Mostrar frame en ventana
                 let _ = frame.display_opencv("Alice - Video de Bob");
                 
                 // Log del primer frame
@@ -182,7 +314,16 @@ fn caller_flow() -> Result<(), String> {
             Err(_) => {}
         }
 
-        // ✅ Procesar eventos de OpenCV y detectar tecla
+        // Mostrar estado de usuarios cada 10 segundos
+        if last_status_print.elapsed().as_secs() >= 10 {
+            println!("\n📊 === Estado actual ===");
+            monitor.print_current_users();
+            println!("   📹 Frames totales: {}", frame_count);
+            println!("========================\n");
+            last_status_print = Instant::now();
+        }
+
+        // Procesar eventos de OpenCV y detectar tecla
         if let Ok(key) = highgui::wait_key(1) {
             if key == 27 || key == 113 {  // ESC o 'q'
                 println!("\n   ⚠️  Salida por teclado");
@@ -200,11 +341,17 @@ fn caller_flow() -> Result<(), String> {
         }
     }
 
-    // 8. Shutdown
-    println!("\n9. Finalizando llamada...");
+    // 9. Detener monitor
+    monitor.stop();
+    thread::sleep(Duration::from_millis(200));
+
+    // 10. Shutdown
+    println!("\n10. Finalizando llamada...");
     pipeline.shutdown();
     thread::sleep(Duration::from_millis(500));
-    alice.hangup()
+    
+    let mut alice_guard = alice_mutex.lock().unwrap();
+    alice_guard.hangup()
         .map_err(|e| format!("Error en hangup: {}", e))?;
     println!("   ✅ Llamada terminada");
 
@@ -230,20 +377,37 @@ fn callee_flow() -> Result<(), String> {
         .map_err(|e| format!("Error en login: {}", e))?;
     println!("   ✅ Bob conectado (ID: {})\n", bob_id);
 
-    // 2. Esperar llamada
-    println!("2. Esperando llamada entrante...");
-    let (caller_id, caller_name) = bob.wait_for_incoming_call()
-        .map_err(|e| format!("Error esperando llamada: {}", e))?;
+    // 2. Iniciar monitor de usuarios
+    println!("2. Iniciando monitor de usuarios...");
+    let monitor = UserMonitor::new();
+    let bob_mutex = Arc::new(Mutex::new(bob));
+    monitor.start(Arc::clone(&bob_mutex), Duration::from_secs(2));
+    println!("   ✅ Monitor activo (actualizando cada 2 segundos)\n");
+
+    // Mostrar usuarios iniciales
+    thread::sleep(Duration::from_secs(1));
+    monitor.print_current_users();
+
+    // 3. Esperar llamada
+    println!("\n3. Esperando llamada entrante...");
+    let (caller_id, caller_name) = {
+        let mut bob_guard = bob_mutex.lock().unwrap();
+        bob_guard.wait_for_incoming_call()
+            .map_err(|e| format!("Error esperando llamada: {}", e))?
+    };
     println!("   ✅ Llamada de {} (ID: {})\n", caller_name, caller_id);
 
-    // 3. Aceptar llamada
-    println!("3. Aceptando llamada y conectando ICE...");
-    let transports = bob.join_videocall(caller_id)
-        .map_err(|e| format!("Error aceptando llamada: {}", e))?;
+    // 4. Aceptar llamada
+    println!("4. Aceptando llamada y conectando ICE...");
+    let transports = {
+        let mut bob_guard = bob_mutex.lock().unwrap();
+        bob_guard.join_videocall(caller_id)
+            .map_err(|e| format!("Error aceptando llamada: {}", e))?
+    };
     println!("   ✅ ICE conectado. Transports: {}\n", transports.len());
 
-    // 4. Separar RTP y RTCP
-    println!("4. Configurando transports RTP/RTCP...");
+    // 5. Separar RTP y RTCP
+    println!("5. Configurando transports RTP/RTCP...");
     let (rtp_transport, rtcp_transport) = split_rtp_rtcp(transports)?;
     
     let rtp_local = rtp_transport.socket().local_addr()
@@ -256,29 +420,31 @@ fn callee_flow() -> Result<(), String> {
     println!("   ✅ RTCP local: {}", rtcp_local);
     println!("   ✅ RTCP remoto: {}\n", rtcp_transport.remote_addr());
 
-    // 5. Obtener SSRCs
-    let ssrcs_sender = bob.get_ssrc_sender();
-    let ssrcs_receiver = bob.get_ssrc_receiver();
+    // 6. Obtener SSRCs
+    let (ssrc_sender, ssrc_receiver) = {
+        let bob_guard = bob_mutex.lock().unwrap();
+        let ssrcs_sender = bob_guard.get_ssrc_sender();
+        let ssrcs_receiver = bob_guard.get_ssrc_receiver();
+        
+        if ssrcs_sender.is_empty() || ssrcs_receiver.is_empty() {
+            return Err("No hay SSRCs disponibles".into());
+        }
+        
+        (ssrcs_sender[0].id(), ssrcs_receiver[0].id())
+    };
     
-    if ssrcs_sender.is_empty() || ssrcs_receiver.is_empty() {
-        return Err("No hay SSRCs disponibles".into());
-    }
-    
-    let ssrc_sender = ssrcs_sender[0].id();
-    let ssrc_receiver = ssrcs_receiver[0].id();
-    
-    println!("5. SSRCs configurados:");
+    println!("6. SSRCs configurados:");
     println!("   → Local (envío): {}", ssrc_sender);
     println!("   → Remoto (recibo): {}\n", ssrc_receiver);
 
-    // 6. Crear pipeline de video
-    println!("6. Iniciando pipeline de video BIDIRECCIONAL...");
+    // 7. Crear pipeline de video
+    println!("7. Iniciando pipeline de video BIDIRECCIONAL...");
     let pipeline = Arc::new(MediaPipeline::new(ssrc_sender, ssrc_receiver));
     
     // Canal para recibir frames del video remoto
     let (frame_tx, frame_rx) = sync_channel::<FrameRgb8>(5);
     
-    // ✅ Iniciar sender en thread SEPARADO
+    // Iniciar sender en thread separado
     println!("   → Iniciando sender (thread separado)...");
     {
         let pipeline_clone = Arc::clone(&pipeline);
@@ -292,7 +458,7 @@ fn callee_flow() -> Result<(), String> {
         });
     }
     
-    // ✅ Iniciar receiver en thread separado
+    // Iniciar receiver en thread separado
     println!("   → Iniciando receiver (thread separado)...");
     {
         let pipeline_clone = Arc::clone(&pipeline);
@@ -309,19 +475,21 @@ fn callee_flow() -> Result<(), String> {
     thread::sleep(Duration::from_millis(500));
     println!("   ✅ Pipeline activo (bidireccional)\n");
 
-    // 7. Mantener la llamada activa
-    println!("7. Videollamada en progreso (enviando y recibiendo)...");
-    println!("   Presiona ESC o 'q' en la ventana para terminar\n");
+    // 8. Mantener la llamada activa
+    println!("8. Videollamada en progreso (enviando y recibiendo)...");
+    println!("   Presiona ESC o 'q' en la ventana para terminar");
+    println!("   El monitor de usuarios continuará actualizando en segundo plano\n");
     
     let mut frame_count = 0;
-    let start = std::time::Instant::now();
+    let start = Instant::now();
+    let mut last_status_print = Instant::now();
     
     loop {
         match frame_rx.try_recv() {
-            Ok(frame) => {  // ✅ CAMBIO: Quitar el guion bajo
+            Ok(frame) => {
                 frame_count += 1;
                 
-                // ✅ AGREGAR: Mostrar frame en ventana
+                // Mostrar frame en ventana
                 let _ = frame.display_opencv("Bob - Video de Alice");
                 
                 // Log del primer frame
@@ -344,7 +512,16 @@ fn callee_flow() -> Result<(), String> {
             Err(_) => {}
         }
         
-        // ✅ AGREGAR: Procesar eventos de OpenCV y detectar tecla
+        // Mostrar estado de usuarios cada 10 segundos
+        if last_status_print.elapsed().as_secs() >= 10 {
+            println!("\n📊 === Estado actual ===");
+            monitor.print_current_users();
+            println!("   📹 Frames totales: {}", frame_count);
+            println!("========================\n");
+            last_status_print = Instant::now();
+        }
+
+        // Procesar eventos de OpenCV y detectar tecla
         if let Ok(key) = highgui::wait_key(1) {
             if key == 27 || key == 113 {  // ESC o 'q'
                 println!("\n   ⚠️  Salida por teclado");
@@ -362,11 +539,17 @@ fn callee_flow() -> Result<(), String> {
         }
     }
 
-    // 8. Shutdown
-    println!("\n8. Finalizando llamada...");
+    // 9. Detener monitor
+    monitor.stop();
+    thread::sleep(Duration::from_millis(200));
+
+    // 10. Shutdown
+    println!("\n9. Finalizando llamada...");
     pipeline.shutdown();
     thread::sleep(Duration::from_millis(500));
-    bob.hangup()
+    
+    let mut bob_guard = bob_mutex.lock().unwrap();
+    bob_guard.hangup()
         .map_err(|e| format!("Error en hangup: {}", e))?;
     println!("   ✅ Llamada terminada");
 

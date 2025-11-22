@@ -226,12 +226,12 @@ impl MediaPipeline {
                     }
                 }
                 Err(e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
-                    // println!("[RTCP-LISTENER] Se expiro el timeout de lectura del socket RTCP, shutting down...");
-                    // if let Ok(mut lock) = shutdown_lock.write() {
-                    //                 *lock = true;
-                    //             }
-                    //             break Ok(());
-                    continue;
+                    println!("[RTCP-LISTENER] Se expiro el timeout de lectura del socket RTCP, shutting down...");
+                    if let Ok(mut lock) = shutdown_lock.write() {
+                                    *lock = true;
+                                }
+                                break Ok(());
+                    // continue;
 
                 }
                 Err(e) => {

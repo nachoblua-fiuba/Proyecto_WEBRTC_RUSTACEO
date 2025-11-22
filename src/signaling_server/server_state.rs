@@ -1,13 +1,12 @@
-use std::collections::HashMap;
-use std::sync::Arc;
 use crate::protocol::message::Message;
 use crate::signaling_server::server_entities::{User, UserState};
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::mpsc::Sender;
-
 
 pub struct ServerState {
     users: HashMap<u64, User>,
-    connections: HashMap<u64, Arc<Sender<Message>>>
+    connections: HashMap<u64, Arc<Sender<Message>>>,
 }
 
 impl ServerState {
@@ -23,7 +22,10 @@ impl ServerState {
     }
 
     pub fn is_user_connected(&self, user_id: u64) -> bool {
-        matches!(self.get_user(user_id).map(|u| u.get_state()), Some(UserState::Connected))
+        matches!(
+            self.get_user(user_id).map(|u| u.get_state()),
+            Some(UserState::Connected)
+        )
     }
 
     /// Devuelve el canal de comunicación (`Sender<Message>`) del usuario dado, si existe.
@@ -73,5 +75,4 @@ impl ServerState {
     pub fn mark_user_disconnected(&mut self, client_id: u64) {
         self.set_user_state(client_id, UserState::Disconnected);
     }
-
 }

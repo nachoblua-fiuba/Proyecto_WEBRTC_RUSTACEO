@@ -1,6 +1,6 @@
+use crate::user_storage::errors::FileError;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
-use crate::user_storage::errors::FileError;
 
 pub struct Config {
     path_file: String,
@@ -21,7 +21,9 @@ impl Config {
             }
         }
 
-        Err(FileError::InvalidLine("path_file not found in config".to_string()))
+        Err(FileError::InvalidLine(
+            "path_file not found in config".to_string(),
+        ))
     }
 
     pub fn get_path_file(&self) -> &String {

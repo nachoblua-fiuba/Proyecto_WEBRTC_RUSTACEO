@@ -55,4 +55,3 @@ impl User {
         matches!(self.state, UserState::Disconnected)
     }
 }
-

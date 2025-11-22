@@ -1,12 +1,14 @@
-use std::collections::HashMap;
-use std::fs::{OpenOptions};
-use std::io::{BufReader};
 use crate::signaling_server::server_entities::User;
-use crate::user_storage::errors::FileError;
 use crate::user_storage::config::Config;
+use crate::user_storage::errors::FileError;
 use crate::user_storage::parse::{escape_field, parse_line, parser_user};
+use std::collections::HashMap;
+use std::fs::OpenOptions;
+use std::io::BufReader;
 
-pub fn load_users_from_reader<R: std::io::BufRead>(reader: R) -> Result<HashMap<u64, User>, FileError> {
+pub fn load_users_from_reader<R: std::io::BufRead>(
+    reader: R,
+) -> Result<HashMap<u64, User>, FileError> {
     let mut users_map = HashMap::new();
     for line_res in reader.lines() {
         let line = line_res.map_err(FileError::Io)?;
@@ -29,7 +31,7 @@ pub fn load_users() -> Result<HashMap<u64, User>, FileError> {
         .write(true)
         .create(true)
         .open(file_path)?;
-    
+
     let reader = BufReader::new(file);
     load_users_from_reader(reader)
 }
@@ -65,8 +67,8 @@ pub fn save_user_to_writer<W: std::io::Write>(mut writer: W, user: &User) -> Res
 #[cfg(test)]
 mod file_tests {
     use super::*;
-    use std::io::Cursor;
     use crate::signaling_server::server_entities::User;
+    use std::io::Cursor;
 
     fn make_test_user(id: u64, username: &str, password: &str) -> User {
         User::new(id, username.to_string(), password.to_string())

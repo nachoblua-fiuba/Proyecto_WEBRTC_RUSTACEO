@@ -1,5 +1,5 @@
-use std::collections::HashMap;
 use crate::protocol::message::Message;
+use std::collections::HashMap;
 
 /// Construye el mensaje de REGISTER enviado por el Peer al servidor.
 pub fn build_register_login_message(username: &str, password: &str, type_msg: &str) -> Message {
@@ -28,7 +28,7 @@ pub fn build_users_message(id: u64) -> Message {
 }
 
 /// Mensaje enviado por el Peer para iniciar una llamada a `target_id`.
-pub fn build_call_message(id:u64, target_id: u64) -> Message {
+pub fn build_call_message(id: u64, target_id: u64) -> Message {
     let mut payload = HashMap::new();
     payload.insert("target_id".to_string(), target_id.to_string());
     payload.insert("id".to_string(), id.to_string());

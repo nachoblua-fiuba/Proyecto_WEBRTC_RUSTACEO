@@ -13,7 +13,9 @@ impl fmt::Display for FileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             FileError::Io(err) => write!(f, "I/O error while accessing the file: {}", err),
-            FileError::InvalidLine(line) => write!(f, "Invalid line format in users file: {}", line),
+            FileError::InvalidLine(line) => {
+                write!(f, "Invalid line format in users file: {}", line)
+            }
             FileError::InvalidId(line) => write!(f, "Invalid user ID in line: {}", line),
         }
     }

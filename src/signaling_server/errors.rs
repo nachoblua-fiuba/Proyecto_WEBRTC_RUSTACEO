@@ -1,7 +1,7 @@
-use std::io;
-use std::sync::mpsc;
 use crate::user_storage::errors::FileError;
 use std::fmt;
+use std::io;
+use std::sync::mpsc;
 
 #[derive(Debug)]
 pub enum ServerError {

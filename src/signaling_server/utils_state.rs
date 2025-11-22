@@ -1,10 +1,10 @@
 //utils_state.rs
-use crate::signaling_server::server_state::ServerState;
 use crate::protocol::message::Message;
-use std::sync::{Arc};
-use std::sync::{mpsc::Sender};
 use crate::signaling_server::server_entities::{User, UserState};
+use crate::signaling_server::server_state::ServerState;
 use crate::user_storage::file::save_user;
+use std::sync::Arc;
+use std::sync::mpsc::Sender;
 
 pub fn next_available_user_id(state: &ServerState) -> u64 {
     match state.get_users().map(|u| u.get_id()).max() {
@@ -20,10 +20,7 @@ pub fn add_new_user_locked(state: &mut ServerState, username: &str, password: &s
     user_id
 }
 
-pub fn persist_user_or_rollback(
-    state: &mut ServerState,
-    user_id: u64,
-) -> bool {
+pub fn persist_user_or_rollback(state: &mut ServerState, user_id: u64) -> bool {
     let user = match state.get_user(user_id) {
         Some(u) => u,
         None => {
@@ -41,7 +38,7 @@ pub fn register_client_connection(
     user_id: u64,
     client_tx: &Arc<Sender<Message>>,
 ) {
-    let client_tx = Arc::clone(client_tx); 
+    let client_tx = Arc::clone(client_tx);
     state.set_user_state(user_id, UserState::Connected);
     state.add_connection(user_id, client_tx);
 }
@@ -50,7 +47,6 @@ pub fn deregister_client_connection(state: &mut ServerState, user_id: u64) {
     state.remove_connection(user_id);
     state.mark_user_disconnected(user_id);
 }
-
 
 // Devuelve username si el usuario existe y está conectado
 pub fn get_connected_target_username(state: &ServerState, target_id: u64) -> Option<String> {

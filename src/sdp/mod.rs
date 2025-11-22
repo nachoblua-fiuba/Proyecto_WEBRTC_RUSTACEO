@@ -2,8 +2,8 @@ pub mod errors;
 pub mod media_attribute;
 pub mod media_description;
 pub mod session_description;
-pub mod utils;
 pub mod ssrc;
+pub mod utils;
 
 pub use errors::ErrorSDP;
 pub use media_attribute::MediaAttribute;

@@ -1,10 +1,10 @@
-use std::io::{BufRead, Write};
-use std::sync::{mpsc, Arc, RwLock};
 use crate::protocol::message::Message;
-use std::sync::mpsc::Sender;
 use crate::protocol::responses::build_ack;
-use std::thread;
 use crate::signaling_server::server_state::ServerState;
+use std::io::{BufRead, Write};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, RwLock, mpsc};
+use std::thread;
 
 pub fn receive_message<R: BufRead>(
     reader: &mut R,
@@ -15,14 +15,14 @@ pub fn receive_message<R: BufRead>(
         Ok(0) => return None,
         Ok(_) => {}
         Err(_) => {
-            let _ = resp_tx.send(build_ack("error","Failed to read from socket"));
+            let _ = resp_tx.send(build_ack("error", "Failed to read from socket"));
             return None;
         }
     }
     match Message::new(&line) {
         Ok(msg) => Some(msg),
         Err(_) => {
-            let _ = resp_tx.send(build_ack("error","Malformed message"));
+            let _ = resp_tx.send(build_ack("error", "Malformed message"));
             None
         }
     }
@@ -33,7 +33,7 @@ pub fn validate_message_type(resp_tx: &Arc<Sender<Message>>, msg: &Message) -> b
     let msg_type = msg.get_type();
 
     if msg_type != "login" && msg_type != "register" {
-        let _ = resp_tx.send(build_ack("error","Expected login or register message"));
+        let _ = resp_tx.send(build_ack("error", "Expected login or register message"));
         false
     } else {
         true
@@ -61,9 +61,7 @@ pub fn should_exit_loop(msg: &Message, response: &Message) -> bool {
 }
 
 pub fn extract_user_id(response: &Message) -> Option<u64> {
-    response
-        .get("id")
-        .and_then(|v| v.parse::<u64>().ok())
+    response.get("id").and_then(|v| v.parse::<u64>().ok())
 }
 
 pub fn cleanup_client(client_tx: Arc<Sender<Message>>, writer_thread: thread::JoinHandle<()>) {
@@ -81,7 +79,7 @@ pub fn cleanup_user_on_disconnect(client_id: u64, state: &Arc<RwLock<ServerState
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufWriter};
+    use std::io::BufWriter;
     use std::sync::mpsc;
 
     fn make_message(raw: &str) -> Message {

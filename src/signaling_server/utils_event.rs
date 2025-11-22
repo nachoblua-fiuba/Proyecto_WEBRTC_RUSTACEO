@@ -2,19 +2,21 @@
 use crate::signaling_server::server_state::ServerState;
 use std::sync::{Arc, RwLock};
 
-use std::collections::HashMap;
-use crate::signaling_server::server_entities::{User, UserState};
-use crate::signaling_server::event_c::Event;
 use crate::protocol::message::Message;
 use crate::protocol::responses::build_base_ack;
+use crate::signaling_server::event_c::Event;
+use crate::signaling_server::server_entities::{User, UserState};
+use std::collections::HashMap;
 
 pub fn get_username_password<'a>(
     payload: &'a HashMap<String, String>,
 ) -> Result<(&'a str, &'a str), &'static str> {
-    let username = payload.get("username")
+    let username = payload
+        .get("username")
         .map(|s| s.as_str())
         .ok_or("Missing username")?;
-    let password = payload.get("password")
+    let password = payload
+        .get("password")
         .map(|s| s.as_str())
         .ok_or("Missing password")?;
 
@@ -26,10 +28,13 @@ pub fn username_exists_locked(state: &ServerState, username: &str) -> bool {
     state.get_users().any(|u| u.get_username() == username)
 }
 
-
 /// Valida el login: existe el usuario, está desconectado y la contraseña es correcta.
 /// Devuelve Ok(user_id) si todo es correcto, Err(mensaje_error) en caso contrario.
-pub fn validate_login_locked(state: &ServerState, username: &str, password: &str) -> Result<u64, &'static str> {
+pub fn validate_login_locked(
+    state: &ServerState,
+    username: &str,
+    password: &str,
+) -> Result<u64, &'static str> {
     let user = match state.get_users().find(|u| u.get_username() == username) {
         Some(u) => u,
         None => return Err("User does not exist"),
@@ -80,12 +85,12 @@ pub fn get_target_id_from_payload(event: &Event) -> Option<u64> {
         Some(s) => match s.parse::<u64>() {
             Ok(id) => Some(id),
             Err(_) => {
-                build_base_ack(msg_type, "error","Invalid target_id");
+                build_base_ack(msg_type, "error", "Invalid target_id");
                 None
             }
         },
         None => {
-            build_base_ack(msg_type, "error","Missing target_id");
+            build_base_ack(msg_type, "error", "Missing target_id");
             None
         }
     }
@@ -98,7 +103,9 @@ pub fn send_to_target(
     msg: Message,
     msg_type: &str,
 ) -> Result<(), Message> {
-    let state_r = state.read().map_err(|_| build_base_ack(msg_type, "error", "Failed to acquire read lock"))?;
+    let state_r = state
+        .read()
+        .map_err(|_| build_base_ack(msg_type, "error", "Failed to acquire read lock"))?;
     if let Some(tx) = state_r.get_connection(target_id) {
         tx.send(msg)
             .map_err(|_| build_base_ack(msg_type, "error", "Failed to send message"))?;
@@ -111,7 +118,7 @@ pub fn send_to_target(
 /// Devuelve (caller_username, target_username) si ambos son válidos y target conectado.
 /// Envía error al caller y retorna None si falla alguna verificación.
 pub fn get_caller_and_target_usernames(
-    state: &ServerState,  // recibe referencia al ServerState ya bloqueado
+    state: &ServerState, // recibe referencia al ServerState ya bloqueado
     caller_id: u64,
     target_id: u64,
 ) -> Option<(String, String)> {
@@ -123,7 +130,7 @@ pub fn get_caller_and_target_usernames(
 pub fn check_username_available(
     state: &Arc<RwLock<ServerState>>,
     username: &str,
-    msg_type: &str,      
+    msg_type: &str,
 ) -> Result<(), Message> {
     let state_r = match state.read() {
         Ok(lock) => lock,
@@ -132,45 +139,55 @@ pub fn check_username_available(
                 msg_type,
                 "error",
                 "Failed to acquire read lock",
-            ))
+            ));
         }
     };
     if username_exists_locked(&state_r, username) {
-        return Err(build_base_ack(
-            msg_type,
-            "error",
-            "Username already exists",
-        ));
+        return Err(build_base_ack(msg_type, "error", "Username already exists"));
     }
     Ok(())
 }
 
-pub fn validate_login(state: &Arc<RwLock<ServerState>>, username: &str, password: &str) -> Result<u64, Message> {
+pub fn validate_login(
+    state: &Arc<RwLock<ServerState>>,
+    username: &str,
+    password: &str,
+) -> Result<u64, Message> {
     let state_r = match state.read() {
         Ok(lock) => lock,
-        Err(_) => return Err(build_base_ack("login","error", "Failed to acquire read lock")),
+        Err(_) => {
+            return Err(build_base_ack(
+                "login",
+                "error",
+                "Failed to acquire read lock",
+            ));
+        }
     };
 
     match validate_login_locked(&state_r, username, password) {
         Ok(id) => Ok(id),
-        Err(reason) => Err(build_base_ack("login","error", reason)),
+        Err(reason) => Err(build_base_ack("login", "error", reason)),
     }
 }
-
 
 pub fn get_ids_and_usernames(
     event: &Event,
     state: &Arc<RwLock<ServerState>>,
     msg_type: &str,
 ) -> Result<(u64, u64, String, String), Message> {
-    let caller_id = event.client_id().ok_or_else(|| build_base_ack(msg_type, "error", "Caller ID missing"))?;
-    let target_id = get_target_id_from_payload(event).ok_or_else(|| build_base_ack(msg_type, "error", "Target ID missing"))?;
+    let caller_id = event
+        .client_id()
+        .ok_or_else(|| build_base_ack(msg_type, "error", "Caller ID missing"))?;
+    let target_id = get_target_id_from_payload(event)
+        .ok_or_else(|| build_base_ack(msg_type, "error", "Target ID missing"))?;
 
-    let state_r = state.read().map_err(|_| build_base_ack(msg_type, "error", "Failed to acquire read lock"))?;
+    let state_r = state
+        .read()
+        .map_err(|_| build_base_ack(msg_type, "error", "Failed to acquire read lock"))?;
     let (caller_username, target_username) =
         get_caller_and_target_usernames(&state_r, caller_id, target_id)
             .ok_or_else(|| build_base_ack(msg_type, "error", "Caller or target user not found"))?;
-    
+
     Ok((caller_id, target_id, caller_username, target_username))
 }
 
@@ -180,7 +197,9 @@ pub fn verify_users_connected(
     target_id: u64,
     msg_type: &str,
 ) -> Result<(), Message> {
-    let state_r = state.read().map_err(|_| build_base_ack(msg_type, "error", "Failed to acquire read lock"))?;
+    let state_r = state
+        .read()
+        .map_err(|_| build_base_ack(msg_type, "error", "Failed to acquire read lock"))?;
     if !state_r.is_user_connected(caller_id) {
         return Err(build_base_ack(msg_type, "error", "Caller not connected"));
     }
@@ -197,19 +216,26 @@ pub fn validate_users(
     responder: (u64, UserState),
     msg_type: &str,
 ) -> Result<(), Message> {
-    let state_r = state.read()
+    let state_r = state
+        .read()
         .map_err(|_| build_base_ack(msg_type, "error", "Failed to acquire read lock"))?;
     let (caller_id, expected_caller_state) = caller;
     let (responder_id, expected_responder_state) = responder;
-    let caller_user = state_r.get_user(caller_id)
+    let caller_user = state_r
+        .get_user(caller_id)
         .ok_or_else(|| build_base_ack(msg_type, "error", "Caller does not exist"))?;
-    let responder_user = state_r.get_user(responder_id)
+    let responder_user = state_r
+        .get_user(responder_id)
         .ok_or_else(|| build_base_ack(msg_type, "error", "Responder does not exist"))?;
     if *caller_user.get_state() != expected_caller_state {
         return Err(build_base_ack(msg_type, "error", "Caller in invalid state"));
     }
     if *responder_user.get_state() != expected_responder_state {
-        return Err(build_base_ack(msg_type, "error", "Responder in invalid state"));
+        return Err(build_base_ack(
+            msg_type,
+            "error",
+            "Responder in invalid state",
+        ));
     }
     Ok(())
 }
@@ -221,7 +247,8 @@ pub fn update_users_states(
     caller: (u64, UserState),
     responder: (u64, UserState),
 ) -> Result<(), Message> {
-    let mut state_w = state.write()
+    let mut state_w = state
+        .write()
         .map_err(|_| build_base_ack("update_states", "error", "Failed to acquire write lock"))?;
 
     state_w.set_user_state(caller.0, caller.1);

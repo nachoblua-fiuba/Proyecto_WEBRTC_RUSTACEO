@@ -31,6 +31,10 @@ impl CandidateType {
             CandidateType::Relayed => "Relayed",
         }
     }
+
+    pub fn is_reflexive(&self) -> bool {
+        matches!(self, CandidateType::Reflexive)
+    }
 }
 
 #[cfg(test)]

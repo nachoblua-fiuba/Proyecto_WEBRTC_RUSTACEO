@@ -5,7 +5,7 @@ use super::{decodedframeiterator, opencvsource};
 use crate::rtp;
 use crate::rtp::h264rtp_packetizer::H264RtpPacketizer;
 use crate::rtp::rtcp::Rtcp; 
-use crate::ice::IceTransport;
+use crate::ice_stun::IceTransport;
 
 use std::io::ErrorKind;
 use std::sync::{Arc, RwLock};

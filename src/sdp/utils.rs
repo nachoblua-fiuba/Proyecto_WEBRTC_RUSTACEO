@@ -46,12 +46,12 @@ pub fn parsear_medio(
     lineas: &mut std::iter::Peekable<std::str::Lines>,
 ) -> Result<MediaDescription, ErrorSDP> {
     let (media_type, puerto, protocolo, formatos) = parsear_cabecera_m(valor)?;
-    let atributos = parsear_atributos_medio(lineas)?; 
+    let atributos = parsear_atributos_medio(lineas)?;
 
     MediaDescription::new(media_type, puerto, protocolo, formatos, atributos)
 }
 
-/// Parsea la línea principal m= media 
+/// Parsea la línea principal m= media
 fn parsear_cabecera_m(valor: &str) -> Result<(String, u16, String, Vec<u8>), ErrorSDP> {
     let partes: Vec<&str> = valor.split_whitespace().collect();
     if partes.len() < 4 {
@@ -187,11 +187,12 @@ fn parse_value_ssrc(valor_opt: Option<&str>) -> String {
 fn parsear_rtpmap(valor_attr: &str) -> Result<MediaAttribute, ErrorSDP> {
     let partes: Vec<&str> = valor_attr["rtpmap:".len()..].split_whitespace().collect();
     if partes.len() == 2
-        && let Ok(payload) = partes[0].parse::<u8>() {
-            return Ok(MediaAttribute::RtpMap {
-                payload,
-                codec: partes[1].to_string(),
-            });
+        && let Ok(payload) = partes[0].parse::<u8>()
+    {
+        return Ok(MediaAttribute::RtpMap {
+            payload,
+            codec: partes[1].to_string(),
+        });
     }
     Err(ErrorSDP::EstructuraInvalida(format!(
         "Línea 'a=rtpmap' inválida: {}",
@@ -202,12 +203,13 @@ fn parsear_rtpmap(valor_attr: &str) -> Result<MediaAttribute, ErrorSDP> {
 /// Parsea una línea a=fmtp y devuelve MediaAttribute::Fmtp
 fn parsear_fmtp(valor_attr: &str) -> Result<MediaAttribute, ErrorSDP> {
     let partes: Vec<&str> = valor_attr["fmtp:".len()..].splitn(2, ' ').collect();
-    if partes.len() == 2 
-        && let Ok(payload) = partes[0].parse::<u8>() {
-            return Ok(MediaAttribute::Fmtp {
-                payload,
-                params: partes[1].to_string(),
-            });
+    if partes.len() == 2
+        && let Ok(payload) = partes[0].parse::<u8>()
+    {
+        return Ok(MediaAttribute::Fmtp {
+            payload,
+            params: partes[1].to_string(),
+        });
     }
     Err(ErrorSDP::EstructuraInvalida(format!(
         "Línea 'a=fmtp' inválida: {}",
@@ -441,7 +443,11 @@ fn atributos_ssrc(medio_local: &MediaDescription) -> Vec<MediaAttribute> {
     medio_local
         .atributos()
         .filter_map(|attr| match attr {
-            MediaAttribute::Ssrc { id, attribute, value } => Some(MediaAttribute::Ssrc {
+            MediaAttribute::Ssrc {
+                id,
+                attribute,
+                value,
+            } => Some(MediaAttribute::Ssrc {
                 id: *id,
                 attribute: attribute.clone(),
                 value: value.clone(),
@@ -467,10 +473,18 @@ mod tests {
             "RTP/AVP".to_string(),
             vec![0, 8, 101],
             vec![
-                MediaAttribute::Ssrc { id: 87654321, attribute: "cname".into(), value: "peerB".into() },
-                MediaAttribute::RtpMap { payload: 0, codec: "PCMU/8000".into() },
+                MediaAttribute::Ssrc {
+                    id: 87654321,
+                    attribute: "cname".into(),
+                    value: "peerB".into(),
+                },
+                MediaAttribute::RtpMap {
+                    payload: 0,
+                    codec: "PCMU/8000".into(),
+                },
             ],
-        ).unwrap();
+        )
+        .unwrap();
 
         // Oferta SDP Peer A
         let medio_oferta = MediaDescription::new(
@@ -479,10 +493,18 @@ mod tests {
             "RTP/AVP".to_string(),
             vec![0, 8, 101],
             vec![
-                MediaAttribute::Ssrc { id: 12345678, attribute: "cname".into(), value: "peerA".into() },
-                MediaAttribute::RtpMap { payload: 0, codec: "PCMU/8000".into() },
+                MediaAttribute::Ssrc {
+                    id: 12345678,
+                    attribute: "cname".into(),
+                    value: "peerA".into(),
+                },
+                MediaAttribute::RtpMap {
+                    payload: 0,
+                    codec: "PCMU/8000".into(),
+                },
             ],
-        ).unwrap();
+        )
+        .unwrap();
 
         let oferta = SessionDescription::nueva_oferta("1", 1, vec![medio_oferta]);
 
@@ -500,7 +522,11 @@ mod tests {
             .collect();
 
         // Solo debe contener los SSRCs de Peer B
-        assert!(ssrcs.iter().any(|(id, attr)| *id == 87654321 && attr == "cname"));
+        assert!(
+            ssrcs
+                .iter()
+                .any(|(id, attr)| *id == 87654321 && attr == "cname")
+        );
         assert!(!ssrcs.iter().any(|(id, _)| *id == 12345678)); // Peer A SSRC NO debe aparecer
     }
 }

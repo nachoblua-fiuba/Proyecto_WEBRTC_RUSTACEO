@@ -1,5 +1,5 @@
-use std::collections::HashMap;
 use crate::protocol::message::Message;
+use std::collections::HashMap;
 
 pub fn build_base_ack(command: &str, status: &str, reason: &str) -> Message {
     let mut payload = HashMap::new();
@@ -75,4 +75,3 @@ pub fn build_incoming_answer(sdp: &str) -> Message {
     payload.insert("sdp".to_string(), sdp.to_string());
     build_base_event("answer", payload)
 }
-

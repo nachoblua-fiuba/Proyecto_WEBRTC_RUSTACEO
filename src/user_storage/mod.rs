@@ -1,7 +1,7 @@
-pub mod file;
-pub mod errors;
 pub mod config;
+pub mod errors;
+pub mod file;
 pub mod parse;
 
-pub use errors::FileError;
 pub use config::Config;
+pub use errors::FileError;

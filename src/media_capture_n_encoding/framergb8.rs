@@ -1,6 +1,6 @@
 pub trait GenerateFrameRgb8 {
     type Error;
-    
+
     fn next_frame(&mut self) -> Result<FrameRgb8, Self::Error>;
 }
 
@@ -29,11 +29,15 @@ pub struct FrameRgb8 { //fijarse mas adelante el tema de los sealed trait patter
     height: usize,
 }
 
-impl FrameRgb8 { 
+impl FrameRgb8 {
     pub fn new(data: Vec<u8>, width: usize, height: usize) -> Result<Self, FrameError> {
         let expected = width * height * 3;
         if data.len() == expected {
-            Ok(Self { data, width, height })
+            Ok(Self {
+                data,
+                width,
+                height,
+            })
         } else {
             Err(FrameError::IncompatibleSizes {
                 expected,
@@ -41,29 +45,35 @@ impl FrameRgb8 {
             })
         }
     }
-    
+
     pub fn data(&self) -> &[u8] {
         &self.data
     }
-    
+
     pub fn dimensions(&self) -> (usize, usize) {
         (self.width, self.height)
     }
 
-    pub fn width(&self) -> usize { self.width }
-    pub fn height(&self) -> usize { self.height }
-    pub fn len(&self) -> usize { self.data.len() }
+    pub fn width(&self) -> usize {
+        self.width
+    }
+    pub fn height(&self) -> usize {
+        self.height
+    }
+    pub fn len(&self) -> usize {
+        self.data.len()
+    }
     pub fn is_empty(&self) -> bool {
         self.data.len() == 0
     }
-    
+
     pub fn into_data(self) -> Vec<u8> {
         self.data
     }
 
     // funcion temporal para facilitar demos sin involucrar la UI egui todavia
     pub fn display_opencv(&self, window_name: &str) -> opencv::Result<()> {
-        use opencv::{highgui, imgproc, prelude::*, core};
+        use opencv::{core, highgui, imgproc, prelude::*};
         let (w, h) = self.dimensions();
 
         // Create Mat with RGB data
@@ -94,4 +104,3 @@ impl FrameRgb8 {
         }
     }
 }
-

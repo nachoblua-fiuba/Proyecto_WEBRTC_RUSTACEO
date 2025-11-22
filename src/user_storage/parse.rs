@@ -1,11 +1,12 @@
-use crate::user_storage::errors::FileError;
 use crate::signaling_server::server_entities::User;
+use crate::user_storage::errors::FileError;
 
 /// Escapa los caracteres especiales en un campo
 pub fn escape_field(field: &str) -> String {
-    field.replace('\\', "\\\\")
-         .replace(',', "\\,")
-         .replace('\n', "\\n")
+    field
+        .replace('\\', "\\\\")
+        .replace(',', "\\,")
+        .replace('\n', "\\n")
 }
 
 /// Deshace el escape
@@ -42,7 +43,7 @@ pub fn parse_line(line: &str) -> Result<(u64, String, String), FileError> {
     while let Some(c) = chars.next() {
         if c == ',' {
             if current.ends_with('\\') {
-                current.pop(); 
+                current.pop();
                 current.push(',');
             } else {
                 parts.push(current);
@@ -109,20 +110,29 @@ mod parse_tests {
         assert_eq!(user.get_id(), 10);
         assert_eq!(user.get_username(), "alice");
         assert_eq!(user.get_password(), "secret");
-        assert!(matches!(user.get_state(), crate::signaling_server::server_entities::UserState::Disconnected));
+        assert!(matches!(
+            user.get_state(),
+            crate::signaling_server::server_entities::UserState::Disconnected
+        ));
     }
 
     #[test]
     fn test_invalid_line_error() {
         let line = "1,alice"; // solo dos campos
         let result = parse_line(line);
-        assert!(matches!(result, Err(crate::user_storage::errors::FileError::InvalidLine(_))));
+        assert!(matches!(
+            result,
+            Err(crate::user_storage::errors::FileError::InvalidLine(_))
+        ));
     }
 
     #[test]
     fn test_invalid_id_error() {
         let line = "abc,alice,password"; // ID no numérico
         let result = parse_line(line);
-        assert!(matches!(result, Err(crate::user_storage::errors::FileError::InvalidId(_))));
+        assert!(matches!(
+            result,
+            Err(crate::user_storage::errors::FileError::InvalidId(_))
+        ));
     }
 }

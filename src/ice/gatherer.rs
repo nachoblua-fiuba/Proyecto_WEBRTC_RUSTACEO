@@ -1,14 +1,15 @@
+use crate::ice::component::Component;
 use crate::ice::errors::IceError;
 use std::net::{SocketAddr, UdpSocket};
-use crate::ice::component::Component;
 
 /// Devuelve la IP principal de salida IPv4 del sistema
 pub fn primary_ipv4() -> Option<String> {
-    if let Ok(socket) = UdpSocket::bind("0.0.0.0:0") 
-        && socket.connect("8.8.8.8:80").is_ok() 
-            && let Ok(local_addr) = socket.local_addr()
-                && let SocketAddr::V4(addr_v4) = local_addr {
-                    return Some(addr_v4.ip().to_string());
+    if let Ok(socket) = UdpSocket::bind("0.0.0.0:0")
+        && socket.connect("8.8.8.8:80").is_ok()
+        && let Ok(local_addr) = socket.local_addr()
+        && let SocketAddr::V4(addr_v4) = local_addr
+    {
+        return Some(addr_v4.ip().to_string());
     }
     None
 }
@@ -42,33 +43,33 @@ pub fn local_interfaces() -> Vec<String> {
     }
 
     if let Some(ipv6) = primary_ipv6()
-        && !interfaces.contains(&ipv6) {
-            interfaces.push(ipv6);
+        && !interfaces.contains(&ipv6)
+    {
+        interfaces.push(ipv6);
     }
 
     interfaces
 }
 
 /// Devuelve (ip, puerto, socket) para cada IP local y cada componente (RTP, RTCP)
-pub fn gather_host_candidates_from_interfaces() -> Result<Vec<(String, u16, Component, UdpSocket)>, IceError> {
+pub fn gather_host_candidates_from_interfaces()
+-> Result<Vec<(String, u16, Component, UdpSocket)>, IceError> {
     let mut candidates = Vec::new();
     let interfaces = local_interfaces(); // Vec<String>
 
     for ip in interfaces {
         // RTP
         match UdpSocket::bind((ip.as_str(), 0)) {
-            Ok(rtp_socket) => {
-                match rtp_socket.local_addr() {
-                    Ok(rtp_addr) => {
-                        candidates.push((ip.clone(), rtp_addr.port(), Component::RTP, rtp_socket));
-                    }
-                    Err(e) => {
-                        return Err(IceError::GatheringFailed {
-                            source: Some(format!("Failed to get RTP socket address: {}", e)),
-                        });
-                    }
+            Ok(rtp_socket) => match rtp_socket.local_addr() {
+                Ok(rtp_addr) => {
+                    candidates.push((ip.clone(), rtp_addr.port(), Component::RTP, rtp_socket));
                 }
-            }
+                Err(e) => {
+                    return Err(IceError::GatheringFailed {
+                        source: Some(format!("Failed to get RTP socket address: {}", e)),
+                    });
+                }
+            },
             Err(e) => {
                 return Err(IceError::GatheringFailed {
                     source: Some(format!("Failed to bind RTP socket: {}", e)),
@@ -78,18 +79,16 @@ pub fn gather_host_candidates_from_interfaces() -> Result<Vec<(String, u16, Comp
 
         // RTCP
         match UdpSocket::bind((ip.as_str(), 0)) {
-            Ok(rtcp_socket) => {
-                match rtcp_socket.local_addr() {
-                    Ok(rtcp_addr) => {
-                        candidates.push((ip, rtcp_addr.port(), Component::RTCP, rtcp_socket));
-                    }
-                    Err(e) => {
-                        return Err(IceError::GatheringFailed {
-                            source: Some(format!("Failed to get RTCP socket address: {}", e)),
-                        });
-                    }
+            Ok(rtcp_socket) => match rtcp_socket.local_addr() {
+                Ok(rtcp_addr) => {
+                    candidates.push((ip, rtcp_addr.port(), Component::RTCP, rtcp_socket));
                 }
-            }
+                Err(e) => {
+                    return Err(IceError::GatheringFailed {
+                        source: Some(format!("Failed to get RTCP socket address: {}", e)),
+                    });
+                }
+            },
             Err(e) => {
                 return Err(IceError::GatheringFailed {
                     source: Some(format!("Failed to bind RTCP socket: {}", e)),

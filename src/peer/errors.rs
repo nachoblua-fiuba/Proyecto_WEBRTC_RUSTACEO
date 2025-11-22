@@ -1,4 +1,4 @@
-use crate::ice::errors::IceError;
+use crate::ice_stun::errors::IceError;
 use crate::sdp::ErrorSDP;
 
 #[derive(Debug)]

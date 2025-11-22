@@ -66,7 +66,12 @@ impl MediaAttribute {
     }
 
     pub fn ssrc(&self) -> Option<(u32, String, String)> {
-        if let MediaAttribute::Ssrc { id, attribute, value } = self {
+        if let MediaAttribute::Ssrc {
+            id,
+            attribute,
+            value,
+        } = self
+        {
             Some((*id, attribute.clone(), value.clone()))
         } else {
             None

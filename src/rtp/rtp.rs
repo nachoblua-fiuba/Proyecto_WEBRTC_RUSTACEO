@@ -1,4 +1,4 @@
-/// Representa el encabezado (Header) de un paquete RTP 
+/// Representa el encabezado (Header) de un paquete RTP
 #[derive(Debug)]
 pub struct PaqueteRtp {
     pub version: u8,
@@ -39,18 +39,21 @@ impl PaqueteRtp {
     /// Serializa el paquete RTP en un buffer de bytes para el envío por la red,
     /// usando operaciones de bit-shifting para simular Big Endian.
     pub fn a_bytes(&self) -> Vec<u8> {
-
         let mut buffer = Vec::new();
 
         let mut byte0: u8 = (self.version << 6) | (self.csrc_count & 0x0F);
-        if self.padding { byte0 |= 0x20; }
-        if self.extension { byte0 |= 0x10; }
+        if self.padding {
+            byte0 |= 0x20;
+        }
+        if self.extension {
+            byte0 |= 0x10;
+        }
         buffer.push(byte0);
 
         let byte1: u8 = (self.tipo_carga & 0x7F) | if self.marcador { 0x80 } else { 0x00 };
         buffer.push(byte1);
-        buffer.push(((self.numero_secuencia >> 8) & 0xFF) as u8); 
-        buffer.push((self.numero_secuencia & 0xFF) as u8);        
+        buffer.push(((self.numero_secuencia >> 8) & 0xFF) as u8);
+        buffer.push((self.numero_secuencia & 0xFF) as u8);
 
         buffer.push(((self.marca_tiempo >> 24) & 0xFF) as u8);
         buffer.push(((self.marca_tiempo >> 16) & 0xFF) as u8);
@@ -69,8 +72,6 @@ impl PaqueteRtp {
     }
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,22 +79,26 @@ mod tests {
     // Función de prueba para verificar que el encabezado RTP se serialice correctamente
     #[test]
     fn test_rtp_serializacion_basica() {
-        let ssrc_prueba: u32 = 0xAAAAAAAA; 
-        let secuencia_prueba: u16 = 0x1234; 
-        let marca_tiempo_prueba: u32 = 0xFEDCBA98; 
-        
+        let ssrc_prueba: u32 = 0xAAAAAAAA;
+        let secuencia_prueba: u16 = 0x1234;
+        let marca_tiempo_prueba: u32 = 0xFEDCBA98;
+
         let carga_util_prueba: &[u8] = &[0x01, 0x02, 0x03, 0x04];
-        
+
         let paquete = PaqueteRtp::nuevo(
-            secuencia_prueba, 
-            marca_tiempo_prueba, 
-            ssrc_prueba, 
-            carga_util_prueba 
+            secuencia_prueba,
+            marca_tiempo_prueba,
+            ssrc_prueba,
+            carga_util_prueba,
         );
 
-        let bytes = paquete.a_bytes(); 
+        let bytes = paquete.a_bytes();
 
-        assert_eq!(bytes.len(), 16, "La longitud del paquete debe ser 16 bytes.");
+        assert_eq!(
+            bytes.len(),
+            16,
+            "La longitud del paquete debe ser 16 bytes."
+        );
 
         assert_eq!(bytes[0], 0x80, "Error en V P X CC");
         assert_eq!(bytes[1], 0x60, "Error en M PT");

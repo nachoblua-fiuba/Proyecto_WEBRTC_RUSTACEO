@@ -1,19 +1,17 @@
 use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::net::UdpSocket;
 use std::sync::mpsc;
 use std::thread;
-use std::net::UdpSocket;
 use std::time::Duration;
-use std::net::SocketAddr;
 
 use crate::ice::candidate::Candidate;
 use crate::ice::check_list::CheckList;
+use crate::ice::component::Component;
 use crate::ice::errors::IceError;
 use crate::ice::ice_transport::IceTransport;
-use crate::ice::component::Component;
-
 
 const CONNECTIVITY_TIMEOUT_MS: u64 = 1500;
-
 
 pub fn checks_controlled(
     _pairs: &HashMap<String, crate::ice::pair::CandidatePair>,
@@ -30,7 +28,9 @@ pub fn checks_controlled(
 
         let Some(local) = maybe_local else { continue };
 
-        let Some(socket) = local.take_socket() else { continue };
+        let Some(socket) = local.take_socket() else {
+            continue;
+        };
 
         let tx_clone = tx.clone();
 
@@ -41,7 +41,7 @@ pub fn checks_controlled(
 
         handles.push(handle);
     }
-    drop(tx); 
+    drop(tx);
     let mut transports = Vec::new();
     for (_component_id, result) in rx {
         if let Ok(transport) = result {
@@ -64,16 +64,17 @@ fn listen_for_ping(socket: UdpSocket) -> Result<IceTransport, IceError> {
     loop {
         match socket.recv_from(&mut buf) {
             Ok((n, from)) => {
-                let msg = std::str::from_utf8(&buf[..n])
-                    .map_err(|_| IceError::NominationFailed {
+                let msg =
+                    std::str::from_utf8(&buf[..n]).map_err(|_| IceError::NominationFailed {
                         candidate_pair: "invalid UTF-8".to_string(),
                         reason: None,
                     })?;
                 if let Some(id_str) = msg.strip_prefix("PING:") {
-                    let component_id: u8 = id_str.parse().map_err(|_| IceError::NominationFailed {
-                        candidate_pair: format!("invalid component id in PING: {}", id_str),
-                        reason: None,
-                    })?;
+                    let component_id: u8 =
+                        id_str.parse().map_err(|_| IceError::NominationFailed {
+                            candidate_pair: format!("invalid component id in PING: {}", id_str),
+                            reason: None,
+                        })?;
                     let _ = socket.send_to(b"PONG", from);
                     let component = Component::from_index(component_id)?;
                     return Ok(IceTransport::new(socket, component, from));
@@ -96,9 +97,7 @@ fn find_candidate_id(
 ) -> Result<String, IceError> {
     candidates
         .iter()
-        .find(|(_, cand)| {
-            cand.address() == addr.ip().to_string() && cand.port() == addr.port()
-        })
+        .find(|(_, cand)| cand.address() == addr.ip().to_string() && cand.port() == addr.port())
         .map(|(id, _)| id.clone())
         .ok_or_else(|| IceError::NominationFailed {
             candidate_pair: format!("no {side} candidate for {}", addr),
@@ -119,15 +118,13 @@ fn nominate_transports(
         let remote_id = find_candidate_id(remote_candidates, &remote_addr, "remote")?;
         let pair_id = format!("{local_id}-{remote_id}");
         let comp_id = transport.component().index();
-        let checklist = checklists.get_mut(&comp_id).ok_or_else(|| IceError::NominationFailed {
-            candidate_pair: format!("no checklist for component {}", comp_id),
-            reason: None,
-        })?;
+        let checklist = checklists
+            .get_mut(&comp_id)
+            .ok_or_else(|| IceError::NominationFailed {
+                candidate_pair: format!("no checklist for component {}", comp_id),
+                reason: None,
+            })?;
         checklist.nominate(pair_id);
     }
     Ok(())
 }
-
-
-
-

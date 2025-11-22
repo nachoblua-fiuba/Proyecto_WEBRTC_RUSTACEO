@@ -3,9 +3,9 @@
 use crate::ice::channel::IceMessage;
 use std::error::Error;
 use std::fmt;
-use std::sync::mpsc;
-use std::sync::PoisonError;
 use std::sync::MutexGuard;
+use std::sync::PoisonError;
+use std::sync::mpsc;
 
 /// Enum de errores del módulo ICE
 #[derive(Debug)]

@@ -8,7 +8,9 @@ pub enum RtcpError {
 impl std::fmt::Display for RtcpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RtcpError::BufferCorto => write!(f, "Buffer demasiado corto para ser un paquete RTCP válido"),
+            RtcpError::BufferCorto => {
+                write!(f, "Buffer demasiado corto para ser un paquete RTCP válido")
+            }
             RtcpError::TipoIncorrecto => write!(f, "Tipo de paquete RTCP no soportado"),
         }
     }
@@ -19,19 +21,19 @@ impl std::error::Error for RtcpError {}
 /// Tipos de paquetes RTCP soportados
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RtcpPacketType {
-    Bye = 203,      // BYE
-    Psfb = 206,     // Payload-Specific Feedback (usado para PLI)
+    Bye = 203,  // BYE
+    Psfb = 206, // Payload-Specific Feedback (usado para PLI)
 }
 
 /// Representa un paquete RTCP que puede ser BYE o PLI
 #[derive(Debug)]
 pub struct Rtcp {
-    pub version: u8,      
-    pub padding: bool,    
+    pub version: u8,
+    pub padding: bool,
     pub count: u8,        // Para BYE: número de SSRC, Para PLI (FMT): siempre 1
     pub tipo_paquete: u8, // 203 o 206
-    pub length: u16,     
-    pub ssrc_emisor: u32, 
+    pub length: u16,
+    pub ssrc_emisor: u32,
     pub razon: Option<String>, // Mensaje de finalización opcional (solo BYE)
     pub ssrc_media: Option<u32>, // SSRC de la fuente de media (solo PLI)
 }
@@ -40,7 +42,9 @@ impl Rtcp {
     /// Crea un nuevo paquete BYE (PT=203).
     pub fn nuevo_bye(ssrc_emisor: u32, razon_msg: Option<String>) -> Self {
         let mut total_bytes: u16 = 8;
-        let razon_msg_bytes: Vec<u8> = razon_msg.as_ref().map_or(Vec::new(), |s| s.as_bytes().to_vec());
+        let razon_msg_bytes: Vec<u8> = razon_msg
+            .as_ref()
+            .map_or(Vec::new(), |s| s.as_bytes().to_vec());
         let razon_len = razon_msg_bytes.len() as u16;
 
         if razon_len > 0 {
@@ -49,14 +53,14 @@ impl Rtcp {
             total_bytes += payload_con_padding;
         }
 
-        let length_palabras = total_bytes / 4; 
-        
+        let length_palabras = total_bytes / 4;
+
         Rtcp {
             version: 2,
             padding: false,
             count: 1,
             tipo_paquete: 203,
-            length: length_palabras - 1, 
+            length: length_palabras - 1,
             ssrc_emisor,
             razon: razon_msg,
             ssrc_media: None,
@@ -72,9 +76,9 @@ impl Rtcp {
         Rtcp {
             version: 2,
             padding: false,
-            count: 1,           // FMT=1 para PLI
-            tipo_paquete: 206,  // PSFB
-            length: 2,          // 12 bytes = 3 palabras - 1 = 2
+            count: 1,          // FMT=1 para PLI
+            tipo_paquete: 206, // PSFB
+            length: 2,         // 12 bytes = 3 palabras - 1 = 2
             ssrc_emisor,
             razon: None,
             ssrc_media: Some(ssrc_media),
@@ -103,9 +107,9 @@ impl Rtcp {
             203 => {
                 if let Some(razon) = &self.razon {
                     let bytes_razon = razon.as_bytes();
-                    buffer.push(bytes_razon.len() as u8); 
+                    buffer.push(bytes_razon.len() as u8);
                     buffer.extend_from_slice(bytes_razon);
-                    
+
                     while buffer.len() % 4 != 0 {
                         buffer.push(0);
                     }
@@ -118,7 +122,7 @@ impl Rtcp {
             }
             _ => {}
         }
-        
+
         buffer
     }
 
@@ -153,7 +157,7 @@ impl Rtcp {
             206 => {
                 if count == 1 && buffer.len() >= 12 {
                     ssrc_media = Some(u32::from_be_bytes([
-                        buffer[8], buffer[9], buffer[10], buffer[11]
+                        buffer[8], buffer[9], buffer[10], buffer[11],
                     ]));
                 }
             }
@@ -190,15 +194,15 @@ mod tests {
     use super::*;
 
     // ========== Tests BYE ==========
-    
+
     #[test]
     fn test_rtcp_nuevo_bye_sin_razon() {
         let rtcp = Rtcp::nuevo_bye(0x12345678, None);
-        
+
         assert_eq!(rtcp.version, 2);
         assert_eq!(rtcp.count, 1);
         assert_eq!(rtcp.tipo_paquete, 203);
-        assert_eq!(rtcp.length, 1); 
+        assert_eq!(rtcp.length, 1);
         assert_eq!(rtcp.ssrc_emisor, 0x12345678);
         assert_eq!(rtcp.razon, None);
         assert!(rtcp.es_bye());
@@ -209,7 +213,7 @@ mod tests {
     fn test_rtcp_nuevo_bye_con_razon() {
         let razon = Some("Call ended".to_string());
         let rtcp = Rtcp::nuevo_bye(0xABCDEF01, razon.clone());
-        
+
         assert_eq!(rtcp.version, 2);
         assert_eq!(rtcp.count, 1);
         assert_eq!(rtcp.tipo_paquete, 203);
@@ -222,7 +226,7 @@ mod tests {
     #[test]
     fn test_rtcp_nuevo_pli() {
         let rtcp = Rtcp::nuevo_pli(0x11111111, 0x22222222);
-        
+
         assert_eq!(rtcp.version, 2);
         assert_eq!(rtcp.padding, false);
         assert_eq!(rtcp.count, 1); // FMT=1 para PLI
@@ -239,19 +243,19 @@ mod tests {
     fn test_pli_serializacion() {
         let rtcp = Rtcp::nuevo_pli(0xDEADBEEF, 0xCAFEBABE);
         let bytes = rtcp.a_bytes();
-        
+
         // Verificar longitud: 12 bytes
         assert_eq!(bytes.len(), 12);
-        
+
         // Verificar header
         assert_eq!(bytes[0], 0x81); // V=2, P=0, FMT=1
-        assert_eq!(bytes[1], 206);  // PT=206 (PSFB)
+        assert_eq!(bytes[1], 206); // PT=206 (PSFB)
         assert_eq!(bytes[2], 0x00); // Length high byte
         assert_eq!(bytes[3], 0x02); // Length low byte (2)
-        
+
         // Verificar SSRC emisor
         assert_eq!(&bytes[4..8], &[0xDE, 0xAD, 0xBE, 0xEF]);
-        
+
         // Verificar SSRC media
         assert_eq!(&bytes[8..12], &[0xCA, 0xFE, 0xBA, 0xBE]);
     }
@@ -264,10 +268,9 @@ mod tests {
             0x12, 0x34, 0x56, 0x78, // SSRC emisor
             0xAB, 0xCD, 0xEF, 0x01, // SSRC media
         ];
-        
-        let rtcp = Rtcp::desde_bytes(&pli_bytes)
-            .expect("Deserialización de PLI debe ser exitosa");
-        
+
+        let rtcp = Rtcp::desde_bytes(&pli_bytes).expect("Deserialización de PLI debe ser exitosa");
+
         assert_eq!(rtcp.version, 2);
         assert_eq!(rtcp.count, 1);
         assert_eq!(rtcp.tipo_paquete, 206);
@@ -281,9 +284,8 @@ mod tests {
     fn test_pli_round_trip() {
         let rtcp_original = Rtcp::nuevo_pli(0xAAAAAAAA, 0xBBBBBBBB);
         let bytes = rtcp_original.a_bytes();
-        let rtcp_deserializado = Rtcp::desde_bytes(&bytes)
-            .expect("Round trip debe ser exitoso");
-        
+        let rtcp_deserializado = Rtcp::desde_bytes(&bytes).expect("Round trip debe ser exitoso");
+
         assert_eq!(rtcp_original.version, rtcp_deserializado.version);
         assert_eq!(rtcp_original.count, rtcp_deserializado.count);
         assert_eq!(rtcp_original.tipo_paquete, rtcp_deserializado.tipo_paquete);
@@ -296,9 +298,9 @@ mod tests {
     fn test_bye_round_trip() {
         let rtcp_original = Rtcp::nuevo_bye(0xDEADBEEF, Some("Test".to_string()));
         let bytes = rtcp_original.a_bytes();
-        let rtcp_deserializado = Rtcp::desde_bytes(&bytes)
-            .expect("Round trip BYE debe ser exitoso");
-        
+        let rtcp_deserializado =
+            Rtcp::desde_bytes(&bytes).expect("Round trip BYE debe ser exitoso");
+
         assert_eq!(rtcp_original.ssrc_emisor, rtcp_deserializado.ssrc_emisor);
         assert_eq!(rtcp_original.razon, rtcp_deserializado.razon);
         assert!(rtcp_deserializado.es_bye());
@@ -308,16 +310,10 @@ mod tests {
 mod deserialization_tests {
     use super::*;
 
-    const BYE_PAQUETE_MINIMO: [u8; 8] = [
-        0x81, 0xCB, 0x00, 0x01, 
-        0xDE, 0xAD, 0xBE, 0xEF
-    ]; 
+    const BYE_PAQUETE_MINIMO: [u8; 8] = [0x81, 0xCB, 0x00, 0x01, 0xDE, 0xAD, 0xBE, 0xEF];
 
     const BYE_PAQUETE_RAZON: [u8; 12] = [
-        0x81, 0xCB, 0x00, 0x02, 
-        0x11, 0x22, 0x33, 0x44, 
-        0x03, 
-        b'B', b'y', b'e', 
+        0x81, 0xCB, 0x00, 0x02, 0x11, 0x22, 0x33, 0x44, 0x03, b'B', b'y', b'e',
     ];
 
     #[test]

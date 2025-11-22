@@ -3,33 +3,24 @@ use crate::signaling_server::server_state::ServerState;
 use std::sync::{Arc, RwLock};
 
 use crate::signaling_server::utils_state::{
-    register_client_connection,
-    deregister_client_connection, set_caller_busy,
+    deregister_client_connection, register_client_connection, set_caller_busy,
 };
 
-use crate::signaling_server::utils_event::{ 
-    parse_user_id_from_payload,
-    get_username_password, build_users_payload,
-    send_to_target,validate_login, 
-    get_ids_and_usernames, verify_users_connected,
+use crate::signaling_server::utils_event::{
+    build_users_payload, get_ids_and_usernames, get_username_password, parse_user_id_from_payload,
+    send_to_target, validate_login, verify_users_connected,
 };
 
-use crate::signaling_server::process_events::{
-    process_reply, process_register, process_answer,
-};
+use crate::signaling_server::process_events::{process_answer, process_register, process_reply};
 
-use crate::signaling_server::rollback::{
-    rollback_answer, rollback_call, rollback_reply_states
-};
+use crate::signaling_server::rollback::{rollback_answer, rollback_call, rollback_reply_states};
 
 use crate::protocol::responses::{
-    build_register_response, build_login_response, 
-    build_logout_response,
-    build_base_ack, build_incoming_call,
-    build_bye_response,
+    build_base_ack, build_bye_response, build_incoming_call, build_login_response,
+    build_logout_response, build_register_response,
 };
 
-use std::sync::{mpsc::Sender};
+use std::sync::mpsc::Sender;
 
 pub struct Event {
     message: Message,
@@ -38,7 +29,6 @@ pub struct Event {
 }
 
 impl Event {
-
     pub fn new_from_login_phase(msg: Message, client_tx: Arc<Sender<Message>>) -> Self {
         Event {
             message: msg,
@@ -47,7 +37,11 @@ impl Event {
         }
     }
 
-    pub fn new_from_client_message(msg: Message, client_id: u64, client_tx: Arc<Sender<Message>>) -> Self {
+    pub fn new_from_client_message(
+        msg: Message,
+        client_id: u64,
+        client_tx: Arc<Sender<Message>>,
+    ) -> Self {
         Event {
             message: msg,
             client_id: Some(client_id),
@@ -98,7 +92,7 @@ impl Event {
         println!("process_register result: {:?}", result);
         match result {
             Ok(_user_id) => build_register_response(),
-            Err(err_msg) => err_msg
+            Err(err_msg) => err_msg,
         }
     }
 
@@ -106,7 +100,7 @@ impl Event {
         let msg_type = self.message().get_type();
         let (username, password) = match get_username_password(self.message().get_payload()) {
             Ok(data) => data,
-            Err(reason) => return build_base_ack(msg_type,"error", reason),
+            Err(reason) => return build_base_ack(msg_type, "error", reason),
         };
         let user_id = match validate_login(state, username, password) {
             Ok(id) => id,
@@ -114,24 +108,23 @@ impl Event {
         };
         let mut state_w = match state.write() {
             Ok(lock) => lock,
-            Err(_) => return build_base_ack(msg_type, "error","Failed to acquire write lock"),
+            Err(_) => return build_base_ack(msg_type, "error", "Failed to acquire write lock"),
         };
         register_client_connection(&mut state_w, user_id, &self.client_tx);
         build_login_response(user_id)
     }
-
 
     pub fn execute_logout(&self, state: &Arc<RwLock<ServerState>>) -> Message {
         let msg_type = self.message().get_type();
         let payload = self.message().get_payload();
         let user_id = match parse_user_id_from_payload(payload) {
             Some(id) => id,
-            None => return build_base_ack(msg_type, "error","Missing or invalid user id"),
+            None => return build_base_ack(msg_type, "error", "Missing or invalid user id"),
         };
 
         let mut state_w = match state.write() {
             Ok(lock) => lock,
-            Err(_) => return build_base_ack(msg_type, "error","Failed to acquire write lock"),
+            Err(_) => return build_base_ack(msg_type, "error", "Failed to acquire write lock"),
         };
 
         deregister_client_connection(&mut state_w, user_id);
@@ -199,7 +192,11 @@ impl Event {
 
     pub fn execute_answer(&self, state: &Arc<RwLock<ServerState>>) -> Message {
         let msg_type = self.message().get_type();
-        let responder_id = match self.message().get("target_id").and_then(|v| v.parse::<u64>().ok()) {
+        let responder_id = match self
+            .message()
+            .get("target_id")
+            .and_then(|v| v.parse::<u64>().ok())
+        {
             Some(id) => id,
             None => return build_base_ack(msg_type, "error", "Missing or invalid target_id"),
         };
@@ -241,15 +238,15 @@ impl Event {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, RwLock};
     use crate::protocol::message::Message;
-    use crate::signaling_server::server_state::{ServerState};
-    use crate::signaling_server::server_entities::{User, UserState};
     use crate::protocol::senders::{
-        build_register_login_message,
-        build_logout_message, build_users_message, build_call_message,
-        build_reply_message, build_answer_message};
+        build_answer_message, build_call_message, build_logout_message,
+        build_register_login_message, build_reply_message, build_users_message,
+    };
+    use crate::signaling_server::server_entities::{User, UserState};
+    use crate::signaling_server::server_state::ServerState;
     use std::sync::mpsc;
+    use std::sync::{Arc, RwLock};
 
     fn make_state_with_user(id: u64, username: &str) -> Arc<RwLock<ServerState>> {
         let state = Arc::new(RwLock::new(ServerState::new()));
@@ -275,7 +272,10 @@ mod tests {
         state
     }
 
-    fn make_state_with_two_busy_users(caller_id: u64, responder_id: u64) -> Arc<RwLock<ServerState>> {
+    fn make_state_with_two_busy_users(
+        caller_id: u64,
+        responder_id: u64,
+    ) -> Arc<RwLock<ServerState>> {
         let state = Arc::new(RwLock::new(ServerState::new()));
         {
             let mut state_w = state.write().unwrap();
@@ -314,7 +314,7 @@ mod tests {
         // 6. Opcional: verificar que la conexión fue registrada
         let state_r = state.read().unwrap();
         let user = state_r.get_user(user_id).expect("User should exist");
-        assert!(user.is_available()); 
+        assert!(user.is_available());
     }
 
     #[test]
@@ -353,7 +353,7 @@ mod tests {
     #[test]
     fn test_execute_users() {
         use std::sync::{Arc, RwLock, mpsc};
-        
+
         // 1. Crear estado con 3 usuarios en distintos estados
         let state = Arc::new(RwLock::new(ServerState::new()));
         {
@@ -428,7 +428,9 @@ mod tests {
         assert_eq!(response.get("command").unwrap(), "call");
 
         // 5. Verificar que el target recibió el mensaje
-        let received_msg = target_rx.try_recv().expect("Target should have received a call");
+        let received_msg = target_rx
+            .try_recv()
+            .expect("Target should have received a call");
         assert_eq!(received_msg.get("command").unwrap(), "call");
         assert_eq!(received_msg.get("id").unwrap(), "1"); // id del caller
         assert_eq!(received_msg.get("username").unwrap(), "alice");
@@ -486,7 +488,7 @@ mod tests {
         let state_r = state.read().unwrap();
         let caller = state_r.get_user(1).unwrap();
         let responder = state_r.get_user(2).unwrap();
-        assert_eq!(*caller.get_state(), UserState::Busy);       // porque hubo SDP
+        assert_eq!(*caller.get_state(), UserState::Busy); // porque hubo SDP
         assert_eq!(*responder.get_state(), UserState::Busy);
     }
 
@@ -537,7 +539,7 @@ mod tests {
         let caller = state_r.get_user(1).unwrap();
         let responder = state_r.get_user(2).unwrap();
         assert_eq!(*caller.get_state(), UserState::Connected); // porque SDP vacío
-        assert_eq!(*responder.get_state(), UserState::Connected);   // sigue ocupado procesando
+        assert_eq!(*responder.get_state(), UserState::Connected); // sigue ocupado procesando
     }
 
     #[test]
@@ -586,7 +588,9 @@ mod tests {
         assert_eq!(response.get("status").unwrap(), "ok");
 
         // 5. Verificar que el RESPONDER recibió el mensaje (answer)
-        let received_msg = responder_rx.try_recv().expect("Responder should receive answer");
+        let received_msg = responder_rx
+            .try_recv()
+            .expect("Responder should receive answer");
         assert_eq!(received_msg.get("command").unwrap(), "answer");
         assert_eq!(received_msg.get("sdp").unwrap(), sdp_answer);
 
@@ -628,9 +632,9 @@ mod tests {
 
     #[test]
     fn test_execute_bye_success() {
-        use std::sync::{Arc};
-        use std::sync::mpsc;
         use std::collections::HashMap;
+        use std::sync::Arc;
+        use std::sync::mpsc;
 
         let user_id = 42;
 
@@ -644,7 +648,7 @@ mod tests {
         // Mensaje "bye" enviado por el cliente
         let msg = Message::from_parts(
             "bye",
-            HashMap::from([("id".to_string(), user_id.to_string())])
+            HashMap::from([("id".to_string(), user_id.to_string())]),
         );
 
         let event = Event::new_from_client_message(msg, user_id, Arc::clone(&tx));

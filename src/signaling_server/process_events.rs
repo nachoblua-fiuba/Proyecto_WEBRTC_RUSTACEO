@@ -1,18 +1,15 @@
-use crate::signaling_server::server_state::ServerState;
-use std::sync::{Arc, RwLock};
 use crate::protocol::message::Message;
-use crate::protocol::responses::{build_base_ack};
-use crate::signaling_server::utils_event::{
-    check_username_available,
-    validate_users, update_users_states, notify_target_user,
-    get_username_locked,
-};
-use crate::signaling_server::utils_state::{
-    add_new_user_locked, persist_user_or_rollback,
-};
-use crate::signaling_server::server_entities::UserState;
-use crate::signaling_server::rollback::rollback_answer;
+use crate::protocol::responses::build_base_ack;
 use crate::protocol::responses::{build_incoming_answer, build_incoming_reply};
+use crate::signaling_server::rollback::rollback_answer;
+use crate::signaling_server::server_entities::UserState;
+use crate::signaling_server::server_state::ServerState;
+use crate::signaling_server::utils_event::{
+    check_username_available, get_username_locked, notify_target_user, update_users_states,
+    validate_users,
+};
+use crate::signaling_server::utils_state::{add_new_user_locked, persist_user_or_rollback};
+use std::sync::{Arc, RwLock};
 
 pub fn process_register(
     state: &Arc<RwLock<ServerState>>,
@@ -23,7 +20,8 @@ pub fn process_register(
     if let Err(err_msg) = check_username_available(state, username, msg_type) {
         return Err(err_msg);
     }
-    let mut state_w = state.write()
+    let mut state_w = state
+        .write()
         .map_err(|_| build_base_ack(msg_type, "error", "Failed to acquire write lock"))?;
     let user_id = add_new_user_locked(&mut state_w, username, password);
     if !persist_user_or_rollback(&mut state_w, user_id) {
@@ -47,20 +45,25 @@ pub fn process_reply(
         (responder_id, UserState::Connected),
         msg_type,
     )?;
-    let caller_state = if sdp.is_empty() { UserState::Connected } else { UserState::Busy };
-    let responder_state = if sdp.is_empty() { UserState::Connected } else { UserState::Busy };
+    let caller_state = if sdp.is_empty() {
+        UserState::Connected
+    } else {
+        UserState::Busy
+    };
+    let responder_state = if sdp.is_empty() {
+        UserState::Connected
+    } else {
+        UserState::Busy
+    };
     update_users_states(
         state,
         (caller_id, caller_state),
         (responder_id, responder_state),
     )?;
     let responder_username = get_username_locked(state, responder_id)?;
-    notify_target_user(
-        state,
-        caller_id,
-        msg_type,
-        || build_incoming_reply(sdp, &responder_username),
-    )?;
+    notify_target_user(state, caller_id, msg_type, || {
+        build_incoming_reply(sdp, &responder_username)
+    })?;
     Ok(())
 }
 

@@ -557,9 +557,10 @@ fn callee_flow() -> Result<(), String> {
 }
 
 fn split_rtp_rtcp(
-    transports: Vec<roomrtc::ice::ice_transport::IceTransport>
-) -> Result<(roomrtc::ice::ice_transport::IceTransport, roomrtc::ice::ice_transport::IceTransport), String> {
-    use roomrtc::ice::Component;
+    transports: Vec<roomrtc::ice_stun
+    ::ice_transport::IceTransport>
+) -> Result<(roomrtc::ice_stun::ice_transport::IceTransport, roomrtc::ice_stun::ice_transport::IceTransport), String> {
+    use roomrtc::ice_stun::Component;
     
     let mut rtp_transport = None;
     let mut rtcp_transport = None;

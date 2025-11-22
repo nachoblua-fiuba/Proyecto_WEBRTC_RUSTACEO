@@ -1,7 +1,7 @@
 use crate::ice::component::Component;
-use std::net::UdpSocket;
 use std::fmt;
 use std::net::SocketAddr;
+use std::net::UdpSocket;
 
 pub struct IceTransport {
     socket: UdpSocket,
@@ -11,7 +11,11 @@ pub struct IceTransport {
 
 impl IceTransport {
     pub fn new(socket: UdpSocket, component: Component, remote_addr: SocketAddr) -> Self {
-        Self { socket, component, remote_addr }
+        Self {
+            socket,
+            component,
+            remote_addr,
+        }
     }
 
     pub fn socket(&self) -> &UdpSocket {
@@ -40,7 +44,11 @@ impl Clone for IceTransport {
 impl fmt::Display for IceTransport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.socket.local_addr() {
-            Ok(addr) => write!(f, "IceTransport({:?}  {} - {})", self.component, addr, self.remote_addr),
+            Ok(addr) => write!(
+                f,
+                "IceTransport({:?}  {} - {})",
+                self.component, addr, self.remote_addr
+            ),
             Err(_) => write!(f, "IceTransport({:?} @ <unknown>)", self.component),
         }
     }

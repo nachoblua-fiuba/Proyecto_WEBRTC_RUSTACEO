@@ -263,7 +263,7 @@ impl MediaPipelineSender {
         shutdown_lock: Arc<RwLock<bool>>
     ) -> Result<(), MediaError> {
         println!("[SRTCP-LISTENER] Started, listening for encrypted PLI requests");
-        socket.set_read_timeout(Some(Duration::from_secs(10)))
+        socket.set_read_timeout(Some(Duration::from_secs(15)))
             .map_err(|_| MediaError::SocketError("Failed to set timeout".to_string()))?;
         
         loop {
@@ -325,10 +325,10 @@ impl MediaPipelineSender {
                 }
                 Err(e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
                     println!("[SRTCP-LISTENER] Read timeout, shutting down...");
-                    // if let Ok(mut lock) = shutdown_lock.write() {
-                    //     *lock = true;
-                    // }
-                    // break Ok(());
+                    if let Ok(mut lock) = shutdown_lock.write() {
+                        *lock = true;
+                    }
+                    break Ok(());
                 }
                 Err(e) => {
                     eprintln!("[SRTCP-LISTENER] Socket error: {}", e);

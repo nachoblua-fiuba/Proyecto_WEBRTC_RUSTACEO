@@ -142,7 +142,7 @@ fn caller_flow() -> Result<(), String> {
         }
     });
 
-    println!("   🚀 Sender & Receiver activos\n");
+    println!("🚀 Sender & Receiver activos\n");
 
     // 7. Mantener la llamada activa y monitorear
     println!("8. Videollamada en progreso...");

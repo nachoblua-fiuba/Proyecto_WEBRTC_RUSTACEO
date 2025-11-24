@@ -164,7 +164,6 @@ impl MediaPipelineSender {
         Ok(())
     }
 
-    // Private helper methods
     fn capture_loop(
         buffer: Arc<RwLock<Option<FrameRgb8>>>, 
         feed_local: Option<SyncSender<FrameRgb8>>,
@@ -539,7 +538,7 @@ impl MediaPipelineReceiver {
         let rtcp_socket = rtcp_transport.socket().try_clone()
             .map_err(|_| MediaError::SocketError("Failed to clone RTCP socket".to_string()))?;
         
-        // Send initial encrypted PLI
+        // Send initial PLI
         let pli_packet = Rtcp::nuevo_pli(self.ssrc_receiver, self.ssrc_sender);
         let rtcp_bytes = pli_packet.a_bytes();
         
@@ -597,7 +596,6 @@ impl MediaPipelineReceiver {
         Ok(())
     }
 
-    // Private helper methods
     fn srtcp_sender_loop(
         socket: UdpSocket,
         pli_receiver: Receiver<()>,
@@ -859,7 +857,7 @@ impl MediaPipelineReceiver {
     }
 }
 
-// ========== CONVENIENCE FUNCTIONS ==========
+// Funciones de creacion de pipelines
 
 pub fn create_sender_pipeline(
     rtp_transport: IceTransport,
@@ -906,14 +904,11 @@ pub fn create_receiver_pipeline_with_ui(
     pipeline.start_with_ui(rtp_transport, rtcp_transport, ui_sender)
 }
 
-// Add to MediaPipelineSender
 impl MediaPipelineSender {
     pub fn get_shutdown_lock(&self) -> Arc<RwLock<bool>> {
         Arc::clone(&self.shutdown_lock)
     }
 }
-
-// Add to MediaPipelineReceiver  
 impl MediaPipelineReceiver {
     pub fn get_shutdown_lock(&self) -> Arc<RwLock<bool>> {
         Arc::clone(&self.shutdown_lock)

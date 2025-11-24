@@ -38,10 +38,10 @@ pub struct SrtpContext {
     session_auth_key: [u8; 20],
     session_salt: [u8; 14],
     
-    // Estado para tracking
-    roc: u32,           // Rollover Counter
-    last_seq: u16,      // Último sequence number
-    replay_window: u64, // Bitmap para replay protection
+    // estado
+    roc: u32,          
+    last_seq: u16,      
+    replay_window: u64,
 }
 
 impl SrtpContext {
@@ -58,34 +58,34 @@ impl SrtpContext {
             replay_window: 0,
         };
         
-        // Derivar session keys para este SSRC
+        // derivar session keys para este SSRC
         ctx.derive_session_keys(ssrc);
         ctx
     }
     
-    /// Protege un paquete RTP convirtiéndolo en SRTP
+    /// "protege" un paquete RTP convirtiéndolo en SRTP
     /// 
-    /// Entrada: RTP packet (header + payload)
-    /// Salida: SRTP packet (header + encrypted_payload + auth_tag)
+    /// input: RTP packet (header + payload)
+    /// output: SRTP packet (header + encrypted_payload + auth_tag)
     pub fn protect(&mut self, rtp_packet: &[u8]) -> Result<Vec<u8>, SrtpError> {
         if rtp_packet.len() < 12 {
             return Err(SrtpError::PacketTooShort);
         }
         
-        // 1. Obtener longitud del header (puede incluir extensiones)
+        // Obtener longitud del header
         let header_len = self.get_rtp_header_length(rtp_packet);
         let header = &rtp_packet[0..header_len];
         let payload = &rtp_packet[header_len..];
         
-        // 2. Extraer campos del header
+        // Extraer campos del header
         let seq = u16::from_be_bytes([header[2], header[3]]);
         let ssrc = u32::from_be_bytes([header[8], header[9], header[10], header[11]]);
         
-        // 3. Actualizar ROC y computar packet index
+        // Actualizar ROC y calcular packet index
         self.update_roc(seq);
         let packet_index = ((self.roc as u64) << 16) | (seq as u64);
         
-        // 4. Generar IV único para este paquete
+        // Generar IV 
         let iv = self.generate_iv(ssrc, packet_index);
         
         // 5. Cifrar payload con AES-128-CTR
@@ -96,24 +96,24 @@ impl SrtpContext {
             payload
         ).map_err(|_| SrtpError::EncryptionFailed)?;
         
-        // 6. Construir porción autenticada: header + encrypted_payload
+        // Construir parte autenticada: header + encrypted_payload
         let mut srtp_packet = Vec::with_capacity(header.len() + encrypted_payload.len() + 10);
         srtp_packet.extend_from_slice(header);
         srtp_packet.extend_from_slice(&encrypted_payload);
         
-        // 7. Computar authentication tag
+        // Calcular authentication tag
         let auth_tag = self.compute_auth_tag(&srtp_packet, self.roc)?;
         
-        // 8. Agregar auth tag (truncado a 80 bits = 10 bytes)
+        // Agregar auth tag (truncado a 10 bytes)
         srtp_packet.extend_from_slice(&auth_tag[0..10]);
         
         Ok(srtp_packet)
     }
     
-    /// Desprotege un paquete SRTP convirtiéndolo de vuelta a RTP
+    /// Desprotege un paquete SRTP convirtiendolo de vuelta a RTP
     /// 
-    /// Entrada: SRTP packet (header + encrypted_payload + auth_tag)
-    /// Salida: RTP packet (header + payload)
+    /// input: SRTP packet (header + encrypted_payload + auth_tag)
+    /// output: RTP packet (header + payload)
     pub fn unprotect(&mut self, srtp_packet: &[u8]) -> Result<Vec<u8>, SrtpError> {
         const AUTH_TAG_LEN: usize = 10;
         
@@ -121,7 +121,7 @@ impl SrtpContext {
             return Err(SrtpError::PacketTooShort);
         }
         
-        // 1. Separar el paquete
+        // Extraer partes del paquete
         let auth_tag_offset = srtp_packet.len() - AUTH_TAG_LEN;
         let packet_without_tag = &srtp_packet[0..auth_tag_offset];
         let received_auth_tag = &srtp_packet[auth_tag_offset..];
@@ -130,30 +130,30 @@ impl SrtpContext {
         let header = &packet_without_tag[0..header_len];
         let encrypted_payload = &packet_without_tag[header_len..];
         
-        // 2. Extraer campos
+        // Extraer campos
         let seq = u16::from_be_bytes([header[2], header[3]]);
         let ssrc = u32::from_be_bytes([header[8], header[9], header[10], header[11]]);
         
-        // 3. Estimar packet index (manejar ROC)
+        // Estimar packet index (manejar ROC)
         let packet_index = self.estimate_index(seq);
         let roc = (packet_index >> 16) as u32;
         
-        // 4. VERIFICAR AUTH TAG PRIMERO (antes de descifrar)
+        // VERIFICAR AUTH TAG PRIMERO (antes de descifrar)
         let computed_auth_tag = self.compute_auth_tag(packet_without_tag, roc)?;
         
         if !openssl::memcmp::eq(&computed_auth_tag[0..10], received_auth_tag) {
             return Err(SrtpError::AuthenticationFailed);
         }
         
-        // 5. Verificar replay
+        // Verificar replay
         if !self.check_replay(packet_index) {
             return Err(SrtpError::ReplayDetected);
         }
         
-        // 6. Generar mismo IV
+        // Generar mismo IV
         let iv = self.generate_iv(ssrc, packet_index);
         
-        // 7. Descifrar payload (CTR mode: decrypt = encrypt)
+        // Descifrar payload (CTR mode: decrypt = encrypt)
         let decrypted_payload = encrypt(
             Cipher::aes_128_ctr(),
             &self.session_enc_key,
@@ -161,12 +161,12 @@ impl SrtpContext {
             encrypted_payload
         ).map_err(|_| SrtpError::DecryptionFailed)?;
         
-        // 8. Actualizar estado
+        // Actualizar estado
         self.roc = roc;
         self.last_seq = seq;
         self.update_replay_window(packet_index);
         
-        // 9. Reconstruir paquete RTP
+        // Reconstruir paquete RTP
         let mut rtp_packet = Vec::with_capacity(header.len() + decrypted_payload.len());
         rtp_packet.extend_from_slice(header);
         rtp_packet.extend_from_slice(&decrypted_payload);
@@ -174,7 +174,7 @@ impl SrtpContext {
         Ok(rtp_packet)
     }
     
-    // ========== Funciones de derivación de keys ==========
+    // Funciones auxiliares para derivar keys
     
     fn derive_session_keys(&mut self, ssrc: u32) {
         // Derivar encryption key (label = 0x00)
@@ -357,7 +357,7 @@ pub struct SrtcpContext {
     session_auth_key: [u8; 20],
     session_salt: [u8; 14],
     
-    // SRTCP usa un índice explícito en lugar de ROC
+    // SRTCP usa un indice explicito en lugar de ROC
     srtcp_index: u32,
     replay_window: u64,
     highest_index: u32,
@@ -380,20 +380,20 @@ impl SrtcpContext {
         ctx
     }
     
-    /// Protege un paquete RTCP convirtiéndolo en SRTCP
+    /// Protege un paquete RTCP
     pub fn protect(&mut self, rtcp_packet: &[u8]) -> Result<Vec<u8>, SrtpError> {
         if rtcp_packet.len() < 8 {
             return Err(SrtpError::PacketTooShort);
         }
         
-        // RTCP: primeros 8 bytes permanecen en plaintext
+        // RTCP: primeros 8 bytes permanecen iguales
         let header = &rtcp_packet[0..8];
         let payload = &rtcp_packet[8..];
         
         // Extraer SSRC (bytes 4-7)
         let ssrc = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
         
-        // Usar índice SRTCP
+        // Usar SRTCP index
         let srtcp_index = self.srtcp_index;
         self.srtcp_index += 1;
         
@@ -417,7 +417,7 @@ impl SrtcpContext {
         let index_with_e_bit = srtcp_index | 0x80000000;
         srtcp_packet.extend_from_slice(&index_with_e_bit.to_be_bytes());
         
-        // Computar auth tag
+        // Calcular auth tag
         let auth_tag = self.compute_auth_tag(&srtcp_packet)?;
         srtcp_packet.extend_from_slice(&auth_tag[0..10]);
         
@@ -433,7 +433,7 @@ impl SrtcpContext {
             return Err(SrtpError::PacketTooShort);
         }
         
-        // Separar componentes
+        // Separar partes del paquete
         let auth_tag_offset = srtcp_packet.len() - AUTH_TAG_LEN;
         let index_offset = auth_tag_offset - INDEX_LEN;
         
@@ -447,7 +447,7 @@ impl SrtcpContext {
             return Err(SrtpError::AuthenticationFailed);
         }
         
-        // Extraer índice
+        // Extraer index
         let index_with_e = u32::from_be_bytes([
             srtcp_packet[index_offset],
             srtcp_packet[index_offset + 1],
@@ -455,9 +455,9 @@ impl SrtcpContext {
             srtcp_packet[index_offset + 3],
         ]);
         
-        let srtcp_index = index_with_e & 0x7FFFFFFF; // Quitar E bit
+        let srtcp_index = index_with_e & 0x7FFFFFFF; // Quitar bit E
         
-        // Verificar replay
+        // Chequear replay
         if !self.check_replay(srtcp_index) {
             return Err(SrtpError::ReplayDetected);
         }
@@ -490,8 +490,8 @@ impl SrtcpContext {
     }
     
     fn derive_session_keys(&mut self, ssrc: u32) {
-        // Similar a SRTP pero para RTCP
-        let enc_key = self.srtcp_kdf(0x03, ssrc, 16); // Label diferente para RTCP
+        // Similar a SRTP
+        let enc_key = self.srtcp_kdf(0x03, ssrc, 16); // Label diferente 
         self.session_enc_key.copy_from_slice(&enc_key);
         
         let auth_key = self.srtcp_kdf(0x04, ssrc, 20);
@@ -614,7 +614,7 @@ mod tests {
         // Proteger (RTP -> SRTP)
         let srtp_packet = sender_ctx.protect(&rtp_packet).unwrap();
         
-        // Verificar que es más largo (agregó auth tag)
+        // Verificar que es mas largo (agrego auth tag)
         assert_eq!(srtp_packet.len(), rtp_packet.len() + 10);
         
         // Desproteger (SRTP -> RTP)
@@ -645,7 +645,7 @@ mod tests {
         // Modificar un byte del payload cifrado
         srtp_packet[15] ^= 0xFF;
         
-        // Debe fallar la autenticación
+        // Debe fallar la autenticacion
         let result = receiver_ctx.unprotect(&srtp_packet);
         assert!(matches!(result, Err(SrtpError::AuthenticationFailed)));
     }

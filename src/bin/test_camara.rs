@@ -1,7 +1,9 @@
 // src/bin/test_camara.rs
 // Test de videollamada BIDIRECCIONAL con visualización y monitoreo de usuarios
 // Actualizado para usar MediaPipelineSender y MediaPipelineReceiver
-
+use roomrtc::peer::errors::PeerError;  // ← AGREGADO
+use roomrtc::ice_stun::ice_transport::IceTransport;  // ← AGREGADO
+use roomrtc::ice_stun::component::Component;  // ← AGREGADO
 use roomrtc::peer::peer::Peer;
 use roomrtc::media_capture_n_encoding::videopipeline::{MediaPipelineSender, MediaPipelineReceiver};
 use roomrtc::media_capture_n_encoding::framergb8::FrameRgb8;
@@ -152,7 +154,7 @@ fn run_caller() {
 fn caller_flow() -> Result<(), String> {
     // 1. Conectar y autenticar
     println!("1. Conectando como Alice...");
-    let mut alice = Peer::connect("192.168.1.43", 9000, "alice")
+    let mut alice = Peer::connect("192.168.0.16", 9000, "alice")
         .map_err(|e| format!("Error conectando: {}", e))?;
     let _ = alice.register("alice", "pass123");
     let alice_id = alice.login("alice", "pass123")
@@ -200,7 +202,9 @@ fn caller_flow() -> Result<(), String> {
 
     // 5. Separar RTP y RTCP
     println!("6. Configurando transports RTP/RTCP...");
-    let (rtp_transport, rtcp_transport) = split_rtp_rtcp(transports)?;
+
+    let (rtp_transport, rtcp_transport) = setup_secure_transports(transports, true)?;
+    //let (rtp_transport, rtcp_transport) = split_rtp_rtcp(transports)?;
     
     let rtp_local = rtp_transport.socket().local_addr()
         .map_err(|e| format!("Error obteniendo dirección RTP: {}", e))?;
@@ -367,7 +371,7 @@ fn run_callee() {
 fn callee_flow() -> Result<(), String> {
     // 1. Conectar y autenticar
     println!("1. Conectando como Bob...");
-    let mut bob = Peer::connect("192.168.1.43", 9000, "bob")
+    let mut bob = Peer::connect("192.168.0.16", 9000, "bob")
         .map_err(|e| format!("Error conectando: {}", e))?;
     let _ = bob.register("bob", "pass456");
     let bob_id = bob.login("bob", "pass456")
@@ -404,7 +408,9 @@ fn callee_flow() -> Result<(), String> {
 
     // 5. Separar RTP y RTCP
     println!("5. Configurando transports RTP/RTCP...");
-    let (rtp_transport, rtcp_transport) = split_rtp_rtcp(transports)?;
+    let (rtp_transport, rtcp_transport) = setup_secure_transports(transports, false)?;
+
+    //let (rtp_transport, rtcp_transport) = split_rtp_rtcp(transports)?;
     
     let rtp_local = rtp_transport.socket().local_addr()
         .map_err(|e| format!("Error obteniendo dirección RTP: {}", e))?;
@@ -571,4 +577,25 @@ fn split_rtp_rtcp(
         (Some(rtp), Some(rtcp)) => Ok((rtp, rtcp)),
         _ => Err("No se pudieron obtener ambos transports RTP y RTCP".into()),
     }
+}
+
+fn setup_secure_transports(
+    transports: Vec<IceTransport>, 
+    is_client: bool
+) -> Result<(IceTransport, IceTransport), String> {
+    
+    let (mut rtp_transport, mut rtcp_transport) = split_rtp_rtcp(transports)?;
+    
+    rtp_transport.init_dtls_with_role(is_client)
+        .map_err(|e| format!("DTLS RTP init failed: {}", e))?;
+    rtcp_transport.init_dtls_with_role(is_client)
+        .map_err(|e| format!("DTLS RTCP init failed: {}", e))?;
+    
+    rtp_transport.connect_dtls()
+        .map_err(|e| format!("DTLS RTP handshake failed: {}", e))?;
+    
+    rtcp_transport.connect_dtls()
+        .map_err(|e| format!("DTLS RTCP handshake failed: {}", e))?;
+
+    Ok((rtp_transport, rtcp_transport))
 }

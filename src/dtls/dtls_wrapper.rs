@@ -16,7 +16,7 @@ impl std::fmt::Display for DtlsError {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             DtlsError::IoError(e) => write!(f, "IO Error: {}", e),
-            DtlsError::HandshakeFailed(msg) => write!(f, "Handshake Failed: {}", msg),
+            &DtlsError::HandshakeFailed(_) => todo!(),
             DtlsError::CryptoError(msg) => write!(f, "Crypto Error: {}", msg),
             DtlsError::ConfigError(msg) => write!(f, "Config Error: {}", msg),
         }
@@ -81,7 +81,11 @@ impl DtlsTransport {
     }
 
     /// Conecta como cliente DTLS
-    fn connect_as_client(&self, channel: UdpChannel) -> Result<DtlsStream<UdpChannel>, DtlsError> {
+    fn connect_as_client(
+        &self,
+        channel: UdpChannel
+    ) -> Result<DtlsStream<UdpChannel>, DtlsError> {
+
         println!("[DTLS-Client] Cargando certificados...");
 
         let root_ca_bytes = include_bytes!("../certificates/root-ca.der");
@@ -90,20 +94,44 @@ impl DtlsTransport {
 
         let connector = DtlsConnector::builder()
             .add_root_certificate(root_ca)
-            .danger_accept_invalid_hostnames(true)  // Permitir hostnames inválidos
+            .danger_accept_invalid_hostnames(true)
             .build()
             .map_err(|e| DtlsError::ConfigError(format!("Error creando connector: {:?}", e)))?;
 
-        println!("[DTLS-Client] Iniciando handshake...");
+        println!("[DTLS-Client] Realizando handshake...");
 
-        let stream = connector.connect("foobar.com", channel)
-            .map_err(|e| DtlsError::HandshakeFailed(format!("{:?}", e)))?;
-
-        Ok(stream)
+        match connector.connect("foobar.com", channel) {
+            Ok(stream) => {
+                return Ok(stream);
+            }
+            Err(udp_dtls::HandshakeError::WouldBlock(mut mid)) => {
+                loop {
+                    match mid.handshake() {
+                        Ok(stream) => return Ok(stream),
+                        Err(udp_dtls::HandshakeError::WouldBlock(next_mid)) => {
+                            mid = next_mid;
+                            continue;
+                        }
+                        Err(other) => {
+                            return Err(DtlsError::HandshakeFailed(format!("{:?}", other)));
+                        }
+                    }
+                }
+            }
+            Err(other) => {
+                return Err(DtlsError::HandshakeFailed(format!("{:?}", other)));
+            }
+        }
     }
 
+
+
     /// Conecta como servidor DTLS
-    fn connect_as_server(&self, channel: UdpChannel) -> Result<DtlsStream<UdpChannel>, DtlsError> {
+    fn connect_as_server(
+        &self,
+        channel: UdpChannel
+    ) -> Result<DtlsStream<UdpChannel>, DtlsError> {
+
         println!("[DTLS-Server] Cargando identidad...");
 
         let identity_bytes = include_bytes!("../certificates/identity.p12");
@@ -114,12 +142,33 @@ impl DtlsTransport {
             .build()
             .map_err(|e| DtlsError::ConfigError(format!("Error creando acceptor: {:?}", e)))?;
 
-        println!("[DTLS-Server] Esperando handshake...");
+        println!("[DTLS-Server] Realizando handshake...");
 
-        let stream = acceptor.accept(channel)
-            .map_err(|e| DtlsError::HandshakeFailed(format!("{:?}", e)))?;
-
-        Ok(stream)
+        // Primer intento
+        match acceptor.accept(channel) {
+            Ok(stream) => {
+                return Ok(stream);
+            }
+            Err(udp_dtls::HandshakeError::WouldBlock(mut mid)) => {
+                // Seguimos el handshake de forma incremental
+                loop {
+                    match mid.handshake() {
+                        Ok(stream) => return Ok(stream),
+                        Err(udp_dtls::HandshakeError::WouldBlock(next_mid)) => {
+                            mid = next_mid;
+                            // seguimos esperando más paquetes UDP
+                            continue;
+                        }
+                        Err(other) => {
+                            return Err(DtlsError::HandshakeFailed(format!("{:?}", other)));
+                        }
+                    }
+                }
+            }
+            Err(other) => {
+                return Err(DtlsError::HandshakeFailed(format!("{:?}", other)));
+            }
+        }
     }
 
     /// Encripta datos usando DTLS

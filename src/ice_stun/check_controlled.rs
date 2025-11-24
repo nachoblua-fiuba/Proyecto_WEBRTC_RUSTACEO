@@ -109,6 +109,41 @@ pub fn run_controlled(
         let _ = handle.join();
     }
 
+    // ============================================
+    // DTLS: Inicializar DTLS en cada transport
+    // ============================================
+    println!("[Controlled] Inicializando DTLS en {} transportes...", transports.len());
+    
+    for transport in &mut transports {
+        // El peer controlled actúa como SERVIDOR DTLS
+        if let Err(e) = transport.init_dtls_with_role(false) {
+            eprintln!("[Controlled] Error inicializando DTLS: {}", e);
+            return Err(IceError::UnknownState {
+                state: format!("DTLS init failed: {}", e),
+                context: None,
+            });
+        }
+        
+        println!("[Controlled] DTLS inicializado para componente {:?}", transport.component());
+    }
+
+    // Realizar handshake DTLS
+    println!("[Controlled] Realizando handshake DTLS...");
+    
+    for transport in &mut transports {
+        if let Err(e) = transport.connect_dtls() {
+            eprintln!("[Controlled] Error en handshake DTLS: {}", e);
+            return Err(IceError::UnknownState {
+                state: format!("DTLS handshake failed: {}", e),
+                context: None,
+            });
+        }
+        
+        println!("[Controlled] ✓ Handshake DTLS completado para componente {:?}", transport.component());
+    }
+
+    println!("[Controlled] ✓ Todos los transportes con DTLS establecido");
+
     Ok(transports)
 }
 
@@ -120,6 +155,7 @@ fn handle_incoming_messages(
     use std::collections::HashSet;
     let mut components_done: HashSet<u8> = HashSet::new();
     let num_components = checklists.len();
+    
     while components_done.len() < num_components {
         let msg = match rx.recv() {
             Ok(m) => m,
@@ -130,10 +166,12 @@ fn handle_incoming_messages(
                 });
             }
         };
+        
         for (&component_id, checklist) in checklists.iter_mut() {
             if components_done.contains(&component_id) {
                 continue;
             }
+            
             if let Some(pair) = checklist
                 .pairs_mut()
                 .iter_mut()
@@ -148,6 +186,7 @@ fn handle_incoming_messages(
             }
         }
     }
+    
     Ok(())
 }
 
@@ -157,12 +196,16 @@ fn nominate_pair(
     remote_src: SocketAddr,
 ) -> Result<(), IceError> {
     pair.nominate();
+    
     let sock = pair.local_socket().ok_or(IceError::UnknownState {
         state: "CandidatePair has no socket".to_string(),
         context: None,
     })?;
+    
+    // Crear transport con Arc<UdpSocket>
     let transport = IceTransport::new(Arc::clone(sock), pair.local().component(), remote_src);
     transports.push(transport);
+    
     Ok(())
 }
 
@@ -179,6 +222,7 @@ fn handle_requests(
         Ok(addr) => addr,
         Err(_) => return,
     };
+    
     let _ = socket.set_read_timeout(Some(Duration::from_secs(5)));
 
     while !stop.load(Ordering::SeqCst) {
@@ -187,6 +231,7 @@ fn handle_requests(
             Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
             Err(_) => break,
         };
+        
         let parsed = match stun_binding_response(
             &buf[..len],
             src,
@@ -198,7 +243,9 @@ fn handle_requests(
             Ok(info) => info,
             Err(_) => continue,
         };
+        
         let (priority, use_candidate) = parsed;
+        
         if use_candidate {
             let msg = IncomingMsg::new(local_addr, src, priority, use_candidate);
             if tx.send(msg).is_err() {

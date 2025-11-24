@@ -1,15 +1,16 @@
 // src/bin/test_camara.rs
 // Test de videollamada BIDIRECCIONAL con visualización y monitoreo de usuarios
+// Actualizado para usar MediaPipelineSender y MediaPipelineReceiver
 
 use roomrtc::peer::peer::Peer;
-use roomrtc::media_capture_n_encoding::videopipeline::MediaPipeline;
+use roomrtc::media_capture_n_encoding::videopipeline::{MediaPipelineSender, MediaPipelineReceiver};
 use roomrtc::media_capture_n_encoding::framergb8::FrameRgb8;
 use opencv::highgui;
 
 use std::thread;
 use std::time::{Duration, Instant};
-use std::sync::mpsc::{sync_channel, channel, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::sync_channel;
+use std::sync::{Arc, Mutex, RwLock};
 use std::collections::HashMap;
 
 // Estructura para representar el estado de un usuario
@@ -35,7 +36,6 @@ impl UserMonitor {
         }
     }
 
-    // Inicia el monitoreo en un thread separado
     fn start(&self, peer: Arc<Mutex<Peer>>, update_interval: Duration) {
         let users = Arc::clone(&self.users);
         let stop_signal = Arc::clone(&self.stop_signal);
@@ -44,20 +44,17 @@ impl UserMonitor {
             println!("🔍 Monitor de usuarios iniciado");
             
             loop {
-                // Verificar si debemos detenernos
                 if *stop_signal.lock().unwrap() {
                     println!("🔍 Monitor de usuarios detenido");
                     break;
                 }
 
-                // Obtener lista actualizada de usuarios
                 if let Ok(mut peer_guard) = peer.lock() {
                     match peer_guard.get_users() {
                         Ok(user_list) => {
                             let mut users_guard = users.lock().unwrap();
                             let now = Instant::now();
                             
-                            // Detectar cambios
                             let mut new_users = Vec::new();
                             let mut changed_users = Vec::new();
                             
@@ -70,19 +67,16 @@ impl UserMonitor {
                                 };
                                 
                                 if let Some(existing) = users_guard.get(id) {
-                                    // Usuario existente - verificar cambios
                                     if existing.status != *status {
                                         changed_users.push((name.clone(), existing.status.clone(), status.clone()));
                                     }
                                 } else {
-                                    // Usuario nuevo
                                     new_users.push(name.clone());
                                 }
                                 
                                 users_guard.insert(*id, user_info);
                             }
                             
-                            // Mostrar notificaciones de cambios
                             for name in new_users {
                                 println!("👤 ✨ Usuario conectado: {}", name);
                             }
@@ -178,8 +172,6 @@ fn caller_flow() -> Result<(), String> {
     
     let bob_id = loop {
         thread::sleep(Duration::from_secs(2));
-        
-        // Mostrar usuarios actuales
         monitor.print_current_users();
         
         let mut alice_guard = alice_mutex.lock().unwrap();
@@ -191,7 +183,7 @@ fn caller_flow() -> Result<(), String> {
             break *id;
         }
         println!("   ⏳ Esperando...");
-        drop(alice_guard); // Liberar el lock
+        drop(alice_guard);
     };
 
     // 4. Iniciar llamada e ICE
@@ -235,12 +227,28 @@ fn caller_flow() -> Result<(), String> {
     println!("   → Local (envío): {}", ssrc_sender);
     println!("   → Remoto (recibo): {}\n", ssrc_receiver);
 
-    // Liberar el lock de alice antes de continuar
     drop(alice_guard);
 
-    // 7. Crear pipeline de video
+    // 7. Crear pipelines de video (sender y receiver separados)
     println!("8. Iniciando pipeline de video BIDIRECCIONAL...");
-    let pipeline = Arc::new(MediaPipeline::new(ssrc_sender, ssrc_receiver));
+    
+    // Shutdown locks compartidos
+    let shutdown_lock = Arc::new(RwLock::new(false));
+    
+    // Crear sender y receiver
+    let mut sender = MediaPipelineSender::new(ssrc_sender, ssrc_receiver, Arc::clone(&shutdown_lock));
+    let mut receiver = MediaPipelineReceiver::new(ssrc_sender, ssrc_receiver, Arc::clone(&shutdown_lock));
+    
+    // ⚠️ IMPORTANTE: Inicializar SRTP con material de prueba (temporal)
+    // En producción, esto debería venir del handshake DTLS
+    let dummy_keying_material = [0u8; 60]; // Material de prueba
+    
+    println!("   ⚠️  Inicializando SRTP con material de prueba...");
+    sender.initialize_srtp(&dummy_keying_material, true)
+        .map_err(|e| format!("Error inicializando SRTP sender: {:?}", e))?;
+    receiver.initialize_srtp(&dummy_keying_material, true)
+        .map_err(|e| format!("Error inicializando SRTP receiver: {:?}", e))?;
+    println!("   ✅ SRTP inicializado");
     
     // Canal para recibir frames del video remoto
     let (frame_tx, frame_rx) = sync_channel::<FrameRgb8>(5);
@@ -248,12 +256,11 @@ fn caller_flow() -> Result<(), String> {
     // Iniciar sender en thread separado
     println!("   → Iniciando sender (thread separado)...");
     {
-        let pipeline_clone = Arc::clone(&pipeline);
         let rtp_send = rtp_transport.clone();
         let rtcp_send = rtcp_transport.clone();
         
         thread::spawn(move || {
-            if let Err(e) = pipeline_clone.start_sender(rtp_send, rtcp_send, None) {
+            if let Err(e) = sender.start(rtp_send, rtcp_send, None) {
                 eprintln!("[SENDER-THREAD] Error: {:?}", e);
             }
         });
@@ -262,12 +269,8 @@ fn caller_flow() -> Result<(), String> {
     // Iniciar receiver en thread separado
     println!("   → Iniciando receiver (thread separado)...");
     {
-        let pipeline_clone = Arc::clone(&pipeline);
-        let rtp_recv = rtp_transport;
-        let rtcp_recv = rtcp_transport;
-        
         thread::spawn(move || {
-            if let Err(e) = pipeline_clone.start_receiver(rtp_recv, rtcp_recv, frame_tx) {
+            if let Err(e) = receiver.start(rtp_transport, rtcp_transport, frame_tx) {
                 eprintln!("[RECEIVER-THREAD] Error: {:?}", e);
             }
         });
@@ -286,21 +289,16 @@ fn caller_flow() -> Result<(), String> {
     let mut last_status_print = Instant::now();
     
     loop {
-        // Verificar si recibimos frames
         match frame_rx.try_recv() {
             Ok(frame) => {
                 frame_count += 1;
-
-                // Mostrar frame en ventana
                 let _ = frame.display_opencv("Alice - Video de Bob");
                 
-                // Log del primer frame
                 if frame_count == 1 {
                     println!("   ✅ PRIMER FRAME: {}x{}, {} bytes", 
                             frame.width(), frame.height(), frame.data().len());
                 }
                 
-                // Stats cada 30 frames
                 if frame_count % 30 == 0 {
                     let elapsed = start.elapsed().as_secs();
                     let fps = if elapsed > 0 { 
@@ -314,7 +312,6 @@ fn caller_flow() -> Result<(), String> {
             Err(_) => {}
         }
 
-        // Mostrar estado de usuarios cada 10 segundos
         if last_status_print.elapsed().as_secs() >= 10 {
             println!("\n📊 === Estado actual ===");
             monitor.print_current_users();
@@ -323,9 +320,8 @@ fn caller_flow() -> Result<(), String> {
             last_status_print = Instant::now();
         }
 
-        // Procesar eventos de OpenCV y detectar tecla
         if let Ok(key) = highgui::wait_key(1) {
-            if key == 27 || key == 113 {  // ESC o 'q'
+            if key == 27 || key == 113 {
                 println!("\n   ⚠️  Salida por teclado");
                 break;
             }
@@ -333,7 +329,6 @@ fn caller_flow() -> Result<(), String> {
         
         thread::sleep(Duration::from_millis(33));
         
-        // Terminar después de 60 segundos
         if start.elapsed().as_secs() > 60 {
             println!("\n   ⏱️  Test de 60 segundos completado");
             println!("   📊 Total frames recibidos: {}", frame_count);
@@ -347,7 +342,9 @@ fn caller_flow() -> Result<(), String> {
 
     // 10. Shutdown
     println!("\n10. Finalizando llamada...");
-    pipeline.shutdown();
+    if let Ok(mut lock) = shutdown_lock.write() {
+        *lock = true;
+    }
     thread::sleep(Duration::from_millis(500));
     
     let mut alice_guard = alice_mutex.lock().unwrap();
@@ -384,7 +381,6 @@ fn callee_flow() -> Result<(), String> {
     monitor.start(Arc::clone(&bob_mutex), Duration::from_secs(2));
     println!("   ✅ Monitor activo (actualizando cada 2 segundos)\n");
 
-    // Mostrar usuarios iniciales
     thread::sleep(Duration::from_secs(1));
     monitor.print_current_users();
 
@@ -437,36 +433,41 @@ fn callee_flow() -> Result<(), String> {
     println!("   → Local (envío): {}", ssrc_sender);
     println!("   → Remoto (recibo): {}\n", ssrc_receiver);
 
-    // 7. Crear pipeline de video
+    // 7. Crear pipelines de video
     println!("7. Iniciando pipeline de video BIDIRECCIONAL...");
-    let pipeline = Arc::new(MediaPipeline::new(ssrc_sender, ssrc_receiver));
     
-    // Canal para recibir frames del video remoto
+    let shutdown_lock = Arc::new(RwLock::new(false));
+    
+    let mut sender = MediaPipelineSender::new(ssrc_sender, ssrc_receiver, Arc::clone(&shutdown_lock));
+    let mut receiver = MediaPipelineReceiver::new(ssrc_sender, ssrc_receiver, Arc::clone(&shutdown_lock));
+    
+    let dummy_keying_material = [0u8; 60];
+    
+    println!("   ⚠️  Inicializando SRTP con material de prueba...");
+    sender.initialize_srtp(&dummy_keying_material, false)
+        .map_err(|e| format!("Error inicializando SRTP sender: {:?}", e))?;
+    receiver.initialize_srtp(&dummy_keying_material, false)
+        .map_err(|e| format!("Error inicializando SRTP receiver: {:?}", e))?;
+    println!("   ✅ SRTP inicializado");
+    
     let (frame_tx, frame_rx) = sync_channel::<FrameRgb8>(5);
     
-    // Iniciar sender en thread separado
     println!("   → Iniciando sender (thread separado)...");
     {
-        let pipeline_clone = Arc::clone(&pipeline);
         let rtp_send = rtp_transport.clone();
         let rtcp_send = rtcp_transport.clone();
         
         thread::spawn(move || {
-            if let Err(e) = pipeline_clone.start_sender(rtp_send, rtcp_send, None) {
+            if let Err(e) = sender.start(rtp_send, rtcp_send, None) {
                 eprintln!("[SENDER-THREAD] Error: {:?}", e);
             }
         });
     }
     
-    // Iniciar receiver en thread separado
     println!("   → Iniciando receiver (thread separado)...");
     {
-        let pipeline_clone = Arc::clone(&pipeline);
-        let rtp_recv = rtp_transport;
-        let rtcp_recv = rtcp_transport;
-        
         thread::spawn(move || {
-            if let Err(e) = pipeline_clone.start_receiver(rtp_recv, rtcp_recv, frame_tx) {
+            if let Err(e) = receiver.start(rtp_transport, rtcp_transport, frame_tx) {
                 eprintln!("[RECEIVER-THREAD] Error: {:?}", e);
             }
         });
@@ -488,17 +489,13 @@ fn callee_flow() -> Result<(), String> {
         match frame_rx.try_recv() {
             Ok(frame) => {
                 frame_count += 1;
-                
-                // Mostrar frame en ventana
                 let _ = frame.display_opencv("Bob - Video de Alice");
                 
-                // Log del primer frame
                 if frame_count == 1 {
                     println!("   ✅ PRIMER FRAME: {}x{}, {} bytes", 
                             frame.width(), frame.height(), frame.data().len());
                 }
                 
-                // Stats cada 30 frames
                 if frame_count % 30 == 0 {
                     let elapsed = start.elapsed().as_secs();
                     let fps = if elapsed > 0 { 
@@ -512,7 +509,6 @@ fn callee_flow() -> Result<(), String> {
             Err(_) => {}
         }
         
-        // Mostrar estado de usuarios cada 10 segundos
         if last_status_print.elapsed().as_secs() >= 10 {
             println!("\n📊 === Estado actual ===");
             monitor.print_current_users();
@@ -521,9 +517,8 @@ fn callee_flow() -> Result<(), String> {
             last_status_print = Instant::now();
         }
 
-        // Procesar eventos de OpenCV y detectar tecla
         if let Ok(key) = highgui::wait_key(1) {
-            if key == 27 || key == 113 {  // ESC o 'q'
+            if key == 27 || key == 113 {
                 println!("\n   ⚠️  Salida por teclado");
                 break;
             }
@@ -531,7 +526,6 @@ fn callee_flow() -> Result<(), String> {
         
         thread::sleep(Duration::from_millis(33));
         
-        // Terminar después de 60 segundos
         if start.elapsed().as_secs() > 60 {
             println!("\n   ⏱️  Test de 60 segundos completado");
             println!("   📊 Total frames recibidos: {}", frame_count);
@@ -545,7 +539,9 @@ fn callee_flow() -> Result<(), String> {
 
     // 10. Shutdown
     println!("\n9. Finalizando llamada...");
-    pipeline.shutdown();
+    if let Ok(mut lock) = shutdown_lock.write() {
+        *lock = true;
+    }
     thread::sleep(Duration::from_millis(500));
     
     let mut bob_guard = bob_mutex.lock().unwrap();
@@ -557,8 +553,7 @@ fn callee_flow() -> Result<(), String> {
 }
 
 fn split_rtp_rtcp(
-    transports: Vec<roomrtc::ice_stun
-    ::ice_transport::IceTransport>
+    transports: Vec<roomrtc::ice_stun::ice_transport::IceTransport>
 ) -> Result<(roomrtc::ice_stun::ice_transport::IceTransport, roomrtc::ice_stun::ice_transport::IceTransport), String> {
     use roomrtc::ice_stun::Component;
     

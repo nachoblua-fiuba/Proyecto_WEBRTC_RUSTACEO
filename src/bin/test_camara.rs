@@ -243,16 +243,14 @@ fn caller_flow() -> Result<(), String> {
     let mut sender = MediaPipelineSender::new(ssrc_sender, ssrc_receiver, Arc::clone(&shutdown_lock));
     let mut receiver = MediaPipelineReceiver::new(ssrc_sender, ssrc_receiver, Arc::clone(&shutdown_lock));
     
-    // ⚠️ IMPORTANTE: Inicializar SRTP con material de prueba (temporal)
-    // En producción, esto debería venir del handshake DTLS
-    let dummy_keying_material = [0u8; 60]; // Material de prueba
+    let keying_material = rtp_transport.get_srtp_keying_material()
+        .map_err(|e| format!("Error exportando claves SRTP: {}", e))?;
     
-    println!("   ⚠️  Inicializando SRTP con material de prueba...");
-    sender.initialize_srtp(&dummy_keying_material, true)
+    sender.initialize_srtp(&keying_material, true)
         .map_err(|e| format!("Error inicializando SRTP sender: {:?}", e))?;
-    receiver.initialize_srtp(&dummy_keying_material, true)
+    receiver.initialize_srtp(&keying_material, true)
         .map_err(|e| format!("Error inicializando SRTP receiver: {:?}", e))?;
-    println!("   ✅ SRTP inicializado");
+    println!("SRTP inicializado con claves DTLS");
     
     // Canal para recibir frames del video remoto
     let (frame_tx, frame_rx) = sync_channel::<FrameRgb8>(5);
@@ -447,14 +445,14 @@ fn callee_flow() -> Result<(), String> {
     let mut sender = MediaPipelineSender::new(ssrc_sender, ssrc_receiver, Arc::clone(&shutdown_lock));
     let mut receiver = MediaPipelineReceiver::new(ssrc_sender, ssrc_receiver, Arc::clone(&shutdown_lock));
     
-    let dummy_keying_material = [0u8; 60];
+    let keying_material = rtp_transport.get_srtp_keying_material()
+        .map_err(|e| format!("Error exportando claves SRTP: {}", e))?;
     
-    println!("   ⚠️  Inicializando SRTP con material de prueba...");
-    sender.initialize_srtp(&dummy_keying_material, false)
+    sender.initialize_srtp(&keying_material, false)
         .map_err(|e| format!("Error inicializando SRTP sender: {:?}", e))?;
-    receiver.initialize_srtp(&dummy_keying_material, false)
+    receiver.initialize_srtp(&keying_material, false)
         .map_err(|e| format!("Error inicializando SRTP receiver: {:?}", e))?;
-    println!("   ✅ SRTP inicializado");
+    println!("SRTP inicializado con claves DTLS");
     
     let (frame_tx, frame_rx) = sync_channel::<FrameRgb8>(5);
     

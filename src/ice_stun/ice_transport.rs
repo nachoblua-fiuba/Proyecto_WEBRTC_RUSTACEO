@@ -72,6 +72,27 @@ impl IceTransport {
             Err(DtlsError::CryptoError("DTLS not connected".into()))
         }
     }
+
+    pub fn export_srtp_keys(&self) -> Result<SrtpKeys, DtlsError> {
+        if let Some(dtls) = &self.dtls {
+            dtls.export_srtp_keys()
+        } else {
+            Err(DtlsError::CryptoError("DTLS not initialized".into()))
+        }
+    }
+    
+    /// Obtiene el material de claves SRTP como array de 60 bytes
+    pub fn get_srtp_keying_material(&self) -> Result<[u8; 60], DtlsError> {
+        let keys = self.export_srtp_keys()?;
+        
+        let mut material = [0u8; 60];
+        material[0..16].copy_from_slice(&keys.client_write_key);
+        material[16..32].copy_from_slice(&keys.server_write_key);
+        material[32..46].copy_from_slice(&keys.client_write_salt);
+        material[46..60].copy_from_slice(&keys.server_write_salt);
+        
+        Ok(material)
+    }
     
     // Obtiene las claves SRTP derivadas de DTLS
     pub fn get_srtp_keys(&self) -> Result<SrtpKeys, DtlsError> {

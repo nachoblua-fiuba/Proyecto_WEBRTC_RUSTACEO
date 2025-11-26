@@ -14,7 +14,7 @@ pub fn main() {
 pub fn run() -> Result<(), ServerError> {
     let state = Arc::new(RwLock::new(ServerState::new()));
     load_users_into_state(&state)?;
-    let tls_config = load_tls_config("cert.pem", "key.pem")?;
+    let tls_config = load_tls_config("src/certificates/root-ca.pem", "src/certificates/root-ca-key.pem")?;
     accept_loop(Arc::clone(&state), tls_config)?;
 
     Ok(())

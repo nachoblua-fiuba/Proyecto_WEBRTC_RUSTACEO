@@ -1,24 +1,56 @@
 use crate::protocol::message::Message;
 use crate::protocol::responses::build_ack;
 use crate::signaling_server::server_state::ServerState;
-use std::io::{BufRead, Write};
+use std::io::{Write};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, RwLock, mpsc};
 use std::thread;
+use crate::signaling_server::tls_stream::TlsStream;
+use std::sync::Mutex;
+use std::io::Read;
 
-pub fn receive_message<R: BufRead>(
-    reader: &mut R,
+fn read_line_bytes(
+    stream: &Arc<Mutex<TlsStream>>,
     resp_tx: &Arc<Sender<Message>>,
-) -> Option<Message> {
-    let mut line = String::new();
-    match reader.read_line(&mut line) {
-        Ok(0) => return None,
-        Ok(_) => {}
-        Err(_) => {
-            let _ = resp_tx.send(build_ack("error", "Failed to read from socket"));
-            return None;
+) -> Result<Vec<u8>, ()> {
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 1024];
+    loop {
+        let n = {
+            let mut guard = stream.lock().map_err(|_| ())?;
+            match guard.read(&mut buf) {
+                Ok(n) => n,
+                Err(_) => {
+                    let _ = resp_tx.send(build_ack("error", "Failed to read TLS stream"));
+                    return Err(());
+                }
+            }
+        };
+        if n == 0 {
+            return Err(()); 
+        }
+        if let Some(pos) = buf[..n].iter().position(|&b| b == b'\n') {
+            bytes.extend_from_slice(&buf[..pos]);
+            break;
+        } else {
+            bytes.extend_from_slice(&buf[..n]);
         }
     }
+    Ok(bytes)
+}
+
+pub fn receive_message(
+    stream: &Arc<Mutex<TlsStream>>,
+    resp_tx: &Arc<Sender<Message>>,
+) -> Option<Message> {
+    let bytes = read_line_bytes(stream, resp_tx).ok()?;
+    let line = match String::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(_) => {
+            let _ = resp_tx.send(build_ack("error", "Received non-UTF8 data"));
+            return None;
+        }
+    };
     match Message::new(&line) {
         Ok(msg) => Some(msg),
         Err(_) => {
@@ -27,6 +59,8 @@ pub fn receive_message<R: BufRead>(
         }
     }
 }
+
+
 
 /// Valida si el mensaje es de tipo login o register
 pub fn validate_message_type(resp_tx: &Arc<Sender<Message>>, msg: &Message) -> bool {
@@ -46,10 +80,16 @@ pub fn receive_response(resp_rx: &mpsc::Receiver<Message>) -> Option<Message> {
 }
 
 /// Envía la respuesta al cliente
-pub fn send_response_to_client<W: Write>(writer: &mut W, msg: &Message) -> std::io::Result<()> {
+pub fn send_response_to_client(
+    tls_stream: &Arc<Mutex<TlsStream>>,
+    msg: &Message,
+) -> std::io::Result<()> {
     let encoded = msg.encode() + "\n";
-    writer.write_all(encoded.as_bytes())?;
-    writer.flush()
+    let mut stream = tls_stream
+        .lock()
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "TLS lock poisoned"))?;
+    stream.write_all(encoded.as_bytes())?;
+    stream.flush()
 }
 
 /// Decide si se debe salir del loop
@@ -79,23 +119,10 @@ pub fn cleanup_user_on_disconnect(client_id: u64, state: &Arc<RwLock<ServerState
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::BufWriter;
     use std::sync::mpsc;
 
     fn make_message(raw: &str) -> Message {
         Message::new(raw).unwrap()
-    }
-
-    #[test]
-    fn test_send_response_to_client() {
-        let msg = make_message("login|status=ok");
-        let mut buffer = Vec::new();
-        {
-            let mut writer = BufWriter::new(&mut buffer);
-            send_response_to_client(&mut writer, &msg).unwrap();
-        }
-        let output = String::from_utf8(buffer).unwrap();
-        assert!(output.contains("login|status=ok"));
     }
 
     #[test]

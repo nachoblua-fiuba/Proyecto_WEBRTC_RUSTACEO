@@ -1,6 +1,8 @@
 use rustls::ServerConnection;
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::sync::{Arc, Mutex};
+use std::io::{BufReader, BufWriter};
 
 /// Wrapper para rustls::Stream que implementa Read/Write
 pub struct TlsStream {
@@ -42,4 +44,9 @@ impl Write for TlsStream {
     fn flush(&mut self) -> std::io::Result<()> {
         self.stream.flush()
     }
+}
+
+pub struct ClientConnection {
+    pub reader: Arc<Mutex<BufReader<TlsStream>>>,
+    pub writer: Arc<Mutex<BufWriter<TlsStream>>>,
 }

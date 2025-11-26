@@ -3,6 +3,7 @@ use crate::signaling_server::errors::ServerError;
 use crate::signaling_server::server_state::ServerState;
 use crate::signaling_server::connecting::{accept_loop};
 use crate::user_storage::file;
+use crate::signaling_server::tls_config::{load_tls_config};
 
 pub fn main() {
     if let Err(e) = run() {
@@ -12,10 +13,9 @@ pub fn main() {
 
 pub fn run() -> Result<(), ServerError> {
     let state = Arc::new(RwLock::new(ServerState::new()));
-
     load_users_into_state(&state)?;
-
-    accept_loop(Arc::clone(&state))?;
+    let tls_config = load_tls_config("cert.pem", "key.pem")?;
+    accept_loop(Arc::clone(&state), tls_config)?;
 
     Ok(())
 }

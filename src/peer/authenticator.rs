@@ -178,10 +178,8 @@ impl TlsAuthClient {
             ))?;
 
         // Crear conexión TLS
-        let server_name = rustls::ServerName::try_from(ip)
-            .map_err(|_| PeerError::ConnectionError(
-                format!("Nombre de servidor inválido: {ip}")
-            ))?;
+        let server_name = rustls::ServerName::try_from("localhost")  // Hardcodeado temporalmente
+            .map_err(|_| PeerError::ConnectionError("Invalid server name".into()))?;
 
         let tls_conn = ClientConnection::new(Arc::clone(&tls_config), server_name)
             .map_err(|e| PeerError::ConnectionError(
@@ -199,7 +197,7 @@ impl TlsAuthClient {
     pub fn send_and_receive(&mut self, msg: &Message) -> Result<Message, PeerError> {
         println!("LLEGUE A SEND AND RECEIVE");
         let encoded = msg.encode() + "\n";
-        println!("1");
+        println!("1 {}", encoded);
         self.stream.get_mut()
             .write_all(encoded.as_bytes())
             .map_err(|e| PeerError::ConnectionError(
@@ -266,7 +264,7 @@ impl TlsAuthClient {
         let msg = build_register_login_message(username, password, "register");
         println!("Paso Build");
         let response = self.send_and_receive(&msg)?;
-        println!("Paso SyR");
+        println!("Paso SyR {}", response);
 
         if response.get_type() != "ack" {
             return Err(PeerError::SignalingError(
@@ -287,6 +285,7 @@ impl TlsAuthClient {
                 "Register sin campo status".into(),
             )),
         }
+        
     }
 
     pub fn login(&mut self, username: &str, password: &str) -> Result<u64, PeerError> {

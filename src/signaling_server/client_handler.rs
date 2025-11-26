@@ -1,81 +1,80 @@
 use crate::protocol::message::Message;
 use crate::protocol::responses::build_ack;
 use crate::signaling_server::server_state::ServerState;
-use std::io::{Write};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, RwLock, mpsc};
 use std::thread;
 use crate::signaling_server::tls_stream::TlsStream;
-use std::sync::Mutex;
-use std::io::Read;
-
-fn read_line_bytes(
-    stream: &Arc<Mutex<TlsStream>>,
-    resp_tx: &Arc<Sender<Message>>,
-) -> Result<Vec<u8>, ()> {
-    let mut bytes = Vec::new();
-    let mut buf = [0u8; 1024];
-    loop {
-        println!("Hasta aca llegue 16");
-        let n = {
-            let mut guard = stream.lock().map_err(|_| ())?;
-            println!("Hasta aca llegue 17");
-            match guard.read(&mut buf) {
-                Ok(n) => n,
-                Err(_) => {
-                    let _ = resp_tx.send(build_ack("error", "Failed to read TLS stream"));
-                    println!("Hasta aca llegue 18");
-                    return Err(());
-                }
-            }
-        };
-        if n == 0 {
-            println!("Hasta aca llegue 19");
-            return Err(()); 
-        }
-        println!("Hasta aca llegue 20");
-        if let Some(pos) = buf[..n].iter().position(|&b| b == b'\n') {
-            bytes.extend_from_slice(&buf[..pos]);
-            break;
-        } else {
-            bytes.extend_from_slice(&buf[..n]);
-        }
-    }
-    Ok(bytes)
-}
 
 pub fn receive_message(
-    stream: &Arc<Mutex<TlsStream>>,
-    resp_tx: &Arc<Sender<Message>>,
+    stream: &mut TlsStream,
+    resp_tx: &Sender<Message>,
+    line_buffer: &mut String,
 ) -> Option<Message> {
-    println!("Hasta aca llegue 13");
-    let bytes = read_line_bytes(stream, resp_tx).ok()?;
-    println!("Hasta aca llegue 14");
-    let line = match String::from_utf8(bytes) {
-        Ok(s) => s,
-        Err(_) => {
-            let _ = resp_tx.send(build_ack("error", "Received non-UTF8 data"));
+    let chunk = match stream.try_read_message() {
+        Ok(Some(s)) => s,
+        Ok(None) => {
+            return None;
+        }
+        Err(e) => {
+            if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                println!("⚠️ Cliente cerró conexión (EOF)");
+                return None;
+            }
+            println!("❌ Error leyendo TLS: {}", e);
+            let _ = resp_tx.send(build_ack("error", &format!("Failed to read: {e}")));
             return None;
         }
     };
-    println!("Hasta aca llegue 15");
+    line_buffer.push_str(&chunk);
+    if let Some(pos) = line_buffer.find('\n') {
+        let line = line_buffer[..=pos].to_string();
+        line_buffer.drain(..=pos);
+        println!("✓ Línea completa recibida: {:?}", line.trim());
+        match Message::new(line.trim()) {
+            Ok(msg) => return Some(msg),
+            Err(_) => {
+                let _ = resp_tx.send(build_ack("error", "Malformed message"));
+                return None;
+            }
+        }
+    }
+    None
+}
+
+pub fn receive_message_login(
+    stream: &mut TlsStream,
+) -> Option<Message> {
+    let mut line = String::new();
+    match stream.read_line(&mut line) {
+        Ok(0) => {
+            return None;
+        }
+        Ok(_) => {}
+        Err(_) => {
+            let _ = send_response_to_client(stream, &build_ack("error", "Failed to read from socket"));
+            return None;
+        }
+    }
     match Message::new(&line) {
         Ok(msg) => Some(msg),
         Err(_) => {
-            let _ = resp_tx.send(build_ack("error", "Malformed message"));
+            let _ = send_response_to_client(stream, &build_ack("error", "Malformed message"));
             None
         }
     }
 }
-
-
-
 /// Valida si el mensaje es de tipo login o register
-pub fn validate_message_type(resp_tx: &Arc<Sender<Message>>, msg: &Message) -> bool {
+pub fn validate_message_type(
+    tls_stream: &mut TlsStream,
+    msg: &Message,
+) -> bool {
     let msg_type = msg.get_type();
-
     if msg_type != "login" && msg_type != "register" {
-        let _ = resp_tx.send(build_ack("error", "Expected login or register message"));
+        let _ = send_response_to_client(
+            tls_stream,
+            &build_ack("error", "Expected login or register message"),
+        );
         false
     } else {
         true
@@ -89,19 +88,14 @@ pub fn receive_response(resp_rx: &mpsc::Receiver<Message>) -> Option<Message> {
 
 /// Envía la respuesta al cliente
 pub fn send_response_to_client(
-    tls_stream: &Arc<Mutex<TlsStream>>,
+    tls_stream: &mut TlsStream,
     msg: &Message,
 ) -> std::io::Result<()> {
-    println!("Hasta aca llegue 300");
-    let encoded = msg.encode() + "\n";
-    println!("Hasta aca llegue 301");
-    let mut stream = tls_stream
-        .lock()
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "TLS lock poisoned"))?;
-    println!("Hasta aca llegue 302");
-    stream.write_all(encoded.as_bytes())?;
-    println!("Hasta aca llegue 303");
-    stream.flush()
+    let encoded = msg.encode();
+    println!("→ [SEND] Enviando: {}", encoded);
+    tls_stream.write_all((encoded + "\n").as_bytes())?;
+    println!("✓ [SEND] Datos enviados y flusheados");
+    Ok(())
 }
 
 /// Decide si se debe salir del loop
@@ -128,7 +122,6 @@ pub fn cleanup_user_on_disconnect(client_id: u64, state: &Arc<RwLock<ServerState
         st.remove_connection(client_id);
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

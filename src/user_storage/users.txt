@@ -1,2 +1,0 @@
-1,bob,pass456
-2,alice,pass123

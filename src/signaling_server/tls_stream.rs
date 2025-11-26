@@ -38,10 +38,15 @@ impl Read for TlsStream {
 
 impl Write for TlsStream {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.stream.write(buf)
+        println!("{:?}", buf);
+        println!("Hasta aca llegue 400");
+        let number = self.stream.write(buf)?;
+        println!("Hasta aca llegue 402");
+        Ok(number)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
+        println!("Hasta aca llegue 401");
         self.stream.flush()
     }
 }

@@ -16,19 +16,24 @@ fn read_line_bytes(
     let mut bytes = Vec::new();
     let mut buf = [0u8; 1024];
     loop {
+        println!("Hasta aca llegue 16");
         let n = {
             let mut guard = stream.lock().map_err(|_| ())?;
+            println!("Hasta aca llegue 17");
             match guard.read(&mut buf) {
                 Ok(n) => n,
                 Err(_) => {
                     let _ = resp_tx.send(build_ack("error", "Failed to read TLS stream"));
+                    println!("Hasta aca llegue 18");
                     return Err(());
                 }
             }
         };
         if n == 0 {
+            println!("Hasta aca llegue 19");
             return Err(()); 
         }
+        println!("Hasta aca llegue 20");
         if let Some(pos) = buf[..n].iter().position(|&b| b == b'\n') {
             bytes.extend_from_slice(&buf[..pos]);
             break;
@@ -43,7 +48,9 @@ pub fn receive_message(
     stream: &Arc<Mutex<TlsStream>>,
     resp_tx: &Arc<Sender<Message>>,
 ) -> Option<Message> {
+    println!("Hasta aca llegue 13");
     let bytes = read_line_bytes(stream, resp_tx).ok()?;
+    println!("Hasta aca llegue 14");
     let line = match String::from_utf8(bytes) {
         Ok(s) => s,
         Err(_) => {
@@ -51,6 +58,7 @@ pub fn receive_message(
             return None;
         }
     };
+    println!("Hasta aca llegue 15");
     match Message::new(&line) {
         Ok(msg) => Some(msg),
         Err(_) => {
@@ -84,11 +92,15 @@ pub fn send_response_to_client(
     tls_stream: &Arc<Mutex<TlsStream>>,
     msg: &Message,
 ) -> std::io::Result<()> {
+    println!("Hasta aca llegue 300");
     let encoded = msg.encode() + "\n";
+    println!("Hasta aca llegue 301");
     let mut stream = tls_stream
         .lock()
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "TLS lock poisoned"))?;
+    println!("Hasta aca llegue 302");
     stream.write_all(encoded.as_bytes())?;
+    println!("Hasta aca llegue 303");
     stream.flush()
 }
 
@@ -106,6 +118,7 @@ pub fn extract_user_id(response: &Message) -> Option<u64> {
 
 pub fn cleanup_client(client_tx: Arc<Sender<Message>>, writer_thread: thread::JoinHandle<()>) {
     drop(client_tx);
+    println!("Hasta aca llegue 100");
     writer_thread.join().ok();
 }
 

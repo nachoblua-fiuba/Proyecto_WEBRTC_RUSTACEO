@@ -14,8 +14,11 @@ pub fn main() {
 pub fn run() -> Result<(), ServerError> {
     let state = Arc::new(RwLock::new(ServerState::new()));
     load_users_into_state(&state)?;
+    println!("Hasta aca llegue 1");
     let tls_config = load_tls_config("src/certificates/server.pem", "src/certificates/server-key.pem")?;
+    println!("Hasta aca llegue 2");
     accept_loop(Arc::clone(&state), tls_config)?;
+    println!("Hasta aca llegue 3");
 
     Ok(())
 }

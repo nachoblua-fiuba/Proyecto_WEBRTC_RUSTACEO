@@ -154,7 +154,7 @@ fn run_caller() {
 fn caller_flow() -> Result<(), String> {
     // 1. Conectar y autenticar
     println!("1. Conectando como Alice...");
-    let mut alice = Peer::connect("192.168.1.38", 9000, "alice")
+    let mut alice = Peer::connect("192.168.10.91", 9000, "alice")
         .map_err(|e| format!("Error conectando: {}", e))?;
 
     println!("2. Intentando registro...");
@@ -380,7 +380,7 @@ fn run_callee() {
 fn callee_flow() -> Result<(), String> {
     // 1. Conectar y autenticar
     println!("1. Conectando como Bob...");
-    let mut bob = Peer::connect("192.168.1.38", 9000, "bob")
+    let mut bob = Peer::connect("192.168.10.91", 9000, "bob")
         .map_err(|e| format!("Error conectando: {}", e))?;
     let _ = bob.register("bob", "pass456");
     let bob_id = bob.login("bob", "pass456")

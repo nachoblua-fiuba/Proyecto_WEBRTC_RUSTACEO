@@ -197,6 +197,7 @@ impl TlsAuthClient {
 
     /// Envía un Message y espera una respuesta (una línea).
     pub fn send_and_receive(&mut self, msg: &Message) -> Result<Message, PeerError> {
+        println!("LLEGUE A SEND AND RECEIVE");
         let encoded = msg.encode() + "\n";
         println!("1");
         self.stream.get_mut()

@@ -24,10 +24,13 @@ use std::sync::Mutex;
 
 /// Loop que escucha el canal rx y envía cada mensaje al cliente.
 pub fn client_writer_loop(tls_stream: Arc<Mutex<TlsStream>>, rx: Receiver<Message>) {
+    println!("Hasta aca llegue 200");
     for msg in rx {
+        println!("Hasta aca llegue 201");
         if let Err(_e) = send_response_to_client(&tls_stream, &msg) {
             break;
         }
+        println!("Hasta aca llegue 202");
     }
 }
 
@@ -47,10 +50,12 @@ pub fn accept_loop(
                         eprintln!("Error en cliente: {}", e);
                     }
                 });
+                println!("Hasta aca llegue 4");
             }
             Err(e) => return Err(ServerError::TcpAcceptError(e)),
         }
     }
+    println!("Hasta aca llegue 104");
 
     Ok(())
 }
@@ -69,13 +74,16 @@ pub fn handle_client(
     let writer_thread = std::thread::spawn(move || {
         client_writer_loop(writer_stream, rx);
     });
+    println!("Hasta aca llegue 5");
     let user_id = match login_register_loop(&tls_stream, &client_tx, &state) {
         Some(id) => id,
         None => {
             cleanup_client(client_tx, writer_thread);
+            println!("Hasta aca llegue 101");
             return Ok(());
         }
     };
+    println!("Hasta aca llegue 6");
     message_loop(&tls_stream, &client_tx, &state, user_id);
     cleanup_client(client_tx, writer_thread);
     Ok(())
@@ -88,22 +96,28 @@ pub fn login_register_loop(
     state: &Arc<RwLock<ServerState>>,
 ) -> Option<u64> {
     loop {
+        println!("Hasta aca llegue 7");
         let msg = match receive_message(reader, resp_tx) {
             Some(m) => m,
             None => return None,
         };
+        println!("Hasta aca llegue 8");
         if !validate_message_type(resp_tx, &msg) {
             continue;
         }
         let event = Event::new_from_login_phase(msg, Arc::clone(resp_tx));
+        println!("Hasta aca llegue 10");
         let response = event.execute_login_or_register(state);
+        println!("Hasta aca llegue 11");
         let should_exit = should_exit_loop(event.message(), &response);
+        println!("Hasta aca llegue 12");
         if resp_tx.send(response.clone()).is_err() {
             return None;
         }
         if should_exit {
             return extract_user_id(&response);
         }
+        println!("Hasta aca llegue 9");
     }
 }
 

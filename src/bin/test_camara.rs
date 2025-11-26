@@ -156,7 +156,18 @@ fn caller_flow() -> Result<(), String> {
     println!("1. Conectando como Alice...");
     let mut alice = Peer::connect("192.168.1.38", 9000, "alice")
         .map_err(|e| format!("Error conectando: {}", e))?;
-    let _ = alice.register("alice", "pass123");
+
+    println!("2. Intentando registro...");
+    match alice.register("alice", "pass123") {
+        Ok(_) => println!("   ✅ Registro exitoso"),
+        Err(e) => {
+            eprintln!("   ❌ Error en registro: {}", e);
+            return Err(format!("Error en register: {}", e));
+        }
+    }
+
+    println!("Paso Register");
+
     let alice_id = alice.login("alice", "pass123")
         .map_err(|e| format!("Error en login: {}", e))?;
     println!("   ✅ Alice conectada (ID: {})\n", alice_id);

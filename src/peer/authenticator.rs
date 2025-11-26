@@ -157,7 +157,7 @@ impl AuthClient {
 }
 
 pub struct TlsAuthClient {
-    stream: StreamOwned<ClientConnection, TcpStream>,
+    stream: BufReader<StreamOwned<ClientConnection, TcpStream>>,
 }
 
 impl TlsAuthClient {
@@ -183,47 +183,42 @@ impl TlsAuthClient {
                 format!("Nombre de servidor inválido: {ip}")
             ))?;
 
-        let mut tls_conn = ClientConnection::new(Arc::clone(&tls_config), server_name)
+        let tls_conn = ClientConnection::new(Arc::clone(&tls_config), server_name)
             .map_err(|e| PeerError::ConnectionError(
                 format!("Error creando conexión TLS: {e}")
             ))?;
 
-        // Crear stream TLS
-        let mut tls_stream = StreamOwned::new(tls_conn, stream);
-        
-        // Completar el handshake TLS
-        tls_stream.conn.complete_io(&mut tls_stream.sock)
-            .map_err(|e| PeerError::ConnectionError(
-                format!("Error en handshake TLS: {e}")
-            ))?;
+        // Crear stream TLS (el handshake se completa automáticamente en la primera I/O)
+        let tls_stream = StreamOwned::new(tls_conn, stream);
+        let buffered_stream = BufReader::new(tls_stream);
 
-        Ok(Self { stream: tls_stream })
+        Ok(Self { stream: buffered_stream })
     }
 
     /// Envía un Message y espera una respuesta (una línea).
     pub fn send_and_receive(&mut self, msg: &Message) -> Result<Message, PeerError> {
         let encoded = msg.encode() + "\n";
-
-        self.stream
+        println!("1");
+        self.stream.get_mut()
             .write_all(encoded.as_bytes())
             .map_err(|e| PeerError::ConnectionError(
                 format!("Error enviando datos TLS: {e}")
             ))?;
-        self.stream
+        println!("2");
+        self.stream.get_mut()
             .flush()
             .map_err(|e| PeerError::ConnectionError(
                 format!("Error haciendo flush TLS: {e}")
             ))?;
-
-        // Leer respuesta línea por línea
-        let mut reader = BufReader::new(&mut self.stream);
+        println!("3");
+        // Leer respuesta usando el BufReader persistente
         let mut line = String::new();
-        reader
+        self.stream
             .read_line(&mut line)
             .map_err(|e| PeerError::ConnectionError(
                 format!("Error leyendo respuesta TLS: {e}")
             ))?;
-
+            println!("4");
         Message::new(&line)
             .map_err(|e| PeerError::SignalingError(
                 format!("Error parseando mensaje: {e}")
@@ -233,13 +228,13 @@ impl TlsAuthClient {
     pub fn send_message(&mut self, msg: &Message) -> Result<(), PeerError> {
         let encoded = msg.encode() + "\n";
 
-        self.stream
+        self.stream.get_mut()
             .write_all(encoded.as_bytes())
             .map_err(|e| PeerError::ConnectionError(
                 format!("Error enviando datos TLS: {e}")
             ))?;
         
-        self.stream
+        self.stream.get_mut()
             .flush()
             .map_err(|e| PeerError::ConnectionError(
                 format!("Error haciendo flush TLS: {e}")
@@ -249,9 +244,8 @@ impl TlsAuthClient {
     }
 
     pub fn receive_event(&mut self) -> Result<Message, PeerError> {
-        let mut reader = BufReader::new(&mut self.stream);
         let mut line = String::new();
-        reader
+        self.stream
             .read_line(&mut line)
             .map_err(|e| PeerError::ConnectionError(
                 format!("Error leyendo evento TLS: {e}")
@@ -269,7 +263,9 @@ impl TlsAuthClient {
 
     pub fn register(&mut self, username: &str, password: &str) -> Result<(), PeerError> {
         let msg = build_register_login_message(username, password, "register");
+        println!("Paso Build");
         let response = self.send_and_receive(&msg)?;
+        println!("Paso SyR");
 
         if response.get_type() != "ack" {
             return Err(PeerError::SignalingError(

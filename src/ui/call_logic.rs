@@ -24,15 +24,16 @@ pub struct CallSetup {
 /// Conectar y hacer login
 pub fn login(
     server_ip: &str,
-    server_port: &u16,
+    server_port: u16,
     username: &str,
     password: &str,
 ) -> Result<(Peer, u64), PeerError> {
     // Conectar
-    let mut peer = Peer::connect(server_ip, *server_port, username)?;
-    
+    let mut peer = Peer::connect(server_ip, server_port, username)?;
+    println!("Conecta al logear");
     // Login
     let user_id = peer.login(username, password)?;
+    println!("logra logear");
     
     Ok((peer, user_id))
 }

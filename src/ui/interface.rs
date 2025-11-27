@@ -17,6 +17,7 @@ enum AppState {
     UserList,
     IncomingCall,
     InCall,
+    Waiting,
 }
 
 // ============================================================================
@@ -34,12 +35,10 @@ pub struct ChatApp {
     password: String,
     error_message: Option<String>,
     show_register: bool,
-    
-    // Peer conectado
+
     peer: Option<Arc<Mutex<Peer>>>,
     user_id: Option<u64>,
     
-    // Lista de usuarios
     users: Vec<UserInfo>,
     last_user_refresh: Instant,
     
@@ -60,10 +59,10 @@ impl Default for ChatApp {
     fn default() -> Self {
         Self {
             state: AppState::Login,
-            server_ip: "192.168.0.16".to_string(),
+            server_ip: "192.168.1.38".to_string(),
             server_port: 9000,
-            username: String::new(),
-            password: String::new(),
+            username: "Mateo".to_string(),//String::new(),
+            password: "1234".to_string(),//String::new(),
             error_message: None,
             show_register: false,
             peer: None,
@@ -122,6 +121,7 @@ impl eframe::App for ChatApp {
         if self.state == AppState::InCall {
             if let Some(setup) = self.call_setup.take() {
                 self.update_video_frames(ctx, &setup);
+                self.call_setup = Some(setup);
             }
         }
         
@@ -140,6 +140,7 @@ impl eframe::App for ChatApp {
                 AppState::UserList => self.show_user_list_screen(ui),
                 AppState::IncomingCall => self.show_incoming_call_screen(ui),
                 AppState::InCall => self.show_call_screen(ui),
+                AppState::Waiting => self.show_waiting_for_call_screen(ui),
             }
         });
     }
@@ -207,34 +208,19 @@ impl ChatApp {
     }
     
     fn handle_login(&mut self) {
-        match call_logic::login(&self.server_ip, &self.server_port, &self.username, &self.password) {
+         match call_logic::login(&self.server_ip, self.server_port, &self.username, &self.password) {
             Ok((peer, user_id)) => {
-            let peer_arc = Arc::new(Mutex::new(peer));
-            let (call_tx, call_rx) = mpsc::channel();
-            let peer_clone = Arc::clone(&peer_arc);  // Clonar el Arc (barato)
-            
-            thread::spawn(move || {
-                loop {
-                    let result = {
-                        let mut peer_lock = peer_clone.lock().unwrap();
-                        call_logic::wait_for_incoming_call(&mut *peer_lock)
-                    };
-                    
-                    match result {
-                        Ok((caller_id, caller_name)) => {
-                            let _ = call_tx.send((caller_id, caller_name));
-                            break;
-                        }
-                        Err(_) => {
-                            thread::sleep(Duration::from_secs(1));
-                        }
-                    }
-                }
-            });
-            
-            self.peer = Some(peer_arc);
-            self.incoming_call_receiver = Some(call_rx);
-        }
+                println!("[UI] Login exitoso: user_id={}", user_id);
+                
+                let peer_arc = Arc::new(Mutex::new(peer));
+                
+                println!("Llega a los self");
+                self.peer = Some(peer_arc);
+                self.user_id = Some(user_id);               // ✅ Importante
+                self.state = AppState::UserList;            // ✅ Importante - cambiar estado
+                self.error_message = None;                  // ✅ Importante - limpiar error
+                self.refresh_users();                       // ✅ Importante - cargar usuarios
+            }
             Err(e) => {
                 self.error_message = Some(format!("Error: {:?}", e));
             }
@@ -265,12 +251,16 @@ impl ChatApp {
             ui.horizontal(|ui| {
                 ui.heading("Usuarios Conectados");
                 ui.add_space(20.0);
-                if ui.button("🔄 Refrescar").clicked() {
+                if ui.button("Refrescar").clicked() {
                     self.refresh_users();
                 }
                 ui.add_space(20.0);
-                if ui.button("🚪 Cerrar Sesión").clicked() {
+                if ui.button("Cerrar Sesion").clicked() {
                     self.logout();
+                }
+                ui.add_space(20.0);
+                if ui.button("Esperar Llamada").clicked() {
+                    self.start_waiting_for_calls();
                 }
             });
             
@@ -324,14 +314,39 @@ impl ChatApp {
         }
     }
     
-    fn check_incoming_calls(&mut self) {
-        if let Some(peer) = &mut self.peer {
-            // Intentar recibir llamada sin bloquear
-            // Nota: Necesitarás agregar una función non-blocking en logic.rs
-            // Por ahora, esto debería ejecutarse en un thread separado
+    fn start_waiting_for_calls(&mut self) {
+        if let Some(peer) = &self.peer {
+            println!("[UI] Iniciando espera de llamadas...");
+            
+            let (call_tx, call_rx) = mpsc::channel();
+            let peer_clone = Arc::clone(peer);
+            
+            thread::spawn(move || {
+                println!("[WAIT-CALL] Thread iniciado, esperando llamada...");
+                
+                let result = {
+                    let mut peer_lock = peer_clone.lock().unwrap();
+                    call_logic::wait_for_incoming_call(&mut *peer_lock)
+                };
+                
+                match result {
+                    Ok((caller_id, caller_name)) => {
+                        println!("[WAIT-CALL] ✅ Llamada recibida de {}", caller_name);
+                        let _ = call_tx.send((caller_id, caller_name));
+                    }
+                    Err(e) => {
+                        eprintln!("[WAIT-CALL] ❌ Error: {:?}", e);
+                    }
+                }
+                
+                println!("[WAIT-CALL] Thread terminado");
+            });
+            
+            self.incoming_call_receiver = Some(call_rx);
+            self.state = AppState::Waiting;
         }
     }
-    
+        
     fn initiate_call(&mut self, callee_id: u64) {
         if let Some(peer) = &self.peer {
             println!("[UI] Iniciando llamada a user_id={}", callee_id);
@@ -363,7 +378,33 @@ impl ChatApp {
     // ========================================================================
     // PANTALLA DE LLAMADA ENTRANTE
     // ========================================================================
-    
+
+    fn show_waiting_for_call_screen(&mut self, ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(100.0);
+            
+            ui.heading("Esperando Llamada");
+            ui.add_space(30.0);
+            
+            ui.spinner();
+            ui.add_space(20.0);
+            ui.label("Esperando que alguien te llame...");
+            
+            ui.add_space(40.0);
+            
+            if ui.button("Cancelar").clicked() {
+                self.cancel_waiting();
+            }
+        });
+    }
+
+    fn cancel_waiting(&mut self) {
+        println!("[UI] Cancelando espera de llamadas");
+        // Limpiar receiver (esto mata el channel y el thread terminará)
+        self.incoming_call_receiver = None;
+        self.state = AppState::UserList;
+    }
+        
     fn show_incoming_call_screen(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             ui.add_space(100.0);
@@ -393,6 +434,8 @@ impl ChatApp {
     
     fn accept_incoming_call(&mut self) {
         if let (Some(peer), Some(caller_id)) = (&self.peer, self.incoming_caller_id) {
+            println!("[UI] Aceptando llamada de ID: {}", caller_id);
+            
             let (tx, rx) = mpsc::channel();
             let peer_clone = Arc::clone(peer);
             
@@ -405,12 +448,18 @@ impl ChatApp {
             self.call_setup_receiver = Some(rx);
             self.state = AppState::InCall;
         }
-    }
-    
-    fn reject_incoming_call(&mut self) {
-        // TODO: Enviar rechazo al servidor
+        
+        // ✅ Limpiar datos de llamada entrante
         self.incoming_caller_id = None;
         self.incoming_caller_name = None;
+        self.incoming_call_receiver = None;
+    }
+        
+    fn reject_incoming_call(&mut self) {
+        println!("[UI] Rechazando llamada");
+        self.incoming_caller_id = None;
+        self.incoming_caller_name = None;
+        self.incoming_call_receiver = None;
         self.state = AppState::UserList;
     }
     
@@ -512,28 +561,43 @@ impl ChatApp {
     }
     
     fn end_call(&mut self) {
-        println!("[UI] Finalizando llamada...");
+        println!("[UI] 1. Finalizando llamada...");
         
         // Señalar shutdown
         if let Some(setup) = &self.call_setup {
+            println!("[UI] 2. Señalando shutdown...");
             if let Ok(mut lock) = setup.shutdown.write() {
                 *lock = true;
+                println!("[UI] 3. Shutdown señalado");
             }
         }
         
-        // Hangup en el peer
-        if let Some(peer) = &self.peer {
-            let mut peer_lock = peer.lock().unwrap(); 
-            let _ = call_logic::hangup(&mut *peer_lock);
-        }
-        
+        println!("[UI] 4. Limpiando estado...");
         // Limpiar estado
         self.call_setup = None;
         self.remote_texture = None;
         self.local_texture = None;
+        
+        println!("[UI] 5. Cambiando a UserList...");
         self.state = AppState::UserList;
         
-        // Esperar un poco para que los threads terminen
-        thread::sleep(Duration::from_millis(500));
+        println!("[UI] 6. Intentando hangup en thread...");
+        // Hangup en thread separado
+        if let Some(peer) = &self.peer {
+            let peer_clone = Arc::clone(peer);
+            
+            thread::spawn(move || {
+                println!("[HANGUP-THREAD] 1. Thread iniciado");
+                if let Ok(mut peer_lock) = peer_clone.lock() {
+                    println!("[HANGUP-THREAD] 2. Lock adquirido");
+                    let _ = call_logic::hangup(&mut *peer_lock);
+                    println!("[HANGUP-THREAD] 3. Hangup completado");
+                } else {
+                    println!("[HANGUP-THREAD] ❌ No pudo adquirir lock");
+                }
+            });
+        }
+        
+        println!("[UI] 7. end_call completado");
     }
 }

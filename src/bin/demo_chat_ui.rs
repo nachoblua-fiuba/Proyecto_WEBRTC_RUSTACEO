@@ -1,4 +1,4 @@
-// use roomrtc::ui::ChatApp;
+use roomrtc::ui::ChatApp;
 
 fn main() -> Result<(), eframe::Error> {
     let options = eframe::NativeOptions {
@@ -8,10 +8,10 @@ fn main() -> Result<(), eframe::Error> {
         ..Default::default()
     };
 
-    // eframe::run_native(
-    //     "Chat Rustáceo",
-    //     options,
-    //     Box::new(|_cc| Ok(Box::new(ChatApp::default()))),
-    // )
+    let _ = eframe::run_native(
+        "Chat Rustáceo",
+        options,
+        Box::new(|_cc| Ok(Box::new(ChatApp::default()))),
+    );
     Ok(())
 }

@@ -25,7 +25,8 @@ pub struct Peer {
 impl Peer {
     /// Crea un nuevo Peer conectándose al servidor
     pub fn connect(server_ip: &str, server_port: u16, username: &str) -> Result<Self, PeerError> {
-        let auth_client = TlsAuthClient::connect(server_ip, server_port, "src/certificates/root-ca.pem")?;
+        let mut auth_client = TlsAuthClient::connect(server_ip, server_port, "src/certificates/root-ca.pem")?;
+        let _ = auth_client.set_non_blocking()?;
         let identity = Identity::new(username, username, None, None);
         
         Ok(Peer {

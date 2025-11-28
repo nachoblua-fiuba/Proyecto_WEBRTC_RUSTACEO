@@ -50,6 +50,17 @@ impl TlsAuthClient {
         Ok(Self { stream: buffered_stream })
     }
 
+    pub fn set_non_blocking(&mut self) -> Result<(), PeerError> {
+        self.stream
+            .get_mut()     
+            .sock          
+            .set_nonblocking(true)
+            .map_err(|e| PeerError::SignalingError(e.to_string()))?;
+            
+        Ok(())
+    }
+
+
     /// Envía un Message y espera una respuesta (una línea).
     pub fn send_and_receive(&mut self, msg: &Message) -> Result<Message, PeerError> {
         println!("LLEGUE A SEND AND RECEIVE");

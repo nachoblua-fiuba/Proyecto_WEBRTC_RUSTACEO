@@ -289,9 +289,13 @@ impl Peer {
 
     /// Finaliza la llamada
     pub fn hangup(&mut self) -> Result<(), PeerError> {
+        println!("Entro hangup");
         if let Some(user_id) = self.user_id {
+            println!("Entro if");
             let msg = build_bye_message(user_id);
+            println!("Paso build");
             let _response = self.send_and_receive(&msg)?;
+            println!("Paso SyR");
         }
         
         self.local_sdp = None;

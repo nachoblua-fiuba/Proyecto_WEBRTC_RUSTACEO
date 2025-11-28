@@ -235,7 +235,7 @@ fn setup_pipelines(
     
     // ===== CANALES DE VIDEO =====
     let (remote_frame_tx, remote_frame_rx) = mpsc::sync_channel(30);
-    let (_local_frame_tx, local_frame_rx) = mpsc::sync_channel(30);
+    let (local_frame_tx, local_frame_rx) = mpsc::sync_channel(30);
     
     // ===== INICIAR THREADS =====
     
@@ -245,7 +245,7 @@ fn setup_pipelines(
         let rtcp_send = rtcp_transport.clone();
         
         thread::spawn(move || {
-            if let Err(e) = sender_pipeline.start(rtp_send, rtcp_send, None) {
+            if let Err(e) = sender_pipeline.start(rtp_send, rtcp_send, Some(local_frame_tx)) {
                 eprintln!("[SENDER-THREAD] Error: {:?}", e);
             }
         });

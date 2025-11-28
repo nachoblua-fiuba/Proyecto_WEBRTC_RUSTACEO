@@ -302,27 +302,36 @@ impl ChatApp {
     }
     
     fn refresh_users(&mut self) {
-        if let Some(peer) = &self.peer {
+    if let Some(peer) = &self.peer {
+        let event_opt = {
             let mut peer_lock = peer.lock().unwrap();
             let _ = call_logic::get_users(&mut peer_lock);
-            if let Ok(Some(event)) = peer_lock.get_event_user_call() {
-                match event {
-                    ProcessedEvent::Users(u) => {
-                        let users_vec = u.into_iter()
-                            .map(|(id, (name, status))| UserInfo { id, name, status })
-                            .collect::<Vec<UserInfo>>();
+            peer_lock.get_event_user_call()
+        }; 
 
-                        self.users = users_vec;
-                    }
-                    ProcessedEvent::Call(id, username) => {
-                        //self.handle_incoming_call(id, username);
-                    }
+        if let Ok(Some(event)) = event_opt {
+            match event {
+                ProcessedEvent::Users(u) => {
+                    let users_vec = u.into_iter()
+                        .map(|(id, (name, status))| UserInfo { id, name, status })
+                        .collect::<Vec<UserInfo>>();
+
+                    self.users = users_vec;
+                }
+                ProcessedEvent::Call(id, username) => {
+                    self.handle_incoming_call(id, username);
                 }
             }
         }
     }
+}
 
-
+    fn handle_incoming_call(&mut self, caller_id: u64, username: String) {
+        self.incoming_caller_id = Some(caller_id);
+        self.incoming_caller_name = Some(username);
+        self.state = AppState::IncomingCall;
+    }
+    
     
     fn start_waiting_for_calls(&mut self) {
         if let Some(peer) = &self.peer {

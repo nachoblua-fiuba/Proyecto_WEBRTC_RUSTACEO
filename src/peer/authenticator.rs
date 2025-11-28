@@ -128,7 +128,7 @@ impl TlsAuthClient {
             ))
     }
 
-    pub fn get_event(&mut self) -> Result<Option<Message>, PeerError> {
+    pub fn get_event(&mut self) -> Result<Option<ProcessedEvent>, PeerError>  {
         let mut line = String::new();
 
         match self.stream.read_line(&mut line) {
@@ -137,8 +137,8 @@ impl TlsAuthClient {
             }
             Ok(_) => {
                 let msg = Message::new(&line)?;
-                self.process_event(&msg)?;
-                return Ok(Some(msg));
+                let event = self.process_event(&msg)?;
+                return Ok(Some(event));
             }
             Err(ref e) if e.kind() == ErrorKind::WouldBlock => {
                 return Ok(None);

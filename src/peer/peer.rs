@@ -10,6 +10,7 @@ use crate::ice_stun::ice_transport::IceTransport;
 use crate::protocol::message::Message;
 use crate::protocol::senders::{build_call_message, build_reply_message, build_answer_message, build_bye_message, build_users_message};
 use std::collections::HashMap;
+use crate::peer::authenticator::ProcessedEvent;
 
 /// Peer que maneja videollamadas P2P con autenticación
 pub struct Peer {
@@ -25,8 +26,7 @@ pub struct Peer {
 impl Peer {
     /// Crea un nuevo Peer conectándose al servidor
     pub fn connect(server_ip: &str, server_port: u16, username: &str) -> Result<Self, PeerError> {
-        let mut auth_client = TlsAuthClient::connect(server_ip, server_port, "src/certificates/root-ca.pem")?;
-        let _ = auth_client.set_non_blocking()?;
+        let auth_client = TlsAuthClient::connect(server_ip, server_port, "src/certificates/root-ca.pem")?;
         let identity = Identity::new(username, username, None, None);
         
         Ok(Peer {
@@ -96,8 +96,8 @@ impl Peer {
         Ok(users)
     }
 
-    pub fn get_event_user_call(&mut self) {
-        let _ = self.auth_client.get_event();
+    pub fn get_event_user_call(&mut self) -> Result<Option<ProcessedEvent>, PeerError> {
+        self.auth_client.get_event()
     }
 
     /// Inicia una videollamada como controlling peer (firma similar a la anterior)

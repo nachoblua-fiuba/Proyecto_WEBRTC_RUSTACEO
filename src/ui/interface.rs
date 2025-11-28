@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::sync::mpsc::TryRecvError;
 use std::thread;
 use std::time::{Duration, Instant};
+use crate::peer::authenticator::ProcessedEvent;
 
 // ============================================================================
 // ESTADOS DE LA APLICACIÓN
@@ -128,7 +129,6 @@ impl eframe::App for ChatApp {
         // Refrescar lista de usuarios periódicamente
         if self.last_user_refresh.elapsed() > Duration::from_secs(2) {
             self.refresh_users();
-            self.get_event();
             self.last_user_refresh = Instant::now();
         }
         
@@ -223,6 +223,7 @@ impl ChatApp {
                 self.error_message = None;
                 self.refresh_users();
             }
+            
             Err(e) => {
                 self.error_message = Some(format!("Error: {:?}", e));
             }
@@ -304,15 +305,24 @@ impl ChatApp {
         if let Some(peer) = &self.peer {
             let mut peer_lock = peer.lock().unwrap();
             let _ = call_logic::get_users(&mut peer_lock);
+            if let Ok(Some(event)) = peer_lock.get_event_user_call() {
+                match event {
+                    ProcessedEvent::Users(u) => {
+                        let users_vec = u.into_iter()
+                            .map(|(id, (name, status))| UserInfo { id, name, status })
+                            .collect::<Vec<UserInfo>>();
+
+                        self.users = users_vec;
+                    }
+                    ProcessedEvent::Call(id, username) => {
+                        //self.handle_incoming_call(id, username);
+                    }
+                }
+            }
         }
     }
 
-    fn get_event(&mut self) {
-        if let Some(peer) = &self.peer {
-            let mut peer_lock = peer.lock().unwrap();
-            peer_lock.get_event_user_call();
-        }
-    }
+
     
     fn start_waiting_for_calls(&mut self) {
         if let Some(peer) = &self.peer {

@@ -103,6 +103,7 @@ pub fn send_to_target(
     msg: Message,
     msg_type: &str,
 ) -> Result<(), Message> {
+    println!("========================Mensaje utils: {:?}==================================", msg);
     let state_r = state
         .read()
         .map_err(|_| build_base_ack(msg_type, "error", "Failed to acquire read lock"))?;

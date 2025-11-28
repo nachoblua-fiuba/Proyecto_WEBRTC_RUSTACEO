@@ -243,13 +243,14 @@ impl TlsAuthClient {
     }
 
     pub fn receive_event(&mut self) -> Result<Message, PeerError> {
+
         let mut line = String::new();
         self.stream
             .read_line(&mut line)
             .map_err(|e| PeerError::ConnectionError(
                 format!("Error leyendo evento TLS: {e}")
             ))?;
-
+        print!("Mensaje {:?}", line);
         if line.is_empty() {
             return Err(PeerError::ConnectionError("Conexión TLS cerrada".into()));
         }

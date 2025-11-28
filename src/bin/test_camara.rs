@@ -154,7 +154,7 @@ fn run_caller() {
 fn caller_flow() -> Result<(), String> {
     // 1. Conectar y autenticar
     println!("1. Conectando como Alice...");
-    let mut alice = Peer::connect("192.168.1.38", 9000, "alice")
+    let mut alice = Peer::connect("192.168.1.48", 9000, "alice")
         .map_err(|e| format!("Error conectando: {}", e))?;
 
     println!("2. Intentando registro...");
@@ -333,14 +333,11 @@ fn caller_flow() -> Result<(), String> {
                 break;
             }
         }
-        
-        thread::sleep(Duration::from_millis(33));
-        
-        if start.elapsed().as_secs() > 60 {
-            println!("\n   ⏱️  Test de 60 segundos completado");
-            println!("   📊 Total frames recibidos: {}", frame_count);
-            break;
-        }
+        // if start.elapsed().as_secs() > 60 {
+        //     println!("\n   ⏱️  Test de 60 segundos completado");
+        //     println!("   📊 Total frames recibidos: {}", frame_count);
+        //     break;
+        // }
     }
 
     // 9. Detener monitor
@@ -374,7 +371,7 @@ fn run_callee() {
 fn callee_flow() -> Result<(), String> {
     // 1. Conectar y autenticar
     println!("1. Conectando como Bob...");
-    let mut bob = Peer::connect("192.168.1.38", 9000, "bob")
+    let mut bob = Peer::connect("192.168.1.48", 9000, "bob")
         .map_err(|e| format!("Error conectando: {}", e))?;
     let _ = bob.register("bob", "pass456");
     let bob_id = bob.login("bob", "pass456")

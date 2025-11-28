@@ -59,7 +59,7 @@ impl Default for ChatApp {
     fn default() -> Self {
         Self {
             state: AppState::Login,
-            server_ip: "192.168.1.48".to_string(),
+            server_ip: "192.168.1.50".to_string(),
             server_port: 9000,
             username: "Mateo".to_string(),//String::new(),
             password: "1234".to_string(),//String::new(),
@@ -535,6 +535,7 @@ impl ChatApp {
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
+                    should_disconnect = true;
                     break;
                 }
             }
@@ -551,6 +552,11 @@ impl ChatApp {
                     );
                 }
             }
+        }
+        
+        if should_disconnect {
+            println!("[UI] Conexión perdida");
+            self.end_call();
         }
     }
     

@@ -263,7 +263,9 @@ impl Peer {
     /// Espera una llamada entrante
     pub fn wait_for_incoming_call(&mut self) -> Result<(u64, String), PeerError> {
         loop {
+            println!("Entro");
             let event = self.receive_event()?;
+            println!("Paso el evento");
             
             if event.get_type() != "event" {
                 continue;

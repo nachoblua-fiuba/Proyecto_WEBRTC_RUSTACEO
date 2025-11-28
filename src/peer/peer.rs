@@ -95,6 +95,10 @@ impl Peer {
         Ok(users)
     }
 
+    pub fn get_event_user_call(&mut self) {
+        let _ = self.auth_client.get_event();
+    }
+
     /// Inicia una videollamada como controlling peer (firma similar a la anterior)
     pub fn start_videocall(&mut self, target_id: u64) -> Result<IceAgent, PeerError> {
         let user_id = self.user_id.ok_or_else(|| 

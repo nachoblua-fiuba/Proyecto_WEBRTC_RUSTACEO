@@ -57,17 +57,9 @@ pub fn register(
 }
 
 /// Obtener lista de usuarios
-pub fn get_users(peer: &mut Peer) -> Result<Vec<UserInfo>, PeerError> {
-    let info = peer.get_users()?;
-    let users: Vec<UserInfo> = info
-        .into_iter()
-        .map(|(id, (name, status))| UserInfo {
-            id,
-            name,
-            status,
-        })
-        .collect();
-    Ok(users)
+pub fn get_users(peer: &mut Peer) -> Result<(), PeerError> {
+    let _info = peer.get_users()?;
+    Ok(())
 }
 
 /// Iniciar llamada (caller)
@@ -145,7 +137,6 @@ fn split_rtp_rtcp(
         match t.component() {
             Component::RTP => rtp_transport = Some(t),
             Component::RTCP => rtcp_transport = Some(t),
-            _ => {}
         }
     }
     

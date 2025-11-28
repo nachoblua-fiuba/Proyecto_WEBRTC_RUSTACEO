@@ -1,5 +1,6 @@
 use crate::ice_stun::errors::IceError;
 use crate::sdp::ErrorSDP;
+use crate::protocol::errors::ProtocolError;
 
 #[derive(Debug)]
 pub enum PeerError {
@@ -49,5 +50,20 @@ impl From<ErrorSDP> for PeerError {
 impl From<IceError> for PeerError {
     fn from(e: IceError) -> Self {
         PeerError::IceError(e)
+    }
+}
+
+impl From<ProtocolError> for PeerError {
+    fn from(e: ProtocolError) -> Self {
+        PeerError::SignalingError(e.to_string())
+    }
+}
+
+impl From<std::io::ErrorKind> for PeerError {
+    fn from(kind: std::io::ErrorKind) -> Self {
+        match kind {
+            std::io::ErrorKind::WouldBlock => PeerError::NoDataAvailable,
+            _ => PeerError::ConnectionError(format!("IO error: {:?}", kind)),
+        }
     }
 }

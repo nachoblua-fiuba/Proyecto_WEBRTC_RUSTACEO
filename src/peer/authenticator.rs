@@ -6,7 +6,13 @@ use crate::peer::tls_config;
 use std::sync::Arc;
 use rustls::{ClientConnection, StreamOwned};
 use std::net::TcpStream;
+use std::io::ErrorKind;
+use std::collections::HashMap;
 
+pub enum ProcessedEvent {
+    Users(HashMap<u64, (String, String)>),
+    Call(u64, String),
+}
 pub struct TlsAuthClient {
     stream: BufReader<StreamOwned<ClientConnection, TcpStream>>,
 }
@@ -109,6 +115,97 @@ impl TlsAuthClient {
             .map_err(|e| PeerError::SignalingError(
                 format!("Error parseando evento: {e}")
             ))
+    }
+
+    pub fn get_event(&mut self) -> Result<Option<Message>, PeerError> {
+        let mut line = String::new();
+
+        match self.stream.read_line(&mut line) {
+            Ok(0) => {
+                return Err(PeerError::ConnectionError("closed".into()));
+            }
+            Ok(_) => {
+                let msg = Message::new(&line)?;
+                self.process_event(&msg)?;
+                return Ok(Some(msg));
+            }
+            Err(ref e) if e.kind() == ErrorKind::WouldBlock => {
+                return Ok(None);
+            }
+            Err(e) => {
+                return Err(PeerError::ConnectionError(format!("read error: {}", e)));
+            }
+        }
+    }
+
+    pub fn process_users(response: &Message) -> Result<HashMap<u64, (String, String)>, PeerError> {
+        let response_type = response.get_type();
+
+        if response_type != "users" && response_type != "ack" {
+            return Err(PeerError::SignalingError(
+                format!(
+                    "Respuesta inesperada del servidor en users: tipo='{}', contenido='{}'",
+                    response_type,
+                    response.encode()
+                )
+            ));
+        }
+        let mut users = HashMap::new();
+        for (key, value) in response.get_payload() {
+            if key == "command" || key == "status" || key == "reason" {
+                continue;
+            }
+            if let Ok(uid) = key.parse::<u64>() {
+                let parts: Vec<&str> = value.split(':').collect();
+                if parts.len() == 2 {
+                    users.insert(uid, (parts[0].to_string(), parts[1].to_string()));
+                }
+            }
+        }
+
+        Ok(users)
+    }
+
+    pub fn process_call(event: &Message) -> Result<(u64, String), PeerError> {
+        let command = event.get("command");
+        if command != Some(&"call".to_string()) {
+            return Err(PeerError::SignalingError(
+                "Evento recibido no es un 'call'".into(),
+            ));
+        }
+        let caller_id = event
+            .get("id")
+            .ok_or_else(|| PeerError::SignalingError("Call sin id".into()))?
+            .parse::<u64>()
+            .map_err(|_| PeerError::SignalingError("ID inválido".into()))?;
+        let username = event
+            .get("username")
+            .ok_or_else(|| PeerError::SignalingError("Call sin username".into()))?
+            .clone();
+        Ok((caller_id, username))
+    }
+
+    pub fn process_event(&mut self, msg: &Message) -> Result<ProcessedEvent, PeerError> {
+        match msg.get_type().as_str() {
+            "users" | "ack" => {
+                let users = Self::process_users(msg)?;
+                Ok(ProcessedEvent::Users(users))
+            }
+            "event" => {
+                // Si no es un call, devolvemos error
+                if msg.get("command") != Some(&"call".to_string()) {
+                    return Err(PeerError::SignalingError(
+                        "Evento 'event' desconocido (no es 'call')".into(),
+                    ));
+                }
+
+                let (caller_id, username) = Self::process_call(msg)?;
+                Ok(ProcessedEvent::Call(caller_id, username))
+            }
+            other => Err(PeerError::SignalingError(
+                format!("Tipo de mensaje inesperado en process_event: '{}'", other),
+            )),
+        }
     }
 
     pub fn register(&mut self, username: &str, password: &str) -> Result<(), PeerError> {

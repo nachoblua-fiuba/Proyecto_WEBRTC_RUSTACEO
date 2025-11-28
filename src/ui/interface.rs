@@ -128,6 +128,7 @@ impl eframe::App for ChatApp {
         // Refrescar lista de usuarios periódicamente
         if self.last_user_refresh.elapsed() > Duration::from_secs(2) {
             self.refresh_users();
+            self.get_event();
             self.last_user_refresh = Instant::now();
         }
         
@@ -144,6 +145,7 @@ impl eframe::App for ChatApp {
             }
         });
     }
+
 }
 
 impl ChatApp {
@@ -301,17 +303,14 @@ impl ChatApp {
     fn refresh_users(&mut self) {
         if let Some(peer) = &self.peer {
             let mut peer_lock = peer.lock().unwrap();
-            match call_logic::get_users(&mut peer_lock) {
-                Ok(users) => {
-                    // Filtrar el usuario actual
-                    self.users = users.into_iter()
-                        .filter(|u| Some(u.id) != self.user_id)
-                        .collect();
-                }
-                Err(e) => {
-                    eprintln!("[UI] Error obteniendo usuarios: {:?}", e);
-                }
-            }
+            let _ = call_logic::get_users(&mut peer_lock);
+        }
+    }
+
+    fn get_event(&mut self) {
+        if let Some(peer) = &self.peer {
+            let mut peer_lock = peer.lock().unwrap();
+            peer_lock.get_event_user_call();
         }
     }
     

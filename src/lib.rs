@@ -17,3 +17,4 @@ pub mod signaling_server;
 pub mod ui;
 pub mod user_storage;
 pub mod dtls;
+pub mod logger;

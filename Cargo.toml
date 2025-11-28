@@ -18,5 +18,5 @@ openssl = "0.10.75"
 rustls = "0.21"
 rustls-pemfile = "1.0"
 webpki = "0.22"
-
+lazy_static = "1.4"
 udp-dtls = "0.1.0"

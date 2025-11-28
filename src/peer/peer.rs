@@ -52,7 +52,17 @@ impl Peer {
     }
 
     /// Obtiene la lista de usuarios conectados
-    pub fn get_users(&mut self) -> Result<HashMap<u64, (String, String)>, PeerError> {
+    pub fn get_users(&mut self) -> Result<(), PeerError> {
+        let user_id = self.user_id.ok_or_else(|| 
+            PeerError::SignalingError("No hay sesión iniciada".into())
+        )?;
+
+        let msg = build_users_message(user_id);
+        let _ = self.send_message(&msg)?;
+        Ok(())
+    }
+
+    pub fn get_event(&mut self) -> Result<HashMap<u64, (String, String)>, PeerError> {
         let user_id = self.user_id.ok_or_else(|| 
             PeerError::SignalingError("No hay sesión iniciada".into())
         )?;
@@ -263,10 +273,7 @@ impl Peer {
     /// Espera una llamada entrante
     pub fn wait_for_incoming_call(&mut self) -> Result<(u64, String), PeerError> {
         loop {
-            println!("Entro");
             let event = self.receive_event()?;
-            println!("Paso el evento");
-            
             if event.get_type() != "event" {
                 continue;
             }

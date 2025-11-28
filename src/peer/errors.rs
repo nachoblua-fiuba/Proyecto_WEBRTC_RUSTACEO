@@ -21,6 +21,8 @@ pub enum PeerError {
     TransportNotConnected,
 
     IceError(IceError),
+
+    NoDataAvailable
 }
 
 impl std::fmt::Display for PeerError {
@@ -33,6 +35,7 @@ impl std::fmt::Display for PeerError {
             PeerError::GeneralError(msg) => write!(f, "GeneralError: {msg}"),
             PeerError::TransportNotConnected => writeln!(f, "Error: Transport not connected"),
             PeerError::IceError(err) => write!(f, "{err}"),
+            PeerError::NoDataAvailable => writeln!(f, "Error: No Data Available")
         }
     }
 }

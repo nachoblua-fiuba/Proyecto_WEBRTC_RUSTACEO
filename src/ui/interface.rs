@@ -126,7 +126,7 @@ impl eframe::App for ChatApp {
         }
         
         // Refrescar lista de usuarios periódicamente
-        if self.state == AppState::UserList && self.last_user_refresh.elapsed() > Duration::from_secs(2) {
+        if self.last_user_refresh.elapsed() > Duration::from_secs(2) {
             self.refresh_users();
             self.last_user_refresh = Instant::now();
         }
@@ -216,10 +216,10 @@ impl ChatApp {
                 
                 println!("Llega a los self");
                 self.peer = Some(peer_arc);
-                self.user_id = Some(user_id);               // ✅ Importante
-                self.state = AppState::UserList;            // ✅ Importante - cambiar estado
-                self.error_message = None;                  // ✅ Importante - limpiar error
-                self.refresh_users();                       // ✅ Importante - cargar usuarios
+                self.user_id = Some(user_id);
+                self.state = AppState::UserList;
+                self.error_message = None;
+                self.refresh_users();
             }
             Err(e) => {
                 self.error_message = Some(format!("Error: {:?}", e));
@@ -284,7 +284,8 @@ impl ChatApp {
                                 });
                                 
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.button("📞 Llamar").clicked() {
+                                    let enabled = user.status == "connected";
+                                    if ui.add_enabled(enabled, egui::Button::new("📞 Llamar")).clicked() {
                                         self.initiate_call(user.id);
                                     }
                                 });

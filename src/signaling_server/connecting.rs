@@ -1,15 +1,15 @@
-use std::io::{BufReader, BufWriter};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, RwLock};
 use std::thread;
-use std::io::{BufRead};
 use crate::signaling_server::client_handler::{
     receive_message,
     validate_message_type,
     send_response_to_client,
     should_exit_loop, extract_user_id,
-    cleanup_client, cleanup_user_on_disconnect,
+    cleanup_user_on_disconnect,
+    receive_message_login,
 };
+
 use crate::signaling_server::errors::ServerError;
 use crate::signaling_server::server_state::ServerState;
 use crate::signaling_server::event_c::Event;
@@ -19,18 +19,27 @@ use std::sync::mpsc::Receiver;
 use std::sync::mpsc;
 use std::sync::mpsc::Sender;
 use crate::protocol::responses::build_ack;
+use rustls::{ServerConfig, ServerConnection};
+use crate::signaling_server::tls_stream::TlsStream;
 
-/// Loop que escucha el canal rx y envía cada mensaje al cliente.
-pub fn client_writer_loop(mut writer: BufWriter<TcpStream>, rx: Receiver<Message>) {
-    for msg in rx {
-        if let Err(_e) = send_response_to_client(&mut writer, &msg) {
-            break;
+fn receive_channel(stream: &mut TlsStream, rx: &Receiver<Message>) {
+    loop {
+        match rx.try_recv() {
+            Ok(msg) => {
+                if let Err(e) = send_response_to_client(stream, &msg) {
+                    eprintln!("❌ [WRITER] Error enviando: {}", e);
+                    break;
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => break,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
         }
     }
 }
 
 pub fn accept_loop(
     state: Arc<RwLock<ServerState>>,
+    tls_config: Arc<ServerConfig>,
 ) -> Result<(), ServerError> {
     let listener = TcpListener::bind("0.0.0.0:9000")
         .map_err(ServerError::TcpBindError)?;
@@ -38,15 +47,18 @@ pub fn accept_loop(
         match stream {
             Ok(socket) => {
                 let state_clone = Arc::clone(&state);
+                let tls_config_clone = Arc::clone(&tls_config);
                 thread::spawn(move || {
-                    if let Err(e) = handle_client(socket, state_clone) {
+                    if let Err(e) = handle_client(socket, state_clone, tls_config_clone) {
                         eprintln!("Error en cliente: {}", e);
                     }
                 });
+                println!("Hasta aca llegue 4");
             }
             Err(e) => return Err(ServerError::TcpAcceptError(e)),
         }
     }
+    println!("Hasta aca llegue 104");
 
     Ok(())
 }
@@ -54,64 +66,78 @@ pub fn accept_loop(
 pub fn handle_client(
     socket: TcpStream,
     state: Arc<RwLock<ServerState>>,
+    tls_config: Arc<ServerConfig>,
 ) -> Result<(), ServerError> {
+    let tls_conn = ServerConnection::new(Arc::clone(&tls_config))?;
+    let mut tls_stream = TlsStream::new(tls_conn, socket);
+
     let (tx, rx) = mpsc::channel::<Message>();
     let client_tx = Arc::new(tx);
-    let reader_socket = socket.try_clone()?;
-    let mut reader = BufReader::new(reader_socket);
-    let writer = BufWriter::new(socket);
-    let writer_thread = thread::spawn(move || client_writer_loop(writer, rx));
 
-    let user_id = match login_register_loop(&mut reader, &client_tx, &state) {
+    let user_id = match login_register_loop(&mut tls_stream, &client_tx, &state) {
         Some(id) => id,
         None => {
-            cleanup_client(Arc::clone(&client_tx), writer_thread);
             return Ok(());
         }
     };
-    message_loop(&mut reader, &client_tx, &state, user_id);
-    cleanup_client(client_tx, writer_thread);
+    message_loop(&mut tls_stream, &client_tx, &state, user_id, &rx);
     Ok(())
 }
 
-pub fn login_register_loop<R: BufRead>(
-    reader: &mut R,
+
+pub fn login_register_loop(
+    stream: &mut TlsStream,
     resp_tx: &Arc<Sender<Message>>,
     state: &Arc<RwLock<ServerState>>,
 ) -> Option<u64> {
     loop {
-        let msg = match receive_message(reader, resp_tx) {
+        println!("Hasta aca llegue 7");
+        let msg = match receive_message_login(stream) {
             Some(m) => m,
-            None => return None,        
+            None => return None,
         };
-        if !validate_message_type(resp_tx, &msg) {
+        println!("Hasta aca llegue 8");
+        if !validate_message_type(stream, &msg) {
             continue;
         }
         let event = Event::new_from_login_phase(msg, Arc::clone(resp_tx));
+        println!("Hasta aca llegue 10");
         let response = event.execute_login_or_register(state);
+        println!("Hasta aca llegue 11");
         let should_exit = should_exit_loop(event.message(), &response);
-        if resp_tx.send(response.clone()).is_err() {
-            return None;                 
+        println!("Hasta aca llegue 12");
+        if let Err(e) = send_response_to_client(stream, &response) {
+            eprintln!("❌ [WRITER] Error enviando: {}", e);
+            return None;
         }
         if should_exit {
             return extract_user_id(&response);
         }
+        println!("Hasta aca llegue 9");
     }
 }
 
 /// Loop principal de mensajes luego del login.
-pub fn message_loop<R: BufRead>(
-    reader: &mut R,
+pub fn message_loop(
+    stream: &mut TlsStream,
     resp_tx: &Arc<Sender<Message>>,
     state: &Arc<RwLock<ServerState>>,
     client_id: u64,
+    rx: &Receiver<Message>, 
 ) {
+    let _ = stream.set_nonblocking();
+    let mut line_buffer = String::new();
     loop {
-        let msg = match receive_message(reader, resp_tx) {
+        let msg_opt = receive_message(stream, resp_tx, &mut line_buffer);
+        let msg = match msg_opt {
             Some(m) => m,
             None => {
-                cleanup_user_on_disconnect(client_id, state);
-                return;
+                if stream.is_closed() {
+                    cleanup_user_on_disconnect(client_id, state);
+                    return;
+                }
+                receive_channel(stream, &rx);
+                continue;
             }
         };
         let msg_client_id = match msg.get_client_id() {
@@ -128,5 +154,6 @@ pub fn message_loop<R: BufRead>(
         let event = Event::new_from_client_message(msg, client_id, Arc::clone(resp_tx));
         let response = event.execute(state);
         let _ = resp_tx.send(response);
+        receive_channel(stream, &rx);
     }
 }

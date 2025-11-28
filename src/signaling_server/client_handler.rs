@@ -1,39 +1,80 @@
 use crate::protocol::message::Message;
 use crate::protocol::responses::build_ack;
 use crate::signaling_server::server_state::ServerState;
-use std::io::{BufRead, Write};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, RwLock, mpsc};
 use std::thread;
+use crate::signaling_server::tls_stream::TlsStream;
 
-pub fn receive_message<R: BufRead>(
-    reader: &mut R,
-    resp_tx: &Arc<Sender<Message>>,
+pub fn receive_message(
+    stream: &mut TlsStream,
+    resp_tx: &Sender<Message>,
+    line_buffer: &mut String,
+) -> Option<Message> {
+    let chunk = match stream.try_read_message() {
+        Ok(Some(s)) => s,
+        Ok(None) => {
+            return None;
+        }
+        Err(e) => {
+            if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                println!("⚠️ Cliente cerró conexión (EOF)");
+                return None;
+            }
+            println!("❌ Error leyendo TLS: {}", e);
+            let _ = resp_tx.send(build_ack("error", &format!("Failed to read: {e}")));
+            return None;
+        }
+    };
+    line_buffer.push_str(&chunk);
+    if let Some(pos) = line_buffer.find('\n') {
+        let line = line_buffer[..=pos].to_string();
+        line_buffer.drain(..=pos);
+        println!("✓ Línea completa recibida: {:?}", line.trim());
+        match Message::new(line.trim()) {
+            Ok(msg) => return Some(msg),
+            Err(_) => {
+                let _ = resp_tx.send(build_ack("error", "Malformed message"));
+                return None;
+            }
+        }
+    }
+    None
+}
+
+pub fn receive_message_login(
+    stream: &mut TlsStream,
 ) -> Option<Message> {
     let mut line = String::new();
-    match reader.read_line(&mut line) {
-        Ok(0) => return None,
+    match stream.read_line(&mut line) {
+        Ok(0) => {
+            return None;
+        }
         Ok(_) => {}
         Err(_) => {
-            let _ = resp_tx.send(build_ack("error", "Failed to read from socket"));
+            let _ = send_response_to_client(stream, &build_ack("error", "Failed to read from socket"));
             return None;
         }
     }
     match Message::new(&line) {
         Ok(msg) => Some(msg),
         Err(_) => {
-            let _ = resp_tx.send(build_ack("error", "Malformed message"));
+            let _ = send_response_to_client(stream, &build_ack("error", "Malformed message"));
             None
         }
     }
 }
-
 /// Valida si el mensaje es de tipo login o register
-pub fn validate_message_type(resp_tx: &Arc<Sender<Message>>, msg: &Message) -> bool {
+pub fn validate_message_type(
+    tls_stream: &mut TlsStream,
+    msg: &Message,
+) -> bool {
     let msg_type = msg.get_type();
-
     if msg_type != "login" && msg_type != "register" {
-        let _ = resp_tx.send(build_ack("error", "Expected login or register message"));
+        let _ = send_response_to_client(
+            tls_stream,
+            &build_ack("error", "Expected login or register message"),
+        );
         false
     } else {
         true
@@ -46,10 +87,15 @@ pub fn receive_response(resp_rx: &mpsc::Receiver<Message>) -> Option<Message> {
 }
 
 /// Envía la respuesta al cliente
-pub fn send_response_to_client<W: Write>(writer: &mut W, msg: &Message) -> std::io::Result<()> {
-    let encoded = msg.encode() + "\n";
-    writer.write_all(encoded.as_bytes())?;
-    writer.flush()
+pub fn send_response_to_client(
+    tls_stream: &mut TlsStream,
+    msg: &Message,
+) -> std::io::Result<()> {
+    let encoded = msg.encode();
+    println!("→ [SEND] Enviando: {}", encoded);
+    tls_stream.write_all((encoded + "\n").as_bytes())?;
+    println!("✓ [SEND] Datos enviados y flusheados");
+    Ok(())
 }
 
 /// Decide si se debe salir del loop
@@ -66,6 +112,7 @@ pub fn extract_user_id(response: &Message) -> Option<u64> {
 
 pub fn cleanup_client(client_tx: Arc<Sender<Message>>, writer_thread: thread::JoinHandle<()>) {
     drop(client_tx);
+    println!("Hasta aca llegue 100");
     writer_thread.join().ok();
 }
 
@@ -75,27 +122,13 @@ pub fn cleanup_user_on_disconnect(client_id: u64, state: &Arc<RwLock<ServerState
         st.remove_connection(client_id);
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::BufWriter;
     use std::sync::mpsc;
 
     fn make_message(raw: &str) -> Message {
         Message::new(raw).unwrap()
-    }
-
-    #[test]
-    fn test_send_response_to_client() {
-        let msg = make_message("login|status=ok");
-        let mut buffer = Vec::new();
-        {
-            let mut writer = BufWriter::new(&mut buffer);
-            send_response_to_client(&mut writer, &msg).unwrap();
-        }
-        let output = String::from_utf8(buffer).unwrap();
-        assert!(output.contains("login|status=ok"));
     }
 
     #[test]

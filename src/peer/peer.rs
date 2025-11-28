@@ -1,7 +1,7 @@
 use crate::peer::errors::PeerError;
 use crate::peer::identity::Identity;
 use crate::peer::peer_state::PeerState;
-use crate::peer::authenticator::AuthClient;
+use crate::peer::authenticator::TlsAuthClient;
 use crate::peer::utils::{complete_ice_connection_with_sdp, create_ice_agent, generate_offer_with_identity};
 use crate::sdp::ssrc::Ssrc;
 use crate::sdp::SessionDescription;
@@ -15,7 +15,7 @@ use std::collections::HashMap;
 pub struct Peer {
     identity: Identity,
     state: PeerState,
-    auth_client: AuthClient,
+    auth_client: TlsAuthClient,
     user_id: Option<u64>,
     local_sdp: Option<SessionDescription>,
     remote_sdp: Option<SessionDescription>,
@@ -25,7 +25,7 @@ pub struct Peer {
 impl Peer {
     /// Crea un nuevo Peer conectándose al servidor
     pub fn connect(server_ip: &str, server_port: u16, username: &str) -> Result<Self, PeerError> {
-        let auth_client = AuthClient::connect(server_ip, server_port)?;
+        let auth_client = TlsAuthClient::connect(server_ip, server_port, "src/certificates/root-ca.pem")?;
         let identity = Identity::new(username, username, None, None);
         
         Ok(Peer {

@@ -5,5 +5,6 @@ pub mod peer_state;
 pub mod signaling;
 pub mod transport;
 pub mod utils;
+pub mod tls_config;
 
 pub mod authenticator;

@@ -77,6 +77,16 @@ impl TlsAuthClient {
         Ok(())
     }
 
+    pub fn set_blocking(&mut self) -> Result<(), PeerError> {
+        self.stream
+            .get_mut()     
+            .sock          
+            .set_nonblocking(false)
+            .map_err(|e| PeerError::SignalingError(e.to_string()))?;
+            
+        Ok(())
+    }
+
     /// Envía un Message y espera una respuesta
     pub fn send_and_receive(&mut self, msg: &Message) -> Result<Message, PeerError> {
         println!("LLEGUE A SEND AND RECEIVE");
@@ -139,20 +149,27 @@ impl TlsAuthClient {
 
     pub fn receive_event(&mut self) -> Result<Message, PeerError> {
         let mut line = String::new();
-        self.stream
-            .read_line(&mut line)
-            .map_err(|e| PeerError::ConnectionError(
-                format!("Error leyendo evento TLS: {e}")
-            ))?;
-
-        if line.is_empty() {
-            return Err(PeerError::ConnectionError("Conexión TLS cerrada".into()));
+        
+        match self.stream.read_line(&mut line) {
+            Ok(0) => {
+                Err(PeerError::ConnectionError("Conexión TLS cerrada".into()))
+            }
+            Ok(_) => {
+                Message::new(&line)
+                    .map_err(|e| PeerError::SignalingError(
+                        format!("Error parseando evento: {e}")
+                    ))
+            }
+            Err(ref e) if e.kind() == ErrorKind::WouldBlock => {
+                // ✅ NUEVO: Retornar error específico para WouldBlock
+                Err(PeerError::ConnectionError("WouldBlock".into()))
+            }
+            Err(e) => {
+                Err(PeerError::ConnectionError(
+                    format!("Error leyendo evento TLS: {e}")
+                ))
+            }
         }
-
-        Message::new(&line)
-            .map_err(|e| PeerError::SignalingError(
-                format!("Error parseando evento: {e}")
-            ))
     }
 
     pub fn get_event(&mut self) -> Result<Option<ProcessedEvent>, PeerError>  {

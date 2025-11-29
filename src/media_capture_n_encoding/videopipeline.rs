@@ -453,11 +453,11 @@ impl BidirectionalMediaPipeline {
                     }
                 }
                 Err(ref e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
-                    println!("[BIDIR-RECEIVING] Socket WouldBlock or TimedOut");
-                    if let Ok(mut lock) = shutdown_lock.write() {
-                        *lock = true;
-                    }
-                    break Ok(());
+                    // println!("[BIDIR-RECEIVING] Socket WouldBlock or TimedOut");
+                    // if let Ok(mut lock) = shutdown_lock.write() {
+                    //     *lock = true;
+                    // }
+                    // break Ok(());
                 }
                 Err(_) => continue,
             }

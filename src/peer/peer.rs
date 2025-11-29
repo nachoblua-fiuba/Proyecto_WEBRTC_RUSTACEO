@@ -10,6 +10,7 @@ use crate::ice_stun::ice_transport::IceTransport;
 use crate::protocol::message::Message;
 use crate::protocol::senders::{build_call_message, build_reply_message, build_answer_message, build_bye_message, build_users_message};
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 use crate::peer::authenticator::ProcessedEvent;
 use crate::logger::logger::SimpleLogger;
 
@@ -166,7 +167,45 @@ impl Peer {
         self.logger.debug("Esperando reply");
 
         // Esperar evento "reply" con el SDP offer del target
-        let event = self.receive_event()?;
+        // ✅ NUEVO: Configurar timeout de 30 segundos
+        let timeout = Duration::from_secs(60);
+        let start_time = Instant::now();
+
+        // ✅ NUEVO: Poner el socket en modo no bloqueante
+        self.auth_client.set_non_blocking()?;
+
+        // Esperar evento "reply" con el SDP offer del target
+        let event = loop {
+            // ✅ Verificar si se excedió el timeout
+            if start_time.elapsed() > timeout {
+                println!("Time out esperando respuesta");
+                return Err(PeerError::SignalingError(
+                    "Timeout esperando respuesta del peer remoto".into()
+                ));
+            }
+
+            // ✅ Intentar recibir evento sin bloquear
+            match self.try_receive_event() {
+                Ok(Some(msg)) => {
+                    // Verificar si es el evento reply que esperamos
+                    if msg.get_type() == "event" && msg.get("command") == Some(&"reply".to_string()) {
+                        break msg;
+                    }
+                    // Si no es reply, ignorar y seguir esperando
+                    println!("[PEER] Ignorando mensaje mientras espero reply: {:?}", msg.get_type());
+                    continue;
+                }
+                Ok(None) => {
+                    continue;
+                }
+                Err(e) => {
+                    self.auth_client.set_blocking()?;
+                    return Err(e);
+                }
+            }
+        };
+
+        self.auth_client.set_blocking()?;
         
         if event.get_type() != "event" {
             return Err(PeerError::SignalingError(
@@ -235,6 +274,16 @@ impl Peer {
         
         self.logger.info("Llamada establecida");
         Ok(Some(transports))
+    }
+
+    fn try_receive_event(&mut self) -> Result<Option<Message>, PeerError> {
+        // Como ya pusimos el socket en modo no bloqueante, receive_event
+        // retornará WouldBlock si no hay datos
+        match self.auth_client.receive_event() {
+            Ok(msg) => Ok(Some(msg)),
+            Err(PeerError::ConnectionError(ref msg)) if msg.contains("WouldBlock") => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// Se une a una llamada existente (como controlled peer)

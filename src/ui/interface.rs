@@ -423,7 +423,6 @@ impl ChatApp {
             });
             
             self.call_setup_receiver = Some(rx);
-            self.state = AppState::InCall;
         }
         
         // ✅ Limpiar datos de llamada entrante

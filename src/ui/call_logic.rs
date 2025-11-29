@@ -3,6 +3,7 @@ use crate::media_capture_n_encoding::videopipeline::BidirectionalMediaPipeline;
 use crate::media_capture_n_encoding::framergb8::FrameRgb8;
 use crate::peer::errors::PeerError;
 use crate::peer::peer::Peer;
+use crate::rtp::rtcp::RtcpStats;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, RwLock};
 use std::thread;
@@ -19,6 +20,7 @@ pub struct CallSetup {
     pub remote_frame_rx: Receiver<FrameRgb8>,
     pub local_frame_rx: Receiver<FrameRgb8>,
     pub shutdown: Arc<RwLock<bool>>,
+    pub stat_rx: Option<Receiver<RtcpStats>>,
 }
 
 /// Conectar y hacer login
@@ -212,13 +214,14 @@ fn setup_pipelines(
     // Canales para recibir frames del pipeline
     let (local_frame_tx, local_frame_rx) = mpsc::sync_channel(30);
     let (remote_frame_tx, remote_frame_rx) = mpsc::sync_channel(30);
+    let (stat_tx, stat_rx) = mpsc::channel::<RtcpStats>();
     
     // Crear pipeline bidireccional
     let mut pipeline = BidirectionalMediaPipeline::new(
         ssrc_sender,
         ssrc_receiver,
         Arc::clone(&shutdown),
-        None, // stats_sender opcional
+        Some(stat_tx),
     );
     
     // Exportar claves SRTP desde DTLS
@@ -252,5 +255,6 @@ fn setup_pipelines(
         remote_frame_rx,
         local_frame_rx,
         shutdown,
+        stat_rx: Some(stat_rx),
     })
 }

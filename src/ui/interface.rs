@@ -6,10 +6,7 @@ use std::sync::mpsc::TryRecvError;
 use std::thread;
 use std::time::{Duration, Instant};
 use crate::peer::authenticator::ProcessedEvent;
-
-// ============================================================================
-// ESTADOS DE LA APLICACIÓN
-// ============================================================================
+use crate::rtp::rtcp::RtcpStats;
 
 #[derive(Default, PartialEq)]
 enum AppState {
@@ -19,10 +16,6 @@ enum AppState {
     IncomingCall,
     InCall,
 }
-
-// ============================================================================
-// APLICACIÓN PRINCIPAL
-// ============================================================================
 
 pub struct ChatApp {
     // Estado actual
@@ -53,6 +46,8 @@ pub struct ChatApp {
     call_setup: Option<CallSetup>,
     remote_texture: Option<egui::TextureHandle>,
     local_texture: Option<egui::TextureHandle>,
+
+    latest_stats: Option<RtcpStats>,
 }
 
 impl Default for ChatApp {
@@ -76,6 +71,7 @@ impl Default for ChatApp {
             call_setup: None,
             remote_texture: None,
             local_texture: None,
+            latest_stats: None,
         }
     }
 }
@@ -166,10 +162,7 @@ impl eframe::App for ChatApp {
 }
 
 impl ChatApp {
-    // ========================================================================
-    // PANTALLA DE LOGIN/REGISTER
-    // ========================================================================
-    
+
     fn show_login_screen(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             ui.add_space(80.0);
@@ -259,10 +252,6 @@ impl ChatApp {
             }
         }
     }
-    
-    // ========================================================================
-    // PANTALLA DE LISTA DE USUARIOS
-    // ========================================================================
     
     fn show_user_list_screen(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
@@ -456,18 +445,57 @@ impl ChatApp {
         self.state = AppState::UserList;
     }
     
-    // ========================================================================
-    // PANTALLA DE LLAMADA
-    // ========================================================================
-    
+    fn show_stats_panel(&self, ui: &mut egui::Ui) {
+        if let Some(ref stats) = self.latest_stats {
+            egui::Frame::group(ui.style())
+                .fill(egui::Color32::from_rgb(30, 30, 40))
+                .show(ui, |ui| {
+                    ui.set_width(300.0);
+                    ui.horizontal(|ui| {
+                        // Columna de envío
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new("Sent").strong());
+                            ui.label(format!("Packets: {}", stats.packets_sent));
+                            ui.label(format!("Bytes: {:.2} MB", 
+                                stats.octets_sent as f64 / 1_048_576.0));
+                        });
+                        
+                        ui.separator();
+                        
+                        // Columna de recepción
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new("Recieved").strong());
+                            ui.label(format!("Packets: {}", stats.packets_received));
+                            ui.label(format!("Bytes: {:.2} MB", 
+                                (stats.packets_received * 1400) as f64 / 1_048_576.0));
+                        });
+                        
+                        ui.separator();
+                        
+                        // Columna de calidad
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new("Quality").strong());
+                            ui.label(format!("Lost: {}", stats.packets_lost));
+                            ui.label(format!("Jitter: {:.2} ms", stats.jitter_ms));
+                            if let Some(rtt) = stats.rtt_ms {
+                                ui.label(format!("RTT: {:.1} ms", rtt));
+                            }
+                        });
+                    });
+                });
+        }
+    }
+
     fn show_call_screen(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             ui.heading("En llamada");
             ui.add_space(10.0);
             
+            self.show_stats_panel(ui);
+
             // Video remoto (grande)
             ui.group(|ui| {
-                ui.set_max_size(egui::vec2(750.0, 500.0));
+                ui.set_max_size(egui::vec2(750.0, 400.0));
                 if let Some(texture) = &self.remote_texture {
                     ui.add(
                         egui::Image::new(texture)
@@ -501,7 +529,7 @@ impl ChatApp {
                 }
             });
             
-            ui.add_space(20.0);
+            ui.add_space(10.0);
             
             if ui.button("🔴 Colgar").clicked() {
                 self.end_call();
@@ -512,6 +540,18 @@ impl ChatApp {
     fn update_video_frames(&mut self, ctx: &egui::Context, setup: &CallSetup) {
         // Actualizar video remoto
         let mut should_disconnect = false;
+
+         if let Some(ref stat_rx) = setup.stat_rx {
+            while let Ok(stats) = stat_rx.try_recv() {
+                println!("[UI] 📊 Stats recibidas: sent={}, recv={}, lost={}, jitter={:.2}ms", 
+                stats.packets_sent, 
+                stats.packets_received, 
+                stats.packets_lost, 
+                stats.jitter_ms
+            );
+                self.latest_stats = Some(stats);
+            }
+        }
         
         loop {
             match setup.remote_frame_rx.try_recv() {
@@ -570,6 +610,7 @@ impl ChatApp {
         self.call_setup = None;
         self.remote_texture = None;
         self.local_texture = None;
+        self.latest_stats = None;
         
         println!("[UI] 5. Cambiando a UserList...");
         self.state = AppState::UserList;

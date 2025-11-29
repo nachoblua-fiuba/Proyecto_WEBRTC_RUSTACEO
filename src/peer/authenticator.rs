@@ -8,46 +8,63 @@ use rustls::{ClientConnection, StreamOwned};
 use std::net::TcpStream;
 use std::io::ErrorKind;
 use std::collections::HashMap;
+use crate::logger::logger::SimpleLogger;
 
 pub enum ProcessedEvent {
     Users(HashMap<u64, (String, String)>),
     Call(u64, String),
 }
+
 pub struct TlsAuthClient {
     stream: BufReader<StreamOwned<ClientConnection, TcpStream>>,
+    logger: SimpleLogger,
 }
 
 impl TlsAuthClient {
     /// Conecta al servidor de signaling con TLS
     pub fn connect(ip: &str, port: u16, ca_cert_path: &str) -> Result<Self, PeerError> {
+        let logger = SimpleLogger::new("TlsAuthClient", "auth.log");
         let addr = format!("{ip}:{port}");
+        logger.info(&format!("Conectando a {}", addr));
         
         // Conectar TCP
         let stream = TcpStream::connect(&addr)
-            .map_err(|e| PeerError::ConnectionError(
-                format!("No se pudo conectar al servidor de signaling en {addr}: {e}")
-            ))?;
+            .map_err(|e| {
+                logger.error(&format!("Error conectando: {}", e));
+                PeerError::ConnectionError(
+                    format!("No se pudo conectar al servidor de signaling en {addr}: {e}")
+                )
+            })?;
 
         // Cargar configuración TLS
         let tls_config = tls_config::load_tls_config(ca_cert_path)
-            .map_err(|e| PeerError::ConnectionError(
-                format!("Error cargando configuración TLS: {e}")
-            ))?;
+            .map_err(|e| {
+                logger.error(&format!("Error cargando TLS: {}", e));
+                PeerError::ConnectionError(
+                    format!("Error cargando configuración TLS: {e}")
+                )
+            })?;
 
         // Crear conexión TLS
-        let server_name = rustls::ServerName::try_from("localhost")  // Hardcodeado temporalmente
-            .map_err(|_| PeerError::ConnectionError("Invalid server name".into()))?;
+        let server_name = rustls::ServerName::try_from("localhost")
+            .map_err(|_| {
+                logger.error("Nombre de servidor inválido");
+                PeerError::ConnectionError("Invalid server name".into())
+            })?;
 
         let tls_conn = ClientConnection::new(Arc::clone(&tls_config), server_name)
-            .map_err(|e| PeerError::ConnectionError(
-                format!("Error creando conexión TLS: {e}")
-            ))?;
+            .map_err(|e| {
+                logger.error(&format!("Error en conexión TLS: {}", e));
+                PeerError::ConnectionError(
+                    format!("Error creando conexión TLS: {e}")
+                )
+            })?;
 
-        // Crear stream TLS (el handshake se completa automáticamente en la primera I/O)
+        // Crear stream TLS
         let tls_stream = StreamOwned::new(tls_conn, stream);
         let buffered_stream = BufReader::new(tls_stream);
-
-        Ok(Self { stream: buffered_stream })
+        logger.info("Conexión TLS establecida");
+        Ok(Self { stream: buffered_stream, logger })
     }
 
     pub fn set_non_blocking(&mut self) -> Result<(), PeerError> {
@@ -60,36 +77,46 @@ impl TlsAuthClient {
         Ok(())
     }
 
-
-    /// Envía un Message y espera una respuesta (una línea).
+    /// Envía un Message y espera una respuesta
     pub fn send_and_receive(&mut self, msg: &Message) -> Result<Message, PeerError> {
         println!("LLEGUE A SEND AND RECEIVE");
         let encoded = msg.encode() + "\n";
-        println!("1 {}", encoded);
+        
         self.stream.get_mut()
             .write_all(encoded.as_bytes())
-            .map_err(|e| PeerError::ConnectionError(
-                format!("Error enviando datos TLS: {e}")
-            ))?;
-        println!("2");
+            .map_err(|e| {
+                self.logger.error(&format!("Error enviando: {}", e));
+                PeerError::ConnectionError(
+                    format!("Error enviando datos TLS: {e}")
+                )
+            })?;
         self.stream.get_mut()
             .flush()
-            .map_err(|e| PeerError::ConnectionError(
-                format!("Error haciendo flush TLS: {e}")
-            ))?;
-        println!("3");
-        // Leer respuesta usando el BufReader persistente
+            .map_err(|e| {
+                self.logger.error(&format!("Error en flush: {}", e));
+                PeerError::ConnectionError(
+                    format!("Error haciendo flush TLS: {e}")
+                )
+            })?;
+        
+        // Leer respuesta
         let mut line = String::new();
         self.stream
             .read_line(&mut line)
-            .map_err(|e| PeerError::ConnectionError(
-                format!("Error leyendo respuesta TLS: {e}")
-            ))?;
-            println!("4");
+            .map_err(|e| {
+                self.logger.error(&format!("Error leyendo respuesta: {}", e));
+                PeerError::ConnectionError(
+                    format!("Error leyendo respuesta TLS: {e}")
+                )
+            })?;
+        
         Message::new(&line)
-            .map_err(|e| PeerError::SignalingError(
-                format!("Error parseando mensaje: {e}")
-            ))
+            .map_err(|e| {
+                self.logger.error(&format!("Error parseando mensaje: {}", e));
+                PeerError::SignalingError(
+                    format!("Error parseando mensaje: {e}")
+                )
+            })
     }
 
     pub fn send_message(&mut self, msg: &Message) -> Result<(), PeerError> {
@@ -203,7 +230,6 @@ impl TlsAuthClient {
                 Ok(ProcessedEvent::Users(users))
             }
             "event" => {
-                // Si no es un call, devolvemos error
                 if msg.get("command") != Some(&"call".to_string()) {
                     return Err(PeerError::SignalingError(
                         "Evento 'event' desconocido (no es 'call')".into(),
@@ -220,6 +246,7 @@ impl TlsAuthClient {
     }
 
     pub fn register(&mut self, username: &str, password: &str) -> Result<(), PeerError> {
+        self.logger.info(&format!("Registrando: {}", username));
         let msg = build_register_login_message(username, password, "register");
         println!("Paso Build");
         let response = self.send_and_receive(&msg)?;
@@ -232,22 +259,29 @@ impl TlsAuthClient {
         }
 
         match response.get("status") {
-            Some(status) if status == "ok" => Ok(()),
+            Some(status) if status == "ok" => {
+                self.logger.info("Registro exitoso");
+                Ok(())
+            }
             Some(status) => {
                 let reason = response.get("reason").cloned().unwrap_or_default();
+                self.logger.error(&format!("Registro fallido: {}", reason));
                 Err(PeerError::SignalingError(format!(
                     "Register {}: {}",
                     status, reason
                 )))
             }
-            None => Err(PeerError::SignalingError(
-                "Register sin campo status".into(),
-            )),
+            None => {
+                self.logger.error("Register sin status");
+                Err(PeerError::SignalingError(
+                    "Register sin campo status".into(),
+                ))
+            }
         }
-        
     }
 
     pub fn login(&mut self, username: &str, password: &str) -> Result<u64, PeerError> {
+        self.logger.info(&format!("Login: {}", username));
         let msg = build_register_login_message(username, password, "login");
         let response = self.send_and_receive(&msg)?;
 
@@ -263,6 +297,7 @@ impl TlsAuthClient {
 
         if status != "ok" {
             let reason = response.get("reason").cloned().unwrap_or_default();
+            self.logger.error(&format!("Login fallido: {}", reason));
             return Err(PeerError::SignalingError(format!(
                 "Login {}: {}",
                 status, reason
@@ -279,6 +314,7 @@ impl TlsAuthClient {
                 "ID de usuario inválido en respuesta de login".into(),
             ))?;
 
+        self.logger.info(&format!("Login exitoso, ID: {}", id));
         Ok(id)
     }
 }

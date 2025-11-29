@@ -48,6 +48,8 @@ pub struct ChatApp {
     local_texture: Option<egui::TextureHandle>,
 
     latest_stats: Option<RtcpStats>,
+    call_recieved_time: Option<Instant>,
+
 }
 
 impl Default for ChatApp {
@@ -72,12 +74,29 @@ impl Default for ChatApp {
             remote_texture: None,
             local_texture: None,
             latest_stats: None,
+            call_recieved_time: None,
         }
     }
 }
 
 impl eframe::App for ChatApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+
+        if let Some(init_time) = self.call_recieved_time {
+            println!("Contador: {:?}", init_time.elapsed());
+            if init_time.elapsed() > Duration::from_secs(18){
+                println!("Se acabo el tiempo");
+                if let (Some(peer), Some(caller_id)) = (&self.peer, self.incoming_caller_id) {
+                    let mut peer_lock = peer.lock().unwrap();
+                    let _result = call_logic::reject_call(&mut *peer_lock, caller_id);
+                }
+                self.incoming_caller_id = None;
+                self.incoming_caller_name = None;
+                self.incoming_call_receiver = None;
+                self.call_recieved_time = None;
+                self.state = AppState::UserList;
+            }
+        }
         // ✅ Primero chequear los channels (nuevo código que falta)
         if let Some(receiver) = &self.call_setup_receiver {
             match receiver.try_recv() {
@@ -350,6 +369,8 @@ impl ChatApp {
 }
 
     fn handle_incoming_call(&mut self, caller_id: u64, username: String) {
+        self.call_recieved_time = Some(Instant::now());
+        println!("Tomo llamada {:?}", self.call_recieved_time);
         self.incoming_caller_id = Some(caller_id);
         self.incoming_caller_name = Some(username);
         self.state = AppState::IncomingCall;
@@ -429,6 +450,7 @@ impl ChatApp {
         self.incoming_caller_id = None;
         self.incoming_caller_name = None;
         self.incoming_call_receiver = None;
+        self.call_recieved_time = None;
     }
         
     fn reject_incoming_call(&mut self) {
@@ -441,6 +463,7 @@ impl ChatApp {
         self.incoming_caller_id = None;
         self.incoming_caller_name = None;
         self.incoming_call_receiver = None;
+        self.call_recieved_time = None;
         self.state = AppState::UserList;
     }
     

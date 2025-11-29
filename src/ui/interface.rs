@@ -271,10 +271,6 @@ impl ChatApp {
             ui.horizontal(|ui| {
                 ui.heading("Usuarios Conectados");
                 ui.add_space(20.0);
-                if ui.button("Refrescar").clicked() {
-                    self.refresh_users();
-                }
-                ui.add_space(20.0);
                 if ui.button("Cerrar Sesion").clicked() {
                     self.logout();
                 }

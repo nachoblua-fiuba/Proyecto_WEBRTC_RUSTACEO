@@ -6,8 +6,8 @@ use crate::media_capture_n_encoding::frameassembly::{FrameAssemblerConfig, RtpFr
 use crate::media_capture_n_encoding::framejitterbuffer::FrameJitterBuffer;
 use crate::rtp::h264rtp_packetizer::H264RtpPacketizer;
 use crate::rtp::rtcp::{Rtcp, RtcpStats, RtcpStatsTracker};
-use crate::rtp::srtp::{SrtpContext, SrtcpContext, SrtpError};
-use crate::ice::IceTransport;
+use crate::rtp::srtp::{SrtpContext, SrtcpContext};
+use crate::ice_stun::IceTransport;
 
 use std::io::ErrorKind;
 use std::sync::{Arc, RwLock, Mutex};

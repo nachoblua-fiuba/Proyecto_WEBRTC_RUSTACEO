@@ -1,5 +1,5 @@
-use crate::ice_stun::{Component, ice_transport::IceTransport};
-use crate::media_capture_n_encoding::videopipeline::{MediaPipelineSender, MediaPipelineReceiver};
+use crate::ice_stun::{Component, IceTransport};
+use crate::media_capture_n_encoding::videopipeline::BidirectionalMediaPipeline;
 use crate::media_capture_n_encoding::framergb8::FrameRgb8;
 use crate::peer::errors::PeerError;
 use crate::peer::peer::Peer;
@@ -202,65 +202,49 @@ fn setup_pipelines(
     ssrc_receiver: u32,
     is_client: bool,
 ) -> Result<CallSetup, String> {
-    println!("[Logic] → Configurando pipelines de video...");
+    println!("[Logic] → Configurando pipeline bidireccional de video...");
     
     // Shutdown lock compartido
     let shutdown = Arc::new(RwLock::new(false));
     
-    // ===== SENDER PIPELINE =====
-    let mut sender_pipeline = MediaPipelineSender::new(
+    // Canales para recibir frames del pipeline
+    let (local_frame_tx, local_frame_rx) = mpsc::sync_channel(30);
+    let (remote_frame_tx, remote_frame_rx) = mpsc::sync_channel(30);
+    
+    // Crear pipeline bidireccional
+    let mut pipeline = BidirectionalMediaPipeline::new(
         ssrc_sender,
         ssrc_receiver,
-        Arc::clone(&shutdown)
+        Arc::clone(&shutdown),
+        None, // stats_sender opcional
     );
     
     // Exportar claves SRTP desde DTLS
     let keying_material = rtp_transport.get_srtp_keying_material()
         .map_err(|e| format!("Error exportando claves SRTP: {}", e))?;
     
-    sender_pipeline.initialize_srtp(&keying_material, is_client)
-        .map_err(|e| format!("Error initializing sender SRTP: {:?}", e))?;
-    
-    // ===== RECEIVER PIPELINE =====
-    let mut receiver_pipeline = MediaPipelineReceiver::new(
-        ssrc_sender,
-        ssrc_receiver,
-        Arc::clone(&shutdown)
-    );
-    
-    receiver_pipeline.initialize_srtp(&keying_material, is_client)
-        .map_err(|e| format!("Error initializing receiver SRTP: {:?}", e))?;
+    pipeline.initialize_srtp(&keying_material, is_client)
+        .map_err(|e| format!("Error initializing SRTP: {:?}", e))?;
     
     println!("[Logic] ✅ SRTP inicializado");
     
-    // ===== CANALES DE VIDEO =====
-    let (remote_frame_tx, remote_frame_rx) = mpsc::sync_channel(30);
-    let (_local_frame_tx, local_frame_rx) = mpsc::sync_channel(30);
+    // Clonar el transport RTP para usar el mismo socket en send y recv
+    let rtp_transport_clone = rtp_transport.clone();
     
-    // ===== INICIAR THREADS =====
+    // Iniciar el pipeline en un thread separado
+    thread::spawn(move || {
+        if let Err(e) = pipeline.start(
+            rtp_transport,        // rtp_send_transport
+            rtp_transport_clone,  // rtp_recv_transport (mismo socket)
+            rtcp_transport,
+            Some(local_frame_tx), // feed_local
+            remote_frame_tx,      // feed_remote
+        ) {
+            eprintln!("[PIPELINE-THREAD] Error: {:?}", e);
+        }
+    });
     
-    // Sender thread
-    {
-        let rtp_send = rtp_transport.clone();
-        let rtcp_send = rtcp_transport.clone();
-        
-        thread::spawn(move || {
-            if let Err(e) = sender_pipeline.start(rtp_send, rtcp_send, None) {
-                eprintln!("[SENDER-THREAD] Error: {:?}", e);
-            }
-        });
-    }
-    
-    // Receiver thread
-    {
-        thread::spawn(move || {
-            if let Err(e) = receiver_pipeline.start(rtp_transport, rtcp_transport, remote_frame_tx) {
-                eprintln!("[RECEIVER-THREAD] Error: {:?}", e);
-            }
-        });
-    }
-    
-    println!("[Logic] ✅ Pipelines iniciados");
+    println!("[Logic] ✅ Pipeline bidireccional iniciado");
     
     Ok(CallSetup {
         remote_frame_rx,

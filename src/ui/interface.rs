@@ -127,7 +127,9 @@ impl eframe::App for ChatApp {
         }
         
         // Refrescar lista de usuarios periódicamente
-        if self.last_user_refresh.elapsed() > Duration::from_secs(2) {
+        if self.state == AppState::UserList 
+            && self.last_user_refresh.elapsed() > Duration::from_secs(2) 
+        {
             self.refresh_users();
             self.last_user_refresh = Instant::now();
         }

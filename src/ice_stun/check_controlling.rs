@@ -10,6 +10,7 @@ use std::net::SocketAddr;
 use std::net::UdpSocket;
 use std::sync::Arc;
 use std::time::Duration;
+use crate::logger::logger::SimpleLogger;   
 
 const MAX_RETRIES: usize = 3;
 const BASE_RTO_MS: u64 = 500;
@@ -142,6 +143,8 @@ pub fn run_controlling(
     remote_ufrag: &str,
     password: &str,
 ) -> Result<Vec<IceTransport>, IceError> {
+    let logger = SimpleLogger::new("ICE_CONTROLLING", "ice.log");
+    logger.info("Iniciando proceso ICE controlling");
     let mut transports = Vec::new();
     let mut component_ids: Vec<u8> = checklists.keys().copied().collect();
     component_ids.sort_unstable();
@@ -154,40 +157,37 @@ pub fn run_controlling(
         }
     }
 
-    // ============================================
-    // DTLS: Inicializar DTLS en cada transport
-    // ============================================
-    println!("[Controlling] Inicializando DTLS en {} transportes...", transports.len());
+    logger.info(&format!("Inicializando DTLS en {} transportes...", transports.len()));
     
     for transport in &mut transports {
         // El peer controlling actúa como CLIENTE DTLS
         if let Err(e) = transport.init_dtls_with_role(true) {
-            eprintln!("[Controlling] Error inicializando DTLS: {}", e);
+            logger.error(&format!("Error inicializando DTLS: {}", e));
             return Err(IceError::UnknownState {
                 state: format!("DTLS init failed: {}", e),
                 context: None,
             });
         }
         
-        println!("[Controlling] DTLS inicializado para componente {:?}", transport.component());
+        logger.info(&format!("DTLS inicializado para componente {:?}", transport.component()));
     }
 
     // Realizar handshake DTLS
-    println!("[Controlling] Realizando handshake DTLS...");
+    logger.info("Realizando handshake DTLS...");
     
     for transport in &mut transports {
         if let Err(e) = transport.connect_dtls() {
-            eprintln!("[Controlling] Error en handshake DTLS: {}", e);
+            logger.error(&format!("Error en handshake DTLS: {}", e));
             return Err(IceError::UnknownState {
                 state: format!("DTLS handshake failed: {}", e),
                 context: None,
             });
         }
         
-        println!("[Controlling] ✓ Handshake DTLS completado para componente {:?}", transport.component());
+        logger.info(&format!("✓ Handshake DTLS completado para componente {:?}", transport.component()));
     }
 
-    println!("[Controlling] ✓ Todos los transportes con DTLS establecido");
+    logger.info("✓ Todos los transportes con DTLS establecido");
     
     Ok(transports)
 }
@@ -351,7 +351,8 @@ fn perform_nomination(
     pair.nominate();
     
     // Crear transport con Arc<UdpSocket>
-    Ok(IceTransport::new(Arc::clone(sock_ref), component, remote))
+    let logger = SimpleLogger::new(&format!("ICE_TRANSPORT_{:?}", component), "ice.log");
+    Ok(IceTransport::new(Arc::clone(sock_ref), component, remote, logger))
 }
 
 fn compute_rto(attempt: usize) -> Duration {

@@ -15,6 +15,7 @@ use crate::ice_stun::pair::CandidatePair;
 use crate::ice_stun::utils::{generate_pwd, generate_ufrag};
 use crate::ice_stun::utils_gatherer::create_host_candidates_from_raw;
 use std::sync::Arc;
+use crate::logger::logger::SimpleLogger;
 
 pub struct IceAgent {
     controlling: bool,
@@ -32,6 +33,12 @@ pub struct IceAgent {
 impl IceAgent {
     /// Crea un nuevo agente ICE vacío (candidatos se agregan luego).
     pub fn new(controlling: bool, components_count: u8) -> Self {
+        let logger = SimpleLogger::new(&format!("ICE_AGENT_{}", 
+            if controlling { "CONTROLLING" } else { "CONTROLLED" }
+        ), "ice.log");
+        logger.info(&format!("Creando agente ICE (controlling: {}, componentes: {})", 
+            controlling, components_count
+        ));
         IceAgent {
             controlling,
             components_count,
@@ -95,6 +102,8 @@ impl IceAgent {
     }
 
     pub fn gather_candidates(&mut self) -> Result<(), IceError> {
+        let logger = SimpleLogger::new("ICE_GATHER", "ice.log");
+        logger.info("Recolectando candidatos ICE");
         let host_raw = gather_host_candidates_from_interfaces()?;
         create_host_candidates_from_raw(host_raw, &mut self.local_candidates)?;
         let stun_server = ("stun.l.google.com", 19302)
@@ -102,6 +111,7 @@ impl IceAgent {
             .next()
             .ok_or(IceError::ParseError("No STUN address resolved".into()))?;
         gather_reflexive_candidates(&mut self.local_candidates, stun_server);
+        logger.info("Candidatos recolectados exitosamente");
         Ok(())
     }
 
@@ -131,6 +141,8 @@ impl IceAgent {
     }
 
     pub fn start_connectivity_checks(&mut self) -> Result<Vec<IceTransport>, IceError> {
+        let logger = SimpleLogger::new("ICE_CHECKS", "ice.log");
+        logger.info("Iniciando verificaciones de conectividad");
         let local_ufrag = self.local_credentials.get_ufrag();
         let local_pwd = self.local_credentials.get_pwd();
         let remote_creds = match &self.remote_credentials {
@@ -149,6 +161,7 @@ impl IceAgent {
             remote_ufrag,
             local_pwd,
         )?;
+        logger.info("Verificaciones de conectividad completadas");
         Ok(transport)
     }
 }

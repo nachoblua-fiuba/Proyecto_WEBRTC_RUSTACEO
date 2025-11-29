@@ -4,22 +4,31 @@ use std::net::SocketAddr;
 use std::net::UdpSocket;
 use std::sync::Arc;
 use crate::dtls::dtls_wrapper::{DtlsTransport, DtlsError, SrtpKeys};
+use crate::logger::logger::SimpleLogger;
 
 pub struct IceTransport {
-    socket: Arc<UdpSocket>,  // Cambiado a Arc<UdpSocket>
+    socket: Arc<UdpSocket>,
     component: Component,
     remote_addr: SocketAddr,
     dtls: Option<DtlsTransport>,
+    logger: SimpleLogger,
 }
 
 impl IceTransport {
-    // Constructor actualizado para recibir Arc<UdpSocket>
-    pub fn new(socket: Arc<UdpSocket>, component: Component, remote_addr: SocketAddr) -> Self {
+    pub fn new(
+        socket: Arc<UdpSocket>, 
+        component: Component, 
+        remote_addr: SocketAddr,
+        logger: SimpleLogger
+    ) -> Self {
+        logger.info(&format!("Creando IceTransport para {:?} -> {}", component, remote_addr));
+        
         Self { 
             socket, 
             component, 
             remote_addr,
             dtls: None,
+            logger,
         }
     }
     
@@ -35,25 +44,33 @@ impl IceTransport {
     
     // Inicializa el transporte DTLS con el rol especificado
     pub fn init_dtls_with_role(&mut self, is_client: bool) -> Result<(), DtlsError> {
-        println!("[IceTransport] Inicializando DTLS para {:?} como {}", 
-            self.component,
+        self.logger.info(&format!("Inicializando DTLS como {}", 
             if is_client { "cliente" } else { "servidor" }
-        );
+        ));
         let socket_clone = self.socket.try_clone()
-            .map_err(|e| DtlsError::HandshakeFailed(format!("Failed to clone socket: {}", e)))?;
+            .map_err(|e| {
+                self.logger.error(&format!("Error clonando socket: {}", e));
+                DtlsError::HandshakeFailed(format!("Failed to clone socket: {}", e))
+            })?;      
         let dtls = DtlsTransport::new(socket_clone, is_client)?;
         self.dtls = Some(dtls);
+        self.logger.info("DTLS inicializado correctamente");
         Ok(())
     }
     
     // Conecta el transporte DTLS al peer remoto
     pub fn connect_dtls(&mut self) -> Result<(), DtlsError> {
         if let Some(dtls) = &mut self.dtls {
-            dtls.connect(self.remote_addr)
+            self.logger.info("Iniciando handshake DTLS...");
+            dtls.connect(self.remote_addr)?;
+            self.logger.info("Handshake DTLS completado");
+            Ok(())
         } else {
+            self.logger.error("DTLS no inicializado");
             Err(DtlsError::HandshakeFailed("DTLS transport not initialized".into()))
         }
     }
+
     
     // Encripta datos usando DTLS
     pub fn encrypt_data(&mut self, data: &[u8]) -> Result<Vec<u8>, DtlsError> {
@@ -77,12 +94,14 @@ impl IceTransport {
         if let Some(dtls) = &self.dtls {
             dtls.export_srtp_keys()
         } else {
+            self.logger.error("DTLS no inicializado para exportar claves");
             Err(DtlsError::CryptoError("DTLS not initialized".into()))
         }
     }
     
     /// Obtiene el material de claves SRTP como array de 60 bytes
     pub fn get_srtp_keying_material(&self) -> Result<[u8; 60], DtlsError> {
+        self.logger.debug("Exportando claves SRTP"); 
         let keys = self.export_srtp_keys()?;
         
         let mut material = [0u8; 60];
@@ -90,7 +109,8 @@ impl IceTransport {
         material[16..32].copy_from_slice(&keys.server_write_key);
         material[32..46].copy_from_slice(&keys.client_write_salt);
         material[46..60].copy_from_slice(&keys.server_write_salt);
-        
+     
+        self.logger.info("Claves SRTP exportadas exitosamente");
         Ok(material)
     }
     
@@ -119,11 +139,14 @@ impl IceTransport {
 
 impl Clone for IceTransport {
     fn clone(&self) -> Self {
+        let logger = SimpleLogger::new(&format!("ICE_CLONE_{:?}", self.component), "ice.log");
+        logger.info("Clonando IceTransport");
         Self {
             socket: Arc::clone(&self.socket),
             component: self.component,
             remote_addr: self.remote_addr,
             dtls: None,
+            logger,
         }
     }
 }

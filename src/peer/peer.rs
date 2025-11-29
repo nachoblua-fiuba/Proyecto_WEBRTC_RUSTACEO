@@ -225,55 +225,75 @@ impl Peer {
         let escaped_sdp = offer_text.replace('\n', "\\n");
         let msg = build_reply_message(caller_id, user_id, &escaped_sdp);
         self.send_message(&msg)?;
-
-        let ack = self.receive_event()?;
-        if ack.get_type() == "ack" {
-            // Verificar que fue exitoso
-            if ack.get("status") != Some(&"ok".to_string()) {
+        
+        // 4. ✅ BUSCAR el ACK de reply (ignorar otros)
+        loop {
+            let ack = self.receive_event()?;
+            println!("[JOIN] Recibido: {}", ack);
+            
+            if ack.get_type() == "ack" {
+                let command = ack.get("command");
+                
+                // Si es el ACK de reply, procesar
+                if command == Some(&"reply".to_string()) {
+                    if ack.get("status") != Some(&"ok".to_string()) {
+                        return Err(PeerError::SignalingError(
+                            format!("Servidor rechazó reply: {:?}", ack.get("reason"))
+                        ));
+                    }
+                    println!("[JOIN] ✅ ACK de reply recibido");
+                    break; // Salir del loop
+                } else {
+                    // Es otro ACK (ej: users), ignorar
+                    println!("[JOIN] ⏭️  Ignorando ACK de {:?}", command);
+                    continue;
+                }
+            } else {
+                // No es ACK, error
                 return Err(PeerError::SignalingError(
-                    format!("Servidor rechazó reply: {:?}", ack.get("reason"))
+                    format!("Esperaba ack, recibido: {}", ack.get_type())
                 ));
             }
-            // ACK exitoso, continuar
-        } else {
-            // Si no es ACK, es raro pero continuamos (tal vez es el evento que esperamos)
-            return Err(PeerError::SignalingError(
-                format!("Esperaba ack después de reply, recibido: {}", ack.get_type())
-            ));
         }
         
-        // 4. Esperar answer del caller
-        let event = self.receive_event()?;
-        
-        if event.get_type() != "event" {
-            return Err(PeerError::SignalingError(
-                format!("Esperaba evento, recibido: {}", event.get_type())
-            ));
+        // 5. ✅ BUSCAR el evento answer (ignorar otros)
+        loop {
+            let event = self.receive_event()?;
+            println!("[JOIN] Recibido evento: {}", event);
+            
+            if event.get_type() != "event" {
+                println!("[JOIN] ⏭️  No es evento, ignorando: {}", event.get_type());
+                continue;
+            }
+
+            let command = event.get("command")
+                .ok_or_else(|| PeerError::SignalingError("Evento sin comando".into()))?;
+
+            if command == "answer" {
+                println!("[JOIN] ✅ Answer recibido");
+                
+                let sdp_text = event.get("sdp")
+                    .ok_or_else(|| PeerError::SignalingError("Answer sin SDP".into()))?;
+                let sdp_unescaped = sdp_text.replace("\\n", "\n");
+                let remote_sdp = SessionDescription::parsear_cadena(&sdp_unescaped)?;
+
+                self.remote_sdp = Some(remote_sdp);
+                break; // Salir del loop
+            } else {
+                // Es otro evento (ej: users, call), ignorar
+                println!("[JOIN] ⏭️  Ignorando evento: {}", command);
+                continue;
+            }
         }
 
-        let command = event.get("command")
-            .ok_or_else(|| PeerError::SignalingError("Evento sin comando".into()))?;
-
-        if command != "answer" {
-            return Err(PeerError::SignalingError(
-                format!("Esperaba answer, recibido: {}", command)
-            ));
-        }
-
-        let sdp_text = event.get("sdp")
-            .ok_or_else(|| PeerError::SignalingError("Reply sin SDP".into()))?;
-        let sdp_unescaped = sdp_text.replace("\\n", "\n");
-        let remote_sdp = SessionDescription::parsear_cadena(&sdp_unescaped)?;
-
-        self.remote_sdp = Some(remote_sdp);
-
-        // Completar conexión ICE
+        // 6. Completar conexión ICE
         let remote_sdp_ref = self.remote_sdp.as_ref()
             .ok_or_else(|| PeerError::SignalingError("No hay SDP remoto para ICE".into()))?;
         let transports = complete_ice_connection_with_sdp(&mut agent, remote_sdp_ref)?;
         
         Ok(transports)
     }
+
 
     /// Espera una llamada entrante
     pub fn wait_for_incoming_call(&mut self) -> Result<(u64, String), PeerError> {

@@ -209,7 +209,10 @@ impl Event {
             None => "",
         };
         match process_answer(state, caller_id, responder_id, sdp, msg_type) {
-            Ok(()) => build_base_ack(msg_type, "ok", ""),
+            Ok(()) => {
+                let resp = build_base_ack(msg_type, "ok", "");
+                resp
+            }
             Err(msg) => {
                 rollback_answer(state, caller_id, responder_id);
                 msg

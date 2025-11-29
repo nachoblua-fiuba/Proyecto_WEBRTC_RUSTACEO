@@ -21,12 +21,14 @@ use std::sync::mpsc::Sender;
 use crate::protocol::responses::build_ack;
 use rustls::{ServerConfig, ServerConnection};
 use crate::signaling_server::tls_stream::TlsStream;
+use crate::logger::logger::SimpleLogger;
 
 fn receive_channel(stream: &mut TlsStream, rx: &Receiver<Message>) {
+    let logger = SimpleLogger::new("CHANNEL_RECEIVER", "server.log");
     loop {
         match rx.try_recv() {
             Ok(msg) => {
-                if let Err(e) = send_response_to_client(stream, &msg) {
+                if let Err(e) = send_response_to_client(stream, &msg, &logger) {
                     eprintln!("❌ [WRITER] Error enviando: {}", e);
                     break;
                 }
@@ -41,25 +43,40 @@ pub fn accept_loop(
     state: Arc<RwLock<ServerState>>,
     tls_config: Arc<ServerConfig>,
 ) -> Result<(), ServerError> {
+    let logger = SimpleLogger::new("ACCEPT_LOOP", "server.log");
     let listener = TcpListener::bind("0.0.0.0:9000")
-        .map_err(ServerError::TcpBindError)?;
+        .map_err(|e| {
+            logger.error(&format!("Error binding TCP: {}", e));
+            ServerError::TcpBindError(e)
+        })?;
+    logger.info("Servidor TLS escuchando en 0.0.0.0:9000");
     for stream in listener.incoming() {
         match stream {
             Ok(socket) => {
+                let peer_addr = match socket.peer_addr() {
+                    Ok(addr) => addr.to_string(),
+                    Err(_) => "unknown".to_string(),
+                };
+                
+                logger.info(&format!("Nueva conexión TLS desde: {}", peer_addr));
+
                 let state_clone = Arc::clone(&state);
                 let tls_config_clone = Arc::clone(&tls_config);
                 thread::spawn(move || {
-                    if let Err(e) = handle_client(socket, state_clone, tls_config_clone) {
-                        eprintln!("Error en cliente: {}", e);
+                    let client_logger = SimpleLogger::new(&format!("CLIENT_{}", peer_addr), "server.log");
+                    if let Err(e) = handle_client(socket, state_clone, tls_config_clone, &client_logger) {
+                        client_logger.error(&format!("Error en cliente: {}", e));
                     }
                 });
-                println!("Hasta aca llegue 4");
+                logger.debug("Hilo cliente creado exitosamente");
             }
-            Err(e) => return Err(ServerError::TcpAcceptError(e)),
+            Err(e) => {
+                logger.error(&format!("Error aceptando conexión: {}", e));
+                return Err(ServerError::TcpAcceptError(e));
+            }
         }
     }
-    println!("Hasta aca llegue 104");
-
+    logger.info("Loop de aceptación finalizado");
     Ok(())
 }
 
@@ -67,20 +84,27 @@ pub fn handle_client(
     socket: TcpStream,
     state: Arc<RwLock<ServerState>>,
     tls_config: Arc<ServerConfig>,
+    logger: &SimpleLogger,
 ) -> Result<(), ServerError> {
+    logger.info("Inicializando conexión TLS...");
     let tls_conn = ServerConnection::new(Arc::clone(&tls_config))?;
     let mut tls_stream = TlsStream::new(tls_conn, socket);
-
+    logger.info("Conexión TLS establecida");
     let (tx, rx) = mpsc::channel::<Message>();
     let client_tx = Arc::new(tx);
-
-    let user_id = match login_register_loop(&mut tls_stream, &client_tx, &state) {
-        Some(id) => id,
+    logger.info("Iniciando proceso de autenticación...");
+    let user_id = match login_register_loop(&mut tls_stream, &client_tx, &state, logger) {
+        Some(id) => {
+            logger.info(&format!("Cliente autenticado exitosamente con ID: {}", id));
+            id
+        }
         None => {
+            logger.warn("Cliente desconectado durante autenticación");
             return Ok(());
         }
     };
-    message_loop(&mut tls_stream, &client_tx, &state, user_id, &rx);
+    message_loop(&mut tls_stream, &client_tx, &state, user_id, &rx, logger);
+    logger.info(&format!("Usuario {} desconectado", user_id));
     Ok(())
 }
 
@@ -89,31 +113,39 @@ pub fn login_register_loop(
     stream: &mut TlsStream,
     resp_tx: &Arc<Sender<Message>>,
     state: &Arc<RwLock<ServerState>>,
+    logger: &SimpleLogger,
 ) -> Option<u64> {
     loop {
-        println!("Hasta aca llegue 7");
-        let msg = match receive_message_login(stream) {
+        logger.debug("Esperando mensaje de login/register...");
+        let msg = match receive_message_login(stream, logger) {
             Some(m) => m,
-            None => return None,
+            None => {
+                logger.debug("Cliente cerró conexión durante login");
+                return None;
+            }
         };
-        println!("Hasta aca llegue 8");
-        if !validate_message_type(stream, &msg) {
+        logger.debug(&format!("Mensaje recibido: {}", msg.get_type()));
+        if !validate_message_type(stream, &msg, logger) {
+            logger.warn("Tipo de mensaje inválido durante login");
             continue;
         }
         let event = Event::new_from_login_phase(msg, Arc::clone(resp_tx));
-        println!("Hasta aca llegue 10");
+        logger.debug("Evento de login creado");
         let response = event.execute_login_or_register(state);
-        println!("Hasta aca llegue 11");
+        logger.debug("Respuesta de login generada");
         let should_exit = should_exit_loop(event.message(), &response);
-        println!("Hasta aca llegue 12");
-        if let Err(e) = send_response_to_client(stream, &response) {
-            eprintln!("❌ [WRITER] Error enviando: {}", e);
+        if let Err(e) = send_response_to_client(stream, &response, logger) {
+            logger.error(&format!("Error enviando respuesta: {}", e));
             return None;
         }
         if should_exit {
-            return extract_user_id(&response);
+            let user_id = extract_user_id(&response);
+            if let Some(id) = user_id {
+                logger.debug(&format!("Login exitoso, ID: {}", id));
+            }
+            return user_id;
         }
-        println!("Hasta aca llegue 9");
+        logger.debug("Continuando loop de login");
     }
 }
 
@@ -123,17 +155,20 @@ pub fn message_loop(
     resp_tx: &Arc<Sender<Message>>,
     state: &Arc<RwLock<ServerState>>,
     client_id: u64,
-    rx: &Receiver<Message>, 
+    rx: &Receiver<Message>,
+    logger: &SimpleLogger,
 ) {
+    logger.info("Configurando stream como no bloqueante");
     let _ = stream.set_nonblocking();
     let mut line_buffer = String::new();
+    logger.info("Iniciando loop principal de mensajes");
     loop {
-        let msg_opt = receive_message(stream, resp_tx, &mut line_buffer);
+        let msg_opt = receive_message(stream, resp_tx, &mut line_buffer, logger);
         let msg = match msg_opt {
             Some(m) => m,
             None => {
                 if stream.is_closed() {
-                    cleanup_user_on_disconnect(client_id, state);
+                    cleanup_user_on_disconnect(client_id, state, logger);
                     return;
                 }
                 receive_channel(stream, &rx);
@@ -148,11 +183,13 @@ pub fn message_loop(
             }
         };
         if msg_client_id != client_id {
+            logger.warn("Client ID mismatch en mensaje");
             let _ = resp_tx.send(build_ack("error", "Client ID mismatch"));
             continue;
         }
         let event = Event::new_from_client_message(msg, client_id, Arc::clone(resp_tx));
         let response = event.execute(state);
+        logger.debug(&format!("Evento ejecutado: {}", event.message().get_type()));
         let _ = resp_tx.send(response);
         receive_channel(stream, &rx);
     }

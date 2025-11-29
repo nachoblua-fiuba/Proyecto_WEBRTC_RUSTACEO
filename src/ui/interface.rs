@@ -18,7 +18,6 @@ enum AppState {
     UserList,
     IncomingCall,
     InCall,
-    Waiting,
 }
 
 // ============================================================================
@@ -143,7 +142,6 @@ impl eframe::App for ChatApp {
                 AppState::UserList => self.show_user_list_screen(ui),
                 AppState::IncomingCall => self.show_incoming_call_screen(ui),
                 AppState::InCall => self.show_call_screen(ui),
-                AppState::Waiting => self.show_waiting_for_call_screen(ui),
             }
         });
     }
@@ -263,10 +261,6 @@ impl ChatApp {
                 if ui.button("Cerrar Sesion").clicked() {
                     self.logout();
                 }
-                ui.add_space(20.0);
-                if ui.button("Esperar Llamada").clicked() {
-                    self.start_waiting_for_calls();
-                }
             });
             
             ui.add_space(20.0);
@@ -314,9 +308,34 @@ impl ChatApp {
         if let Ok(Some(event)) = event_opt {
             match event {
                 ProcessedEvent::Users(u) => {
-                    let users_vec = u.into_iter()
+                    let mut users_vec: Vec<UserInfo> = u.into_iter()
+                        .into_iter()
                         .map(|(id, (name, status))| UserInfo { id, name, status })
-                        .collect::<Vec<UserInfo>>();
+                        .filter(|u| Some(u.id) != self.user_id)  // Filtrar usuario local
+                        .collect();
+                    
+                    users_vec.sort_by(|a, b| {
+                        // Definir prioridad de estados
+                        let priority_a = match a.status.as_str() {
+                            "connected" => 0,
+                            "busy" => 1,
+                            "disconnected" => 2,
+                            _ => 3,
+                        };
+                        
+                        let priority_b = match b.status.as_str() {
+                            "connected" => 0,
+                            "busy" => 1,
+                            "disconnected" => 2,
+                            _ => 3,
+                        };
+                        
+                        // Primero comparar por prioridad de estado
+                        match priority_a.cmp(&priority_b) {
+                            std::cmp::Ordering::Equal => a.id.cmp(&b.id),  // Si mismo estado, ordenar por ID
+                            other => other,
+                        }
+                    });
 
                     self.users = users_vec;
                 }
@@ -332,40 +351,6 @@ impl ChatApp {
         self.incoming_caller_id = Some(caller_id);
         self.incoming_caller_name = Some(username);
         self.state = AppState::IncomingCall;
-    }
-    
-    
-    fn start_waiting_for_calls(&mut self) {
-        if let Some(peer) = &self.peer {
-            println!("[UI] Iniciando espera de llamadas...");
-            
-            let (call_tx, call_rx) = mpsc::channel();
-            let peer_clone = Arc::clone(peer);
-            
-            thread::spawn(move || {
-                println!("[WAIT-CALL] Thread iniciado, esperando llamada...");
-                
-                let result = {
-                    let mut peer_lock = peer_clone.lock().unwrap();
-                    call_logic::wait_for_incoming_call(&mut *peer_lock)
-                };
-                
-                match result {
-                    Ok((caller_id, caller_name)) => {
-                        println!("[WAIT-CALL] ✅ Llamada recibida de {}", caller_name);
-                        let _ = call_tx.send((caller_id, caller_name));
-                    }
-                    Err(e) => {
-                        eprintln!("[WAIT-CALL] ❌ Error: {:?}", e);
-                    }
-                }
-                
-                println!("[WAIT-CALL] Thread terminado");
-            });
-            
-            self.incoming_call_receiver = Some(call_rx);
-            self.state = AppState::Waiting;
-        }
     }
         
     fn initiate_call(&mut self, callee_id: u64) {
@@ -394,36 +379,6 @@ impl ChatApp {
         
         // Reset completo
         *self = Self::default();
-    }
-    
-    // ========================================================================
-    // PANTALLA DE LLAMADA ENTRANTE
-    // ========================================================================
-
-    fn show_waiting_for_call_screen(&mut self, ui: &mut egui::Ui) {
-        ui.vertical_centered(|ui| {
-            ui.add_space(100.0);
-            
-            ui.heading("Esperando Llamada");
-            ui.add_space(30.0);
-            
-            ui.spinner();
-            ui.add_space(20.0);
-            ui.label("Esperando que alguien te llame...");
-            
-            ui.add_space(40.0);
-            
-            if ui.button("Cancelar").clicked() {
-                self.cancel_waiting();
-            }
-        });
-    }
-
-    fn cancel_waiting(&mut self) {
-        println!("[UI] Cancelando espera de llamadas");
-        // Limpiar receiver (esto mata el channel y el thread terminará)
-        self.incoming_call_receiver = None;
-        self.state = AppState::UserList;
     }
         
     fn show_incoming_call_screen(&mut self, ui: &mut egui::Ui) {

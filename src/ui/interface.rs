@@ -47,7 +47,7 @@ pub struct ChatApp {
     incoming_caller_name: Option<String>,
 
     incoming_call_receiver: Option<mpsc::Receiver<(u64, String)>>,
-    call_setup_receiver: Option<mpsc::Receiver<Result<CallSetup, String>>>,
+    call_setup_receiver: Option<mpsc::Receiver<Result<Option<CallSetup>, String>>>,
     
     // Llamada activa
     call_setup: Option<CallSetup>,
@@ -85,8 +85,25 @@ impl eframe::App for ChatApp {
         // ✅ Primero chequear los channels (nuevo código que falta)
         if let Some(receiver) = &self.call_setup_receiver {
             match receiver.try_recv() {
-                Ok(Ok(setup)) => {
+                Ok(Ok(Some(setup))) => {  // ← Agregado Some() aquí
                     self.call_setup = Some(setup);
+                    self.call_setup_receiver = None;
+                    self.state = AppState::InCall;  // ← Cambiar a InCall aquí
+                }
+                Ok(Ok(None)) => {  // ← Nuevo caso para cuando no hay transports
+                    println!("[UI] Llamada no establecida - peer remoto rechazó o no hay transports");
+                    
+                    // Limpiar estado del peer
+                    if let Some(peer) = &self.peer {
+                        let peer_clone = Arc::clone(peer);
+                        thread::spawn(move || {
+                            if let Ok(mut peer_lock) = peer_clone.lock() {
+                                let _ = call_logic::hangup(&mut *peer_lock);
+                            }
+                        });
+                    }
+                    
+                    self.state = AppState::UserList;
                     self.call_setup_receiver = None;
                 }
                 Ok(Err(e)) => {
@@ -367,7 +384,6 @@ impl ChatApp {
             });
             
             self.call_setup_receiver = Some(rx);
-            self.state = AppState::InCall;
         }
     }
     
@@ -433,6 +449,11 @@ impl ChatApp {
         
     fn reject_incoming_call(&mut self) {
         println!("[UI] Rechazando llamada");
+        
+        if let (Some(peer), Some(caller_id)) = (&self.peer, self.incoming_caller_id) {
+            let mut peer_lock = peer.lock().unwrap();
+            let _result = call_logic::reject_call(&mut *peer_lock, caller_id);
+        }
         self.incoming_caller_id = None;
         self.incoming_caller_name = None;
         self.incoming_call_receiver = None;

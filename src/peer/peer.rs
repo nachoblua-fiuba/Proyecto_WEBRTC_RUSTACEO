@@ -133,7 +133,7 @@ impl Peer {
     pub fn receive_answer_and_connect(
         &mut self,
         agent: &mut IceAgent,
-    ) -> Result<Vec<IceTransport>, PeerError> {
+    ) -> Result<Option<Vec<IceTransport>>, PeerError> {
         let user_id = self.user_id.ok_or_else(|| 
         PeerError::SignalingError("No hay sesión iniciada".into())
         )?;
@@ -162,6 +162,9 @@ impl Peer {
 
         let sdp_text = event.get("sdp")
             .ok_or_else(|| PeerError::SignalingError("Reply sin SDP".into()))?;
+        if sdp_text == ""{
+            return Ok(None);
+        }
         let sdp_unescaped = sdp_text.replace("\\n", "\n");
         let remote_sdp = SessionDescription::parsear_cadena(&sdp_unescaped)?;
         
@@ -203,7 +206,7 @@ impl Peer {
             .ok_or_else(|| PeerError::SignalingError("No hay SDP remoto para ICE".into()))?;
         let transports = complete_ice_connection_with_sdp(agent, remote_sdp_ref)?;
         
-        Ok(transports)
+        Ok(Some(transports))
     }
 
     /// Se une a una llamada existente (como controlled peer)
@@ -292,6 +295,45 @@ impl Peer {
         let transports = complete_ice_connection_with_sdp(&mut agent, remote_sdp_ref)?;
         
         Ok(transports)
+    }
+
+    pub fn reject_call(&mut self, caller_id: u64) -> Result<(), PeerError> {
+
+        let user_id = self.user_id.ok_or_else(|| 
+            PeerError::SignalingError("No hay sesión iniciada".into())
+        )?;
+        let msg = build_reply_message(caller_id, user_id, "");
+        self.send_message(&msg)?;
+
+        loop {
+            let ack = self.receive_event()?;
+            println!("[JOIN] Recibido: {}", ack);
+            
+            if ack.get_type() == "ack" {
+                let command = ack.get("command");
+                
+                // Si es el ACK de reply, procesar
+                if command == Some(&"reply".to_string()) {
+                    if ack.get("status") != Some(&"ok".to_string()) {
+                        return Err(PeerError::SignalingError(
+                            format!("Servidor rechazó reply: {:?}", ack.get("reason"))
+                        ));
+                    }
+                    println!("[JOIN] ✅ ACK de reply recibido");
+                    break; // Salir del loop
+                } else {
+                    // Es otro ACK (ej: users), ignorar
+                    println!("[JOIN] ⏭️  Ignorando ACK de {:?}", command);
+                    continue;
+                }
+            } else {
+                // No es ACK, error
+                return Err(PeerError::SignalingError(
+                    format!("Esperaba ack, recibido: {}", ack.get_type())
+                ));
+            }
+        }
+        Ok(())
     }
 
 

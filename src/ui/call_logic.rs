@@ -66,33 +66,35 @@ pub fn get_users(peer: &mut Peer) -> Result<(), PeerError> {
 pub fn initiate_call(
     peer: &mut Peer,
     callee_id: u64,
-) -> Result<CallSetup, String> {
+) -> Result<Option<CallSetup>, String> {
     let mut agent = peer.start_videocall(callee_id)
         .map_err(|e| format!("Error starting call: {:?}", e))?;
     
     let transports = peer.receive_answer_and_connect(&mut agent)
         .map_err(|e| format!("Error connecting ICE: {:?}", e))?;
     
-    let (rtp_transport, rtcp_transport) = setup_secure_transports(transports, true)?;
-    
-    let (ssrc_sender, ssrc_receiver) = get_ssrcs(peer)?;
-    
-    let setup = setup_pipelines(
-        rtp_transport,
-        rtcp_transport,
-        ssrc_sender,
-        ssrc_receiver,
-        true,
-    )?;
-    
-    Ok(setup)
+    match transports {
+        Some(transports) => {
+            let (rtp_transport, rtcp_transport) = setup_secure_transports(transports, true)?;
+            let (ssrc_sender, ssrc_receiver) = get_ssrcs(peer)?;
+            let setup = setup_pipelines(
+                rtp_transport,
+                rtcp_transport,
+                ssrc_sender,
+                ssrc_receiver,
+                true,
+            )?;
+            Ok(Some(setup))
+        }
+        None => Ok(None)
+    }
 }
 
 /// Aceptar llamada (callee)
 pub fn accept_call(
     peer: &mut Peer,
     caller_id: u64,
-) -> Result<CallSetup, String> {
+) -> Result<Option<CallSetup>, String> {
     let transports = peer.join_videocall(caller_id)
         .map_err(|e| format!("Error joining call: {:?}", e))?;
     
@@ -108,7 +110,16 @@ pub fn accept_call(
         false,
     )?;
     
-    Ok(setup)
+    Ok(Some(setup))
+}
+
+pub fn reject_call(
+    peer: &mut Peer,
+    caller_id: u64,
+) -> Result<(), String> {
+    let _ = peer.reject_call(caller_id);
+    
+    Ok(())
 }
 
 pub fn wait_for_incoming_call(peer: &mut Peer) -> Result<(u64, String), PeerError> {
@@ -151,14 +162,14 @@ fn split_rtp_rtcp(
 
 fn setup_secure_transports(
     transports: Vec<IceTransport>,
-    is_client: bool,
+    is_caller: bool,
 ) -> Result<(IceTransport, IceTransport), String> {
     
     let (mut rtp_transport, mut rtcp_transport) = split_rtp_rtcp(transports)?;
     
-    rtp_transport.init_dtls_with_role(is_client)
+    rtp_transport.init_dtls_with_role(is_caller)
         .map_err(|e| format!("DTLS RTP init failed: {}", e))?;
-    rtcp_transport.init_dtls_with_role(is_client)
+    rtcp_transport.init_dtls_with_role(is_caller)
         .map_err(|e| format!("DTLS RTCP init failed: {}", e))?;
     
     rtp_transport.connect_dtls()
@@ -191,7 +202,7 @@ fn setup_pipelines(
     rtcp_transport: IceTransport,
     ssrc_sender: u32,
     ssrc_receiver: u32,
-    is_client: bool,
+    is_caller: bool,
 ) -> Result<CallSetup, String> {
     println!("[Logic] → Configurando pipelines de video...");
     
@@ -209,7 +220,7 @@ fn setup_pipelines(
     let keying_material = rtp_transport.get_srtp_keying_material()
         .map_err(|e| format!("Error exportando claves SRTP: {}", e))?;
     
-    sender_pipeline.initialize_srtp(&keying_material, is_client)
+    sender_pipeline.initialize_srtp(&keying_material, is_caller)
         .map_err(|e| format!("Error initializing sender SRTP: {:?}", e))?;
     
     // ===== RECEIVER PIPELINE =====
@@ -219,7 +230,7 @@ fn setup_pipelines(
         Arc::clone(&shutdown)
     );
     
-    receiver_pipeline.initialize_srtp(&keying_material, is_client)
+    receiver_pipeline.initialize_srtp(&keying_material, is_caller)
         .map_err(|e| format!("Error initializing receiver SRTP: {:?}", e))?;
     
     println!("[Logic] ✅ SRTP inicializado");

@@ -35,11 +35,9 @@ pub fn login(
     logger.info(&format!("[Logic] Conectando a {}:{} como '{}'", server_ip, server_port, username));
     // Conectar
     let mut peer = Peer::connect(server_ip, server_port, username)?;
-    println!("Conecta al logear");
     // Login
     let user_id = peer.login(username, password)?;
     logger.info(&format!("[Logic] Login exitoso, user_id={}", user_id));
-    println!("logra logear");
     
     Ok((peer, user_id))
 }
@@ -59,7 +57,6 @@ pub fn register(
     // Registrar
     peer.register(username, password)?;
     logger.info(&format!("[Logic] Registro exitoso para '{}'", username));
-    println!("[Logic] Registro exitoso");
     
     Ok(())
 }

@@ -29,7 +29,7 @@ fn receive_channel(stream: &mut TlsStream, rx: &Receiver<Message>) {
         match rx.try_recv() {
             Ok(msg) => {
                 if let Err(e) = send_response_to_client(stream, &msg, &logger) {
-                    eprintln!("❌ [WRITER] Error enviando: {}", e);
+                    logger.error(&format!("[WRITER] Error enviando: {}", e));
                     break;
                 }
             }
@@ -68,7 +68,6 @@ pub fn accept_loop(
                         client_logger.error(&format!("Error en cliente: {}", e));
                     }
                 });
-                logger.debug("Hilo cliente creado exitosamente");
             }
             Err(e) => {
                 logger.error(&format!("Error aceptando conexión: {}", e));
@@ -86,13 +85,11 @@ pub fn handle_client(
     tls_config: Arc<ServerConfig>,
     logger: &SimpleLogger,
 ) -> Result<(), ServerError> {
-    logger.info("Inicializando conexión TLS...");
     let tls_conn = ServerConnection::new(Arc::clone(&tls_config))?;
     let mut tls_stream = TlsStream::new(tls_conn, socket);
     logger.info("Conexión TLS establecida");
     let (tx, rx) = mpsc::channel::<Message>();
     let client_tx = Arc::new(tx);
-    logger.info("Iniciando proceso de autenticación...");
     let user_id = match login_register_loop(&mut tls_stream, &client_tx, &state, logger) {
         Some(id) => {
             logger.info(&format!("Cliente autenticado exitosamente con ID: {}", id));

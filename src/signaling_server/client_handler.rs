@@ -87,7 +87,6 @@ pub fn validate_message_type(
         );
         false
     } else {
-        logger.debug(&format!("Tipo de mensaje válido: {}", msg_type));
         true
     }
 }
@@ -106,7 +105,7 @@ pub fn send_response_to_client(
     let encoded = msg.encode();
     logger.debug(&format!("Enviando mensaje: {}", encoded));
     tls_stream.write_all((encoded + "\n").as_bytes())?;
-    logger.debug("Datos enviados y flusheados exitosamente");
+
     Ok(())
 }
 

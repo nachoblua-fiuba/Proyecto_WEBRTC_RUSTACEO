@@ -14,8 +14,8 @@ use crate::ice_stun::ice_transport::IceTransport;
 use crate::ice_stun::pair::CandidatePair;
 use crate::ice_stun::utils::{generate_pwd, generate_ufrag};
 use crate::ice_stun::utils_gatherer::create_host_candidates_from_raw;
-use std::sync::Arc;
 use crate::logger::logger::SimpleLogger;
+use std::sync::Arc;
 
 pub struct IceAgent {
     controlling: bool,
@@ -33,10 +33,19 @@ pub struct IceAgent {
 impl IceAgent {
     /// Crea un nuevo agente ICE vacío (candidatos se agregan luego).
     pub fn new(controlling: bool, components_count: u8) -> Self {
-        let logger = SimpleLogger::new(&format!("ICE_AGENT_{}", 
-            if controlling { "CONTROLLING" } else { "CONTROLLED" }
-        ), "ice.log");
-        logger.info(&format!("Creando agente ICE (controlling: {}, componentes: {})", 
+        let logger = SimpleLogger::new(
+            &format!(
+                "ICE_AGENT_{}",
+                if controlling {
+                    "CONTROLLING"
+                } else {
+                    "CONTROLLED"
+                }
+            ),
+            "ice.log",
+        );
+        logger.info(&format!(
+            "Creando agente ICE (controlling: {}, componentes: {})",
             controlling, components_count
         ));
         IceAgent {

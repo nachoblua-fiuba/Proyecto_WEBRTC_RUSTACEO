@@ -39,10 +39,10 @@ impl CandidatePair {
 
         let (max_v, min_v) = if g >= d { (g, d) } else { (d, g) };
 
-        let tie_break = if controlling {
-            if g > d { 1 } else { 0 }
+        let tie_break = if (controlling && g > d) || (!controlling && d > g) {
+            1
         } else {
-            if d > g { 1 } else { 0 }
+            0
         };
         ((max_v as u128) << 32 | ((min_v as u128) << 1) | (tie_break as u128)) as u64
     }
@@ -169,10 +169,10 @@ impl CandidatePair {
         if !local_socket_matches {
             return false;
         }
-        if let Some(req_prio) = priority {
-            if self.remote.priority() != req_prio {
-                return false;
-            }
+        if let Some(req_prio) = priority
+            && self.remote.priority() != req_prio
+        {
+            return false;
         }
         true
     }

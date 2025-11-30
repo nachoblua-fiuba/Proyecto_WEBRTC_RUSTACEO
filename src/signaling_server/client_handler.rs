@@ -1,11 +1,11 @@
+use crate::logger::SimpleLogger;
 use crate::protocol::message::Message;
 use crate::protocol::responses::build_ack;
 use crate::signaling_server::server_state::ServerState;
+use crate::signaling_server::tls_stream::TlsStream;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, RwLock, mpsc};
 use std::thread;
-use crate::signaling_server::tls_stream::TlsStream;
-use crate::logger::SimpleLogger;
 
 pub fn receive_message(
     stream: &mut TlsStream,
@@ -44,10 +44,7 @@ pub fn receive_message(
     None
 }
 
-pub fn receive_message_login(
-    stream: &mut TlsStream,
-    logger: &SimpleLogger,
-) -> Option<Message> {
+pub fn receive_message_login(stream: &mut TlsStream, logger: &SimpleLogger) -> Option<Message> {
     let mut line = String::new();
     match stream.read_line(&mut line) {
         Ok(0) => {
@@ -57,7 +54,11 @@ pub fn receive_message_login(
         Ok(_) => {}
         Err(e) => {
             logger.error(&format!("Error leyendo línea: {}", e));
-            let _ = send_response_to_client(stream, &build_ack("error", "Failed to read from socket"), logger);
+            let _ = send_response_to_client(
+                stream,
+                &build_ack("error", "Failed to read from socket"),
+                logger,
+            );
             return None;
         }
     }
@@ -65,7 +66,8 @@ pub fn receive_message_login(
         Ok(msg) => Some(msg),
         Err(_) => {
             logger.warn("Mensaje de login mal formado");
-            let _ = send_response_to_client(stream, &build_ack("error", "Malformed message"), logger);
+            let _ =
+                send_response_to_client(stream, &build_ack("error", "Malformed message"), logger);
             None
         }
     }
@@ -109,10 +111,7 @@ pub fn send_response_to_client(
 
 /// Decide si se debe salir del loop
 pub fn should_exit_loop(msg: &Message, response: &Message) -> bool {
-    match response.get("status") {
-        Some(s) if s == "ok" && msg.get_type() == "login" => true,
-        _ => false,
-    }
+    matches!(response.get("status"), Some(s) if s == "ok" && msg.get_type() == "login")
 }
 
 pub fn extract_user_id(response: &Message) -> Option<u64> {
@@ -125,18 +124,21 @@ pub fn cleanup_client(client_tx: Arc<Sender<Message>>, writer_thread: thread::Jo
 }
 
 pub fn cleanup_user_on_disconnect(
-    client_id: u64, 
+    client_id: u64,
     state: &Arc<RwLock<ServerState>>,
-    logger: &SimpleLogger,  // ← NUEVO PARÁMETRO
+    logger: &SimpleLogger, // ← NUEVO PARÁMETRO
 ) {
     logger.info(&format!("Limpiando recursos del usuario {}", client_id));
-    
+
     if let Ok(mut st) = state.write() {
         st.mark_user_disconnected(client_id);
         st.remove_connection(client_id);
         logger.debug(&format!("Recursos del usuario {} limpiados", client_id));
     } else {
-        logger.error(&format!("Error obteniendo lock para limpiar usuario {}", client_id));
+        logger.error(&format!(
+            "Error obteniendo lock para limpiar usuario {}",
+            client_id
+        ));
     }
 }
 

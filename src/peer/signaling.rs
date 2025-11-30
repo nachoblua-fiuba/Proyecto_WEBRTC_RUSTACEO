@@ -1,10 +1,10 @@
+use crate::logger::logger::SimpleLogger;
 use crate::peer::errors::PeerError;
 use crate::peer::transport::Transport;
 use crate::protocol::peer_server::{ACTION_LIST_CALLS, decode_message};
 use crate::sdp::errors::ErrorSDP;
 use crate::sdp::ssrc::Ssrc;
 use crate::sdp::{MediaDescription, SessionDescription};
-use crate::logger::logger::SimpleLogger;
 
 /// Signaling parametrizado por el tipo de transporte T
 pub struct Signaling<T: Transport> {
@@ -33,7 +33,7 @@ impl<T: Transport> Signaling<T> {
     pub fn get_local_sdp_text(&self) -> Result<String, PeerError> {
         self.sdp_local
             .as_ref()
-            .map(|sdp| sdp.to_string())
+            .map(|sdp| sdp.to_str())
             .ok_or(PeerError::ConnectionError("No local SDP available".into()))
     }
 
@@ -68,13 +68,10 @@ impl<T: Transport> Signaling<T> {
 
     pub fn generate_answer(&mut self) -> Result<(), PeerError> {
         if let Some(remote) = &self.sdp_remote {
-            let sdp_local = self
-                .sdp_local
-                .as_ref()
-                .ok_or_else(|| {
-                    self.logger.error("No hay SDP local para answer");
-                    PeerError::SignalingError("No hay SDP local".into())
-                })?;
+            let sdp_local = self.sdp_local.as_ref().ok_or_else(|| {
+                self.logger.error("No hay SDP local para answer");
+                PeerError::SignalingError("No hay SDP local".into())
+            })?;
             let answer = sdp_local.generate_answer(remote)?;
             self.sdp_local = Some(answer);
             self.logger.info("Answer generado");

@@ -8,9 +8,9 @@ use crate::signaling_server::event_c::Event;
 use crate::signaling_server::server_entities::{User, UserState};
 use std::collections::HashMap;
 
-pub fn get_username_password<'a>(
-    payload: &'a HashMap<String, String>,
-) -> Result<(&'a str, &'a str), &'static str> {
+pub fn get_username_password(
+    payload: &HashMap<String, String>,
+) -> Result<(&str, &str), &'static str> {
     let username = payload
         .get("username")
         .map(|s| s.as_str())

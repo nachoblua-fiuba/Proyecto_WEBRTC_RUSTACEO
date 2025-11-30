@@ -1,5 +1,5 @@
-pub mod config;
+pub mod conf;
 pub mod init;
 pub mod utils;
 
-pub use config::AppConfig;
+pub use conf::AppConfig;

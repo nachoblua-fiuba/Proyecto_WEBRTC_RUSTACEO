@@ -67,13 +67,14 @@ pub fn encode_username(username: &str) -> Result<Vec<u8>, IceError> {
         return Err(IceError::ParseError("USERNAME too long".into()));
     }
     let padded_len = (len + 3) & !3;
+
     let mut out = Vec::with_capacity(4 + padded_len);
     out.extend_from_slice(&0x0006u16.to_be_bytes()); // USERNAME
     out.extend_from_slice(&(len as u16).to_be_bytes()); // length
     out.extend_from_slice(value); // value
-    for _ in len..padded_len {
-        out.push(0);
-    }
+
+    out.extend(std::iter::repeat_n(0, padded_len - len));
+
     Ok(out)
 }
 
@@ -168,7 +169,7 @@ pub fn parse_header(buf: &[u8]) -> Result<([u8; 12], usize), IceError> {
         ));
     }
     let body_len = u16::from_be_bytes([buf[2], buf[3]]) as usize;
-    if &buf[4..8] != &[0x21, 0x12, 0xA4, 0x42] {
+    if buf[4..8] != [0x21, 0x12, 0xA4, 0x42] {
         return Err(IceError::ParseError("Invalid magic cookie".into()));
     }
     let mut transaction_id = [0u8; 12];

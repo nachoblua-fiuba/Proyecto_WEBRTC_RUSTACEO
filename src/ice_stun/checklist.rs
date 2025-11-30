@@ -46,7 +46,7 @@ impl CheckList {
     }
 
     pub fn sort_pairs(&mut self) {
-        self.pairs.sort_by(|a, b| b.priority().cmp(&a.priority()));
+        self.pairs.sort_by_key(|b| std::cmp::Reverse(b.priority()))
     }
 
     pub fn add_pair(&mut self, pair: CandidatePair) {
@@ -125,6 +125,6 @@ impl CheckList {
                 try_insert(sock);
             }
         }
-        map.into_iter().map(|(_, v)| v).collect()
+        map.into_values().collect()
     }
 }

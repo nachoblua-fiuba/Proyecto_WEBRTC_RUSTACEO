@@ -127,7 +127,7 @@ impl RtpFrameAssembler {
 
     /// Add an RTP packet to the assembler
     /// Some(EncodedFrame) if a frame was completed
-    pub fn add_packet(&mut self, rtp_packet: &[u8]) -> Option<(EncodedFrame,u32)> {
+    pub fn add_packet(&mut self, rtp_packet: &[u8]) -> Option<(EncodedFrame, u32)> {
         self.stats.packets_received += 1;
 
         let rtp_info = rtp::h264rtp_packetizer::parse_rtp_packet(rtp_packet)?;
@@ -142,8 +142,10 @@ impl RtpFrameAssembler {
 
         if self.is_packet_too_late(&packet_info) {
             self.stats.packets_too_late += 1;
-            println!("[ASSEMBLER] Packet seq={} is too late, discarding", 
-                packet_info.sequence_number);
+            println!(
+                "[ASSEMBLER] Packet seq={} is too late, discarding",
+                packet_info.sequence_number
+            );
             return None;
         }
 
@@ -154,11 +156,14 @@ impl RtpFrameAssembler {
         }
 
         // Find or create the frame for this timestamp
-        let frame_idx = self.find_or_create_frame(packet_info.timestamp, packet_info.sequence_number);
-        
+        let frame_idx =
+            self.find_or_create_frame(packet_info.timestamp, packet_info.sequence_number);
+
         // Add packet to the frame
         let frame = &mut self.frames[frame_idx];
-        frame.packets.insert(packet_info.sequence_number, packet_info.clone());
+        frame
+            .packets
+            .insert(packet_info.sequence_number, packet_info.clone());
 
         // Update last_seq if this is a marker packet
         if packet_info.marker {
@@ -198,8 +203,10 @@ impl RtpFrameAssembler {
         if self.frames.len() >= self.config.max_frames_buffered {
             // Remove oldest incomplete frame
             if let Some(pos) = self.frames.iter().position(|f| !f.is_complete()) {
-                println!("[ASSEMBLER] Buffer full, removing incomplete frame at timestamp {}", 
-                    self.frames[pos].timestamp);
+                println!(
+                    "[ASSEMBLER] Buffer full, removing incomplete frame at timestamp {}",
+                    self.frames[pos].timestamp
+                );
                 self.frames.remove(pos);
                 self.stats.frames_discarded_gaps += 1;
             }
@@ -213,15 +220,20 @@ impl RtpFrameAssembler {
     fn cleanup_old_frames(&mut self) {
         self.frames.retain(|frame| {
             if frame.is_expired(self.config.max_wait_time) {
-                println!("[ASSEMBLER] Frame timeout (ts={}, waited {:?})", 
-                    frame.timestamp, frame.started_at.elapsed());
+                println!(
+                    "[ASSEMBLER] Frame timeout (ts={}, waited {:?})",
+                    frame.timestamp,
+                    frame.started_at.elapsed()
+                );
                 self.stats.frames_discarded_timeout += 1;
                 return false;
             }
 
             if frame.has_significant_gaps(self.config.max_seq_gap) {
-                println!("[ASSEMBLER] Frame has significant gaps (ts={}), discarding", 
-                    frame.timestamp);
+                println!(
+                    "[ASSEMBLER] Frame has significant gaps (ts={}), discarding",
+                    frame.timestamp
+                );
                 self.stats.frames_discarded_gaps += 1;
                 return false;
             }
@@ -231,18 +243,20 @@ impl RtpFrameAssembler {
     }
 
     /// Try to extract a completed frame
-    fn try_extract_completed_frame(&mut self) -> Option<(EncodedFrame,u32)> {
+    fn try_extract_completed_frame(&mut self) -> Option<(EncodedFrame, u32)> {
         // Look for the oldest complete frame
         let complete_idx = self.frames.iter().position(|f| f.is_complete())?;
 
         let frame = self.frames.remove(complete_idx)?;
         self.stats.frames_completed += 1;
 
-        println!("[ASSEMBLER] ✓ Assembled complete frame (ts={}, {} packets, {:?} latency)",
-            frame.timestamp, 
+        println!(
+            "[ASSEMBLER] ✓ Assembled complete frame (ts={}, {} packets, {:?} latency)",
+            frame.timestamp,
             frame.packets.len(),
-            frame.started_at.elapsed());
-        
+            frame.started_at.elapsed()
+        );
+
         let copy_timestamp = frame.timestamp;
 
         Some((self.assemble_frame(frame), copy_timestamp))

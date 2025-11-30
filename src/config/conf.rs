@@ -1,5 +1,5 @@
-use std::collections::HashMap;
 use crate::user_storage::errors::FileError;
+use std::collections::HashMap;
 
 #[derive(Debug)]
 pub struct AppConfig {
@@ -35,10 +35,9 @@ impl AppConfig {
 
             // key=value
             if let Some((k, v)) = line.split_once('=') {
-                let section_name =
-                    current_section.clone().ok_or_else(|| {
-                        FileError::InvalidLine("key outside a section".into())
-                    })?;
+                let section_name = current_section
+                    .clone()
+                    .ok_or_else(|| FileError::InvalidLine("key outside a section".into()))?;
 
                 let sec = sections
                     .get_mut(&section_name)
@@ -62,6 +61,4 @@ impl AppConfig {
     pub fn get(&self, section: &str, key: &str) -> Option<&str> {
         self.sections.get(section)?.get(key).map(|s| s.as_str())
     }
-
 }
-

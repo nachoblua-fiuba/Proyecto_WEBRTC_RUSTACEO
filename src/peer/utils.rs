@@ -118,7 +118,7 @@ pub fn generate_offer<T: Transport>(
     let sdp = add_media_to_sdp(sdp, identity)?;
     let sdp = add_ice_to_sdp(sdp, agent);
 
-    let offer_text = sdp.to_string();
+    let offer_text = sdp.to_str();
     signaling.set_local_sdp(sdp);
     Ok(offer_text)
 }
@@ -185,13 +185,13 @@ pub fn generate_offer_with_identity(
 ) -> Result<SessionDescription, PeerError> {
     let session_id = rand::rng().random::<u64>().to_string();
     let session_version = 0;
-    
+
     let mut sdp = SessionDescription::nueva_oferta(&session_id, session_version, Vec::new());
-    
+
     // Crear medias
     let medias = create_media(identity)?;
     sdp.set_media_descriptions(medias);
-    
+
     // Agregar información ICE
     for medio in sdp.media_descriptions_iter_mut() {
         let (ufrag, pwd) = agent.get_local_credential();
@@ -203,7 +203,7 @@ pub fn generate_offer_with_identity(
             medio.append_candidate_line(&line);
         }
     }
-    
+
     Ok(sdp)
 }
 

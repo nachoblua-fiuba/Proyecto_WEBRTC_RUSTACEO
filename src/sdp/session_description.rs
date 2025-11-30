@@ -89,7 +89,7 @@ impl SessionDescription {
     }
 
     ///Transforma a texto la SessionDescription
-    pub fn to_string(&self) -> String {
+    pub fn to_str(&self) -> String {
         let mut sdp = String::new();
         sdp.push_str(&self.formatear_cabecera());
         for medio in self.media_descriptions() {

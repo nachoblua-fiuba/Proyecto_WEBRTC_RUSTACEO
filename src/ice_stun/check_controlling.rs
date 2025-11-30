@@ -1,3 +1,4 @@
+use crate::config::utils::load_int;
 use crate::ice_stun::checklist::CheckList;
 use crate::ice_stun::component::Component;
 use crate::ice_stun::errors::IceError;
@@ -5,13 +6,12 @@ use crate::ice_stun::ice_transport::IceTransport;
 use crate::ice_stun::pair::CandidatePair;
 use crate::ice_stun::stun_request::StunRequest;
 use crate::ice_stun::stun_response::StunResponse;
+use crate::logger::logger::SimpleLogger;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::net::UdpSocket;
 use std::sync::Arc;
 use std::time::Duration;
-use crate::logger::logger::SimpleLogger;   
-use crate::config::utils::load_int;
 
 pub fn build_stun_binding_request(
     local_ufrag: &str,
@@ -43,7 +43,7 @@ fn receive_and_parse_stun_response(
             duration_secs: timeout.as_secs(),
             context: Some(format!("set_read_timeout failed: {}", e)),
         })?;
-    
+
     let mut buf = [0u8; 1500];
     let (n, _addr) = match socket.recv_from(&mut buf) {
         Ok(pair) => pair,
@@ -61,7 +61,7 @@ fn receive_and_parse_stun_response(
             });
         }
     };
-    
+
     Ok(buf[..n].to_vec())
 }
 
@@ -75,10 +75,10 @@ fn check_stun_error_response(bytes: &[u8]) -> Result<(), IceError> {
     if bytes.len() < 20 {
         return Err(IceError::ParseError("STUN message too short".into()));
     }
-    
+
     let msg_type = u16::from_be_bytes([bytes[0], bytes[1]]);
     let class = ((msg_type & 0x0110) >> 4) | ((msg_type & 0x0100) >> 7);
-    
+
     if class == 3 {
         return Err(IceError::ConnectivityCheckFailed {
             local_candidate: "".into(),
@@ -86,7 +86,7 @@ fn check_stun_error_response(bytes: &[u8]) -> Result<(), IceError> {
             reason: Some("Received STUN Error Response".into()),
         });
     }
-    
+
     Ok(())
 }
 
@@ -119,7 +119,7 @@ pub fn stun_binding_request(
         use_candidate,
         controlling,
     );
-    
+
     socket
         .send_to(&req_bytes, remote)
         .map_err(|e| IceError::ConnectivityCheckFailed {
@@ -127,11 +127,11 @@ pub fn stun_binding_request(
             remote_candidate: "".into(),
             reason: Some(format!("send_to failed: {}", e)),
         })?;
-    
+
     let resp_bytes = receive_and_parse_stun_response(socket, timeout)?;
     let resp = parse_stun_response(&resp_bytes)?;
     let remote_addr = resolve_nominated_remote_addr(&resp, remote, use_candidate)?;
-    
+
     Ok(remote_addr)
 }
 
@@ -146,7 +146,7 @@ pub fn run_controlling(
     let mut transports = Vec::new();
     let mut component_ids: Vec<u8> = checklists.keys().copied().collect();
     component_ids.sort_unstable();
-    
+
     for component_id in component_ids {
         let checklist = checklists.get_mut(&component_id).unwrap();
         match process_component(component_id, checklist, local_ufrag, remote_ufrag, password) {
@@ -155,8 +155,11 @@ pub fn run_controlling(
         }
     }
 
-    logger.info(&format!("Inicializando DTLS en {} transportes...", transports.len()));
-    
+    logger.info(&format!(
+        "Inicializando DTLS en {} transportes...",
+        transports.len()
+    ));
+
     for transport in &mut transports {
         // El peer controlling actúa como CLIENTE DTLS
         if let Err(e) = transport.init_dtls_with_role(true) {
@@ -166,13 +169,16 @@ pub fn run_controlling(
                 context: None,
             });
         }
-        
-        logger.info(&format!("DTLS inicializado para componente {:?}", transport.component()));
+
+        logger.info(&format!(
+            "DTLS inicializado para componente {:?}",
+            transport.component()
+        ));
     }
 
     // Realizar handshake DTLS
     logger.info("Realizando handshake DTLS...");
-    
+
     for transport in &mut transports {
         if let Err(e) = transport.connect_dtls() {
             logger.error(&format!("Error en handshake DTLS: {}", e));
@@ -181,12 +187,15 @@ pub fn run_controlling(
                 context: None,
             });
         }
-        
-        logger.info(&format!("✓ Handshake DTLS completado para componente {:?}", transport.component()));
+
+        logger.info(&format!(
+            "✓ Handshake DTLS completado para componente {:?}",
+            transport.component()
+        ));
     }
 
     logger.info("✓ Todos los transportes con DTLS establecido");
-    
+
     Ok(transports)
 }
 
@@ -200,11 +209,11 @@ fn process_component(
     for i in 0..checklist.pairs().len() {
         let pid = checklist.pairs()[i].id();
         checklist.mark_pending(pid);
-        
+
         let transport = {
             let pair = &mut checklist.pairs_mut()[i];
             let local_priority = pair.local_candidate_priority();
-            
+
             try_pair_nomination(
                 pair,
                 component_id,
@@ -214,13 +223,13 @@ fn process_component(
                 local_priority,
             )?
         };
-        
+
         match transport {
             Some(t) => return Ok(t),
             None => checklist.mark_failed(pid),
         }
     }
-    
+
     Err(IceError::NominationFailed {
         candidate_pair: format!("component {}", component_id),
         reason: Some("No valid candidate pair nominated".into()),
@@ -239,9 +248,9 @@ fn try_pair_nomination(
         Some(s) => Arc::clone(s),
         None => return Ok(None),
     };
-    
+
     let remote = pair.remote_addr();
-    
+
     if !perform_connectivity_checks(
         &sock_ref,
         remote,
@@ -253,7 +262,7 @@ fn try_pair_nomination(
     )? {
         return Ok(None);
     }
-    
+
     let transport = perform_nomination(
         &sock_ref,
         pair,
@@ -264,7 +273,7 @@ fn try_pair_nomination(
         password,
         local_priority,
     )?;
-    
+
     Ok(Some(transport))
 }
 
@@ -281,14 +290,14 @@ fn perform_connectivity_checks(
     let max_retries = load_int("ice", "max_retries")?;
     while attempt < max_retries {
         let rto = compute_rto(attempt);
-        
+
         sock_ref
             .set_read_timeout(Some(rto))
             .map_err(|e| IceError::Timeout {
                 duration_secs: rto.as_secs(),
                 context: Some(format!("set_read_timeout failed: {}", e)),
             })?;
-        
+
         match stun_binding_request(
             sock_ref,
             remote,
@@ -307,7 +316,7 @@ fn perform_connectivity_checks(
             Err(_) => attempt += 1,
         }
     }
-    
+
     pair.mark_failed();
     Ok(false)
 }
@@ -324,9 +333,9 @@ fn perform_nomination(
 ) -> Result<IceTransport, IceError> {
     let component = Component::from_index(component_id)
         .map_err(|_| IceError::InvalidComponentIndex(component_id))?;
-    
+
     let rto = compute_rto(0);
-    
+
     stun_binding_request(
         sock_ref,
         remote,
@@ -345,12 +354,17 @@ fn perform_nomination(
             reason: Some("STUN nomination failed".into()),
         }
     })?;
-    
+
     pair.nominate();
-    
+
     // Crear transport con Arc<UdpSocket>
     let logger = SimpleLogger::new(&format!("ICE_TRANSPORT_{:?}", component), "ice.log");
-    Ok(IceTransport::new(Arc::clone(sock_ref), component, remote, logger))
+    Ok(IceTransport::new(
+        Arc::clone(sock_ref),
+        component,
+        remote,
+        logger,
+    ))
 }
 
 fn compute_rto(attempt: u64) -> Duration {

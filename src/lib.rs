@@ -7,7 +7,10 @@ pub mod protocol {
     pub mod senders;
 }
 
+pub mod config;
+pub mod dtls;
 pub mod ice_stun;
+pub mod logger;
 pub mod media_capture_n_encoding;
 pub mod peer;
 pub mod rtp;
@@ -15,6 +18,3 @@ pub mod sdp;
 pub mod signaling_server;
 pub mod ui;
 pub mod user_storage;
-pub mod dtls;
-pub mod logger;
-pub mod config;

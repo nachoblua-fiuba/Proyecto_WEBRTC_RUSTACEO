@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Clone)]
 pub struct SimpleLogger {
     component: String,
-    log_file: String,  // Nuevo campo para el archivo de log
+    log_file: String, // Nuevo campo para el archivo de log
 }
 
 impl SimpleLogger {
@@ -30,15 +30,14 @@ impl SimpleLogger {
             .unwrap()
             .as_millis();
 
-        let log_line = format!("{} [{}] [{}] {}\n", timestamp, level, self.component, message);
+        let log_line = format!(
+            "{} [{}] [{}] {}\n",
+            timestamp, level, self.component, message
+        );
 
         // Usar el archivo específico en lugar de "app.log"
         let log_path = format!("logs/{}", self.log_file);
-        if let Ok(mut file) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&log_path) 
-        {
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&log_path) {
             let _ = file.write_all(log_line.as_bytes());
         }
     }

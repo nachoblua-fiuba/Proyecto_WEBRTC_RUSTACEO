@@ -124,7 +124,7 @@ pub fn write_username(ufrag_local: &String, ufrag_remote: &String, out: &mut Vec
     out.extend_from_slice(&(value.len() as u16).to_be_bytes()); // LENGTH
     out.extend_from_slice(value); // VALUE
     let pad = (4 - (value.len() % 4)) % 4;
-    out.extend(std::iter::repeat(0).take(pad));
+    out.extend(std::iter::repeat_n(0, pad));
 }
 
 pub fn write_priority(priority: u32, out: &mut Vec<u8>) {

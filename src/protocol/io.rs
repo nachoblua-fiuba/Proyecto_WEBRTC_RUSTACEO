@@ -1,7 +1,7 @@
 use std::io::BufRead;
 
 /// Lee desde el stream hasta encontrar el delimitador de mensaje
-pub fn read_until_delimiter <R: BufRead>(
+pub fn read_until_delimiter<R: BufRead>(
     reader: &mut R,
     delimiter: &str,
 ) -> Result<Option<String>, std::io::Error> {

@@ -146,7 +146,6 @@ impl StunRequest {
     }
 
     pub fn to_bytes_minimal(&self) -> Vec<u8> {
-        let header = build_header(self.msg_type, self.transaction_id, 0);
-        header
+        build_header(self.msg_type, self.transaction_id, 0)
     }
 }

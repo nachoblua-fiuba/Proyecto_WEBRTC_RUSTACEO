@@ -1,54 +1,50 @@
+use crate::signaling_server::client_handler::{
+    cleanup_user_on_disconnect, extract_user_id, receive_message, receive_message_login,
+    send_response_to_client, should_exit_loop, validate_message_type,
+};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, RwLock};
 use std::thread;
-use crate::signaling_server::client_handler::{
-    receive_message,
-    validate_message_type,
-    send_response_to_client,
-    should_exit_loop, extract_user_id,
-    cleanup_user_on_disconnect,
-    receive_message_login,
-};
 
 use crate::signaling_server::errors::ServerError;
-use crate::signaling_server::server_state::ServerState;
 use crate::signaling_server::event_c::Event;
+use crate::signaling_server::server_state::ServerState;
 
-use crate::protocol::message::Message;
-use std::sync::mpsc::Receiver;
-use std::sync::mpsc;
-use std::sync::mpsc::Sender;
-use crate::protocol::responses::build_ack;
-use rustls::{ServerConfig, ServerConnection};
-use crate::signaling_server::tls_stream::TlsStream;
 use crate::logger::logger::SimpleLogger;
+use crate::protocol::message::Message;
+use crate::protocol::responses::build_ack;
+use crate::signaling_server::tls_stream::TlsStream;
+use rustls::{ServerConfig, ServerConnection};
+use std::sync::mpsc;
+use std::sync::mpsc::Receiver;
+use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 fn receive_channel_with_timeout(stream: &mut TlsStream, rx: &Receiver<Message>) {
     let logger = SimpleLogger::new("CHANNEL_RECEIVER", "server.log");
-    loop {
-        match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(msg) => {
+    // Intentar recibir un mensaje con timeout
+    match rx.recv_timeout(Duration::from_millis(100)) {
+        Ok(msg) => {
+            if let Err(e) = send_response_to_client(stream, &msg, &logger) {
+                eprintln!("Error enviando: {}", e);
+                return;
+            }
+            // Vaciar todos los mensajes que hayan quedado en el canal
+            while let Ok(msg) = rx.try_recv() {
                 if let Err(e) = send_response_to_client(stream, &msg, &logger) {
                     eprintln!("Error enviando: {}", e);
-                    break;
+                    return;
                 }
-                while let Ok(msg) = rx.try_recv() {
-                    if let Err(e) = send_response_to_client(stream, &msg, &logger) {
-                        eprintln!("Error enviando: {}", e);
-                        return;
-                    }
-                }
-                break;
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                break;
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            // No llegaron mensajes en el timeout, simplemente salir
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            // Canal cerrado, salir
         }
     }
 }
-
 fn receive_channel(stream: &mut TlsStream, rx: &Receiver<Message>) {
     let logger = SimpleLogger::new("CHANNEL_RECEIVER", "server.log");
     loop {
@@ -70,11 +66,10 @@ pub fn accept_loop(
     tls_config: Arc<ServerConfig>,
 ) -> Result<(), ServerError> {
     let logger = SimpleLogger::new("ACCEPT_LOOP", "server.log");
-    let listener = TcpListener::bind("0.0.0.0:9000")
-        .map_err(|e| {
-            logger.error(&format!("Error binding TCP: {}", e));
-            ServerError::TcpBindError(e)
-        })?;
+    let listener = TcpListener::bind("0.0.0.0:9000").map_err(|e| {
+        logger.error(&format!("Error binding TCP: {}", e));
+        ServerError::TcpBindError(e)
+    })?;
     logger.info("Servidor TLS escuchando en 0.0.0.0:9000");
     for stream in listener.incoming() {
         match stream {
@@ -83,14 +78,17 @@ pub fn accept_loop(
                     Ok(addr) => addr.to_string(),
                     Err(_) => "unknown".to_string(),
                 };
-                
+
                 logger.info(&format!("Nueva conexión TLS desde: {}", peer_addr));
 
                 let state_clone = Arc::clone(&state);
                 let tls_config_clone = Arc::clone(&tls_config);
                 thread::spawn(move || {
-                    let client_logger = SimpleLogger::new(&format!("CLIENT_{}", peer_addr), "server.log");
-                    if let Err(e) = handle_client(socket, state_clone, tls_config_clone, &client_logger) {
+                    let client_logger =
+                        SimpleLogger::new(&format!("CLIENT_{}", peer_addr), "server.log");
+                    if let Err(e) =
+                        handle_client(socket, state_clone, tls_config_clone, &client_logger)
+                    {
                         client_logger.error(&format!("Error en cliente: {}", e));
                     }
                 });
@@ -130,7 +128,6 @@ pub fn handle_client(
     logger.info(&format!("Usuario {} desconectado", user_id));
     Ok(())
 }
-
 
 pub fn login_register_loop(
     stream: &mut TlsStream,
@@ -194,7 +191,7 @@ pub fn message_loop(
                     cleanup_user_on_disconnect(client_id, state, logger);
                     return;
                 }
-                receive_channel_with_timeout(stream, &rx);
+                receive_channel_with_timeout(stream, rx);
                 continue;
             }
         };
@@ -213,6 +210,6 @@ pub fn message_loop(
         let event = Event::new_from_client_message(msg, client_id, Arc::clone(resp_tx));
         let response = event.execute(state);
         let _ = resp_tx.send(response);
-        receive_channel(stream, &rx);
+        receive_channel(stream, rx);
     }
 }

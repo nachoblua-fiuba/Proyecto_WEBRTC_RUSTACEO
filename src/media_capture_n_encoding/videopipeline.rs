@@ -1,23 +1,23 @@
 use super::encodedframergb8::{EncodeFrame, EncodedFrame, H264Encoder};
-use super::framergb8::{GenerateFrameRgb8, FrameRgb8};
+use super::framergb8::{FrameRgb8, GenerateFrameRgb8};
 use super::{decodedframeiterator, opencvsource};
 
+use crate::ice_stun::IceTransport;
 use crate::media_capture_n_encoding::frameassembly::{FrameAssemblerConfig, RtpFrameAssembler};
 use crate::media_capture_n_encoding::framejitterbuffer::FrameJitterBuffer;
 use crate::rtp::h264rtp_packetizer::H264RtpPacketizer;
 use crate::rtp::rtcp::{Rtcp, RtcpStats, RtcpStatsTracker};
-use crate::rtp::srtp::{SrtpContext, SrtcpContext};
-use crate::ice_stun::IceTransport;
+use crate::rtp::srtp::{SrtcpContext, SrtpContext};
 
 use std::io::ErrorKind;
-use std::sync::{Arc, RwLock, Mutex};
-use std::thread::{self, sleep};
-use std::sync::mpsc::{self, Receiver, SyncSender, Sender};
 use std::net::SocketAddr;
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::{Arc, Mutex, RwLock};
+use std::thread::{self, sleep};
 
 use super::decodedframeiterator::DecodeFrame;
-use std::net::UdpSocket;
 use crate::media_capture_n_encoding::mediaerror::MediaError;
+use std::net::UdpSocket;
 
 use std::time::{Duration, Instant};
 
@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 #[derive(Debug)]
 pub enum RtcpMessage {
     RequestPli,
-    ReceivedRtpPacket { seq: u16, timestamp: u32 }, 
+    ReceivedRtpPacket { seq: u16, timestamp: u32 },
     SentRtpPacket { timestamp: u32, payload_size: usize },
 }
 
@@ -43,8 +43,8 @@ pub struct BidirectionalMediaPipeline {
 //video pipeline bidireccional
 impl BidirectionalMediaPipeline {
     pub fn new(
-        local_ssrc: u32, 
-        remote_ssrc: u32, 
+        local_ssrc: u32,
+        remote_ssrc: u32,
         shutdown_lock: Arc<RwLock<bool>>,
         stats_sender: Option<Sender<RtcpStats>>,
     ) -> Self {
@@ -67,7 +67,7 @@ impl BidirectionalMediaPipeline {
     ) -> Result<(), MediaError> {
         if dtls_keying_material.len() != 60 {
             return Err(MediaError::CryptoError(
-                "DTLS keying material debe ser 60 bytes".to_string()
+                "DTLS keying material debe ser 60 bytes".to_string(),
             ));
         }
 
@@ -116,52 +116,62 @@ impl BidirectionalMediaPipeline {
         feed_local: Option<SyncSender<FrameRgb8>>,
         feed_remote: SyncSender<FrameRgb8>,
     ) -> Result<(), MediaError> {
-        if self.srtp_send.is_none() || self.srtp_recv.is_none() ||
-           self.srtcp_send.is_none() || self.srtcp_recv.is_none() {
+        if self.srtp_send.is_none()
+            || self.srtp_recv.is_none()
+            || self.srtcp_send.is_none()
+            || self.srtcp_recv.is_none()
+        {
             return Err(MediaError::CryptoError(
-                "SRTP no inicializado. Llama a initialize_srtp() primero".to_string()
+                "SRTP no inicializado. Llama a initialize_srtp() primero".to_string(),
             ));
         }
 
         let remote_rtp_addr = *rtp_send_transport.remote_addr();
         let remote_rtcp_addr = *rtcp_transport.remote_addr();
-        
+
         // Clonar los sockets
-        let rtp_send_socket = rtp_send_transport.socket().try_clone()
+        let rtp_send_socket = rtp_send_transport
+            .socket()
+            .try_clone()
             .map_err(|_| MediaError::CloningError("Failed to clone RTP send socket".to_string()))?;
-        let rtp_recv_socket = rtp_recv_transport.socket().try_clone()
+        let rtp_recv_socket = rtp_recv_transport
+            .socket()
+            .try_clone()
             .map_err(|_| MediaError::CloningError("Failed to clone RTP recv socket".to_string()))?;
-        let rtcp_send_socket = rtcp_transport.socket().try_clone()
+        let rtcp_send_socket = rtcp_transport
+            .socket()
+            .try_clone()
             .map_err(|_| MediaError::CloningError("Failed to clone RTCP socket".to_string()))?;
-        let rtcp_recv_socket = rtcp_transport.socket().try_clone()
-            .map_err(|_| MediaError::CloningError("Failed to clone RTCP socket for recv".to_string()))?;
-        
+        let rtcp_recv_socket = rtcp_transport.socket().try_clone().map_err(|_| {
+            MediaError::CloningError("Failed to clone RTCP socket for recv".to_string())
+        })?;
+
         // Tomar los contextos SRTP
         let srtp_send = self.srtp_send.take().unwrap();
         let srtp_recv = self.srtp_recv.take().unwrap();
         let srtcp_send = self.srtcp_send.take().unwrap();
         let srtcp_recv = self.srtcp_recv.take().unwrap();
-        
+
         // Crear stats tracker compartido
         let stats_tracker = Arc::new(Mutex::new(RtcpStatsTracker::new(
             self.local_ssrc,
             self.remote_ssrc,
             self.stats_sender.clone(),
         )));
-        
+
         // channels
         // SEND PATH: capture -> encode -> send
         let buffer = Arc::new(RwLock::new(None::<FrameRgb8>));
         let (encoded_tx, encoded_rx) = mpsc::sync_channel(0);
         let (ready_tx, ready_rx) = mpsc::sync_channel(0);
-        
+
         // RECEIVE PATH: network -> assemble -> decode -> jitter buffer -> display
-        let (assembled_tx, assembled_rx) = mpsc::sync_channel(10);  // Assembler -> Decoder
-        let (decoded_tx, decoded_rx) = mpsc::sync_channel(5);       // Decoder -> Jitter Buffer/Display
-        
+        let (assembled_tx, assembled_rx) = mpsc::sync_channel(10); // Assembler -> Decoder
+        let (decoded_tx, decoded_rx) = mpsc::sync_channel(5); // Decoder -> Jitter Buffer/Display
+
         let (pli_tx, pli_rx) = mpsc::channel::<()>();
         let (rtcp_msg_tx, rtcp_msg_rx) = mpsc::channel::<RtcpMessage>();
-        
+
         let shutdown_lock = Arc::clone(&self.shutdown_lock);
         let local_ssrc = self.local_ssrc;
         let remote_ssrc = self.remote_ssrc;
@@ -175,7 +185,7 @@ impl BidirectionalMediaPipeline {
                 let _ = Self::capture_loop(buffer_clone, feed_local, shutdown_clone);
             })
             .map_err(|_| MediaError::SpawnError("Failed to spawn capture thread".to_string()))?;
-        
+
         // Encoding thread
         let buffer_clone = Arc::clone(&buffer);
         let shutdown_clone = Arc::clone(&shutdown_lock);
@@ -183,10 +193,16 @@ impl BidirectionalMediaPipeline {
         let encoding_handle = thread::Builder::new()
             .name("bidir-encoding".to_string())
             .spawn(move || {
-                let _ = Self::encoding_loop(buffer_clone, encoded_tx, ready_rx, pli_rx_clone, shutdown_clone);
+                let _ = Self::encoding_loop(
+                    buffer_clone,
+                    encoded_tx,
+                    ready_rx,
+                    pli_rx_clone,
+                    shutdown_clone,
+                );
             })
             .map_err(|_| MediaError::SpawnError("Failed to spawn encoding thread".to_string()))?;
-        
+
         // Sending thread ( stats tracking)
         let shutdown_clone = Arc::clone(&shutdown_lock);
         let stats_clone = Arc::clone(&stats_tracker);
@@ -195,13 +211,19 @@ impl BidirectionalMediaPipeline {
             .name("bidir-sending".to_string())
             .spawn(move || {
                 let _ = Self::srtp_sending_loop(
-                    encoded_rx, ready_tx, rtp_send_socket, remote_rtp_addr,
-                    srtp_send, stats_clone, rtcp_msg_tx_send, shutdown_clone
+                    encoded_rx,
+                    ready_tx,
+                    rtp_send_socket,
+                    remote_rtp_addr,
+                    srtp_send,
+                    stats_clone,
+                    rtcp_msg_tx_send,
+                    shutdown_clone,
                 );
             })
             .map_err(|_| MediaError::SpawnError("Failed to spawn sending thread".to_string()))?;
-        
-        // Receiving thread (stats tracking) 
+
+        // Receiving thread (stats tracking)
         let shutdown_clone = Arc::clone(&shutdown_lock);
         let stats_clone = Arc::clone(&stats_tracker);
         let rtcp_msg_tx_recv = rtcp_msg_tx.clone();
@@ -209,22 +231,27 @@ impl BidirectionalMediaPipeline {
             .name("bidir-receiving".to_string())
             .spawn(move || {
                 let _ = Self::srtp_receiving_loop(
-                    rtp_recv_socket, assembled_tx, srtp_recv, 
-                    stats_clone, rtcp_msg_tx_recv, shutdown_clone
+                    rtp_recv_socket,
+                    assembled_tx,
+                    srtp_recv,
+                    stats_clone,
+                    rtcp_msg_tx_recv,
+                    shutdown_clone,
                 );
             })
             .map_err(|_| MediaError::SpawnError("Failed to spawn receiving thread".to_string()))?;
-        
+
         // Decoding thread - decodes as fast as possible, sends to jitter buffer
         let shutdown_clone = Arc::clone(&shutdown_lock);
         let rtcp_msg_tx_dec = rtcp_msg_tx.clone();
         let decoding_handle = thread::Builder::new()
             .name("bidir-decoding".to_string())
             .spawn(move || {
-                let _ = Self::decoding_loop(assembled_rx, decoded_tx, rtcp_msg_tx_dec, shutdown_clone);
+                let _ =
+                    Self::decoding_loop(assembled_rx, decoded_tx, rtcp_msg_tx_dec, shutdown_clone);
             })
             .map_err(|_| MediaError::SpawnError("Failed to spawn decoding thread".to_string()))?;
-        
+
         // jitter buffer + display thread - smooths output to feed_remote at steady rate
         let shutdown_clone = Arc::clone(&shutdown_lock);
         let jitter_handle = thread::Builder::new()
@@ -232,23 +259,33 @@ impl BidirectionalMediaPipeline {
             .spawn(move || {
                 let _ = Self::jitter_display_loop(decoded_rx, feed_remote, shutdown_clone, 60, 100);
             })
-            .map_err(|_| MediaError::SpawnError("Failed to spawn jitter/display thread".to_string()))?;
-        
-        // RTCP handler thread 
+            .map_err(|_| {
+                MediaError::SpawnError("Failed to spawn jitter/display thread".to_string())
+            })?;
+
+        // RTCP handler thread
         let shutdown_clone = Arc::clone(&shutdown_lock);
         let stats_clone = Arc::clone(&stats_tracker);
         let rtcp_handle = thread::Builder::new()
             .name("bidir-rtcp".to_string())
             .spawn(move || {
                 let _ = Self::rtcp_handler_loop(
-                    rtcp_send_socket, rtcp_recv_socket, remote_rtcp_addr,
-                    local_ssrc, remote_ssrc,
-                    srtcp_send, srtcp_recv,
-                    stats_clone, rtcp_msg_rx, pli_tx,
-                    shutdown_clone
+                    rtcp_send_socket,
+                    rtcp_recv_socket,
+                    remote_rtcp_addr,
+                    local_ssrc,
+                    remote_ssrc,
+                    srtcp_send,
+                    srtcp_recv,
+                    stats_clone,
+                    rtcp_msg_rx,
+                    pli_tx,
+                    shutdown_clone,
                 );
             })
-            .map_err(|_| MediaError::SpawnError("Failed to spawn RTCP handler thread".to_string()))?;
+            .map_err(|_| {
+                MediaError::SpawnError("Failed to spawn RTCP handler thread".to_string())
+            })?;
 
         // Esperar a que terminen todos las threads
         capture_handle.join().ok();
@@ -265,13 +302,13 @@ impl BidirectionalMediaPipeline {
     // ========== THREAD LOOPS ==========
 
     fn capture_loop(
-        buffer: Arc<RwLock<Option<FrameRgb8>>>, 
+        buffer: Arc<RwLock<Option<FrameRgb8>>>,
         feed_local: Option<SyncSender<FrameRgb8>>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
         let mut source = opencvsource::OpencvSource::new(0)
             .map_err(|_| MediaError::CaptureError("No se pudo abrir la camara".to_string()))?;
-        
+
         loop {
             if let Ok(lock) = shutdown_lock.read() {
                 if *lock {
@@ -280,13 +317,14 @@ impl BidirectionalMediaPipeline {
                 }
             }
 
-            let nuevo_frame = source.next_frame()
-                .map_err(|_| MediaError::CaptureError("No se pudo conseguir un nuevo frame".to_string()))?;
+            let nuevo_frame = source.next_frame().map_err(|_| {
+                MediaError::CaptureError("No se pudo conseguir un nuevo frame".to_string())
+            })?;
 
             if let Some(ref sender) = feed_local {
                 sender.send(nuevo_frame.clone()).ok();
             }
-            
+
             if let Ok(mut writer) = buffer.write() {
                 *writer = Some(nuevo_frame);
             }
@@ -316,13 +354,15 @@ impl BidirectionalMediaPipeline {
                 println!("[BIDIR-ENCODING] PLI received, forcing keyframe");
                 encoder.force_intra_frame();
             }
-            
+
             let encoded = {
-                let reader = buffer.read()
-                    .map_err(|_| MediaError::CaptureError("no se pudo adquirir el frame".to_string()))?;
-                
+                let reader = buffer.read().map_err(|_| {
+                    MediaError::CaptureError("no se pudo adquirir el frame".to_string())
+                })?;
+
                 match reader.as_ref() {
-                    Some(frame) => encoder.encode(frame)
+                    Some(frame) => encoder
+                        .encode(frame)
                         .map_err(|_| MediaError::EncodingError("Failed to encode".to_string()))?,
                     None => {
                         drop(reader);
@@ -330,11 +370,13 @@ impl BidirectionalMediaPipeline {
                     }
                 }
             };
-            
+
             if sender.send(encoded).is_err() {
-                break Err(MediaError::ChannelError("Failed to send encoded frame".to_string()));
+                break Err(MediaError::ChannelError(
+                    "Failed to send encoded frame".to_string(),
+                ));
             }
-            
+
             if receiver.recv().is_err() {
                 break Err(MediaError::ChannelError("Sending loop closed".to_string()));
             }
@@ -363,19 +405,20 @@ impl BidirectionalMediaPipeline {
                 }
             }
 
-            let encoded_frame = receiver.recv()
-                .map_err(|_| MediaError::ChannelError("Failed to receive encoded frame".to_string()))?;
-            
+            let encoded_frame = receiver.recv().map_err(|_| {
+                MediaError::ChannelError("Failed to receive encoded frame".to_string())
+            })?;
+
             let data = &encoded_frame.data;
             let rtp_packets = packetizer.packetize(data, timestamp);
-            
+
             for rtp_packet in &rtp_packets {
                 let packet_size = rtp_packet.len();
-                
+
                 match srtp_send.protect(rtp_packet) {
                     Ok(srtp_packet) => {
                         socket.send_to(&srtp_packet, receiver_addr).ok();
-                        
+
                         // track each packet sent
                         if let Ok(mut tracker) = stats_tracker.lock() {
                             tracker.record_sent_packet(timestamp, packet_size);
@@ -388,7 +431,7 @@ impl BidirectionalMediaPipeline {
             }
 
             timestamp = timestamp.wrapping_add(TIMESTAMP_INCREMENTO);
-            
+
             sender.send(()).ok();
         }
     }
@@ -407,9 +450,11 @@ impl BidirectionalMediaPipeline {
             max_seq_gap: 50,
         };
         let mut assembler = RtpFrameAssembler::new(config);
-        
-        socket.set_read_timeout(Some(Duration::from_millis(5000))).ok();
-        
+
+        socket
+            .set_read_timeout(Some(Duration::from_millis(5000)))
+            .ok();
+
         loop {
             if let Ok(lock) = shutdown_lock.read() {
                 if *lock {
@@ -430,25 +475,32 @@ impl BidirectionalMediaPipeline {
                     if rtp_packet.len() >= 12 {
                         let seq = u16::from_be_bytes([rtp_packet[2], rtp_packet[3]]);
                         let timestamp = u32::from_be_bytes([
-                            rtp_packet[4], rtp_packet[5], rtp_packet[6], rtp_packet[7]
+                            rtp_packet[4],
+                            rtp_packet[5],
+                            rtp_packet[6],
+                            rtp_packet[7],
                         ]);
-                        
+
                         // actualizar receiver stats
                         if let Ok(mut tracker) = stats_tracker.lock() {
                             tracker.record_received_packet(seq, timestamp);
                         }
-                        
+
                         // notificar a la thread RTCP
                         let _ = rtcp_msg_tx.send(RtcpMessage::ReceivedRtpPacket { seq, timestamp });
                     }
 
                     if let Some((frame, ts)) = assembler.add_packet(&rtp_packet) {
                         if sender.send((frame, ts)).is_err() {
-                            break Err(MediaError::ChannelError("Decoder channel closed".to_string()));
+                            break Err(MediaError::ChannelError(
+                                "Decoder channel closed".to_string(),
+                            ));
                         }
                     }
                 }
-                Err(ref e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
+                Err(ref e)
+                    if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut =>
+                {
                     println!("[BIDIR-RECEIVING] Socket WouldBlock or TimedOut");
                     if let Ok(mut lock) = shutdown_lock.write() {
                         *lock = true;
@@ -469,9 +521,9 @@ impl BidirectionalMediaPipeline {
     ) -> Result<(), MediaError> {
         let mut decoder = decodedframeiterator::H264Decoder::new()
             .map_err(|_| MediaError::DecodingError("no se pudo crear el decoder".to_string()))?;
-        
+
         let mut error_count = 0;
-        
+
         loop {
             if let Ok(lock) = shutdown_lock.read() {
                 if *lock {
@@ -480,8 +532,9 @@ impl BidirectionalMediaPipeline {
                 }
             }
 
-            let (encoded_frame, _timestamp) = receiver.recv()
-                .map_err(|_| MediaError::ChannelError("channel assembler->decoder closed".to_string()))?;
+            let (encoded_frame, _timestamp) = receiver.recv().map_err(|_| {
+                MediaError::ChannelError("channel assembler->decoder closed".to_string())
+            })?;
 
             match decoder.decode(&encoded_frame) {
                 Ok(Some(frame)) => {
@@ -489,10 +542,10 @@ impl BidirectionalMediaPipeline {
                     if sender.try_send(frame).is_err() {
                         println!("[BIDIR-DECODING] Channel to jitter buffer full, dropping frame");
                     }
-                },
+                }
                 Ok(None) => {
                     continue;
-                },
+                }
                 Err(_) => {
                     error_count += 1;
                     if error_count >= 3 {
@@ -500,7 +553,7 @@ impl BidirectionalMediaPipeline {
                         let _ = rtcp_msg_tx.send(RtcpMessage::RequestPli);
                         error_count = 0;
                     }
-                },
+                }
             }
         }
     }
@@ -514,9 +567,9 @@ impl BidirectionalMediaPipeline {
     ) -> Result<(), MediaError> {
         let frame_interval = Duration::from_secs_f64(1.0 / target_fps as f64);
         let mut buffer = FrameJitterBuffer::new(Duration::from_millis(initial_buffer_delay_ms));
-        
+
         let mut next_display_time = Instant::now();
-        
+
         loop {
             if let Ok(lock) = shutdown_lock.read() {
                 if *lock {
@@ -524,7 +577,7 @@ impl BidirectionalMediaPipeline {
                     break Ok(());
                 }
             }
-            
+
             // drain all available decoded frames into jitter buffer
             while let Ok(frame) = decoded_rx.try_recv() {
                 buffer.push(frame);
@@ -540,7 +593,9 @@ impl BidirectionalMediaPipeline {
             if let Some(frame) = buffer.pop() {
                 // send to display
                 if display_tx.send(frame).is_err() {
-                    break Err(MediaError::ChannelError("Display channel closed".to_string()));
+                    break Err(MediaError::ChannelError(
+                        "Display channel closed".to_string(),
+                    ));
                 }
             }
 
@@ -563,26 +618,28 @@ impl BidirectionalMediaPipeline {
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
         println!("[BIDIR-RTCP] Started RTCP handler for bidirectional SR/RR");
-        
-        recv_socket.set_read_timeout(Some(Duration::from_millis(100))).ok();
-        
+
+        recv_socket
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .ok();
+
         let mut last_sr_time = Instant::now();
         let mut last_stats_report = Instant::now();
-        let sr_interval = Duration::from_secs(5);        //  SR 5 sec aprox
+        let sr_interval = Duration::from_secs(5); //  SR 5 sec aprox
         let stats_report_interval = Duration::from_secs(10); // Reporte de stats cada 10 sec aprox
         let mut current_timestamp: u32 = 0;
         let mut pending_pli = false;
-        
+
         loop {
             if let Ok(lock) = shutdown_lock.read() {
                 if *lock {
                     println!("[BIDIR-RTCP] Shutdown, sending BYE");
-                    
+
                     let bye = Rtcp::nuevo_bye(local_ssrc, Some("Connection closed".to_string()));
                     if let Ok(srtcp_bytes) = srtcp_send.protect(&bye.a_bytes()) {
                         let _ = send_socket.send_to(&srtcp_bytes, remote_rtcp_addr);
                     }
-                    
+
                     break Ok(());
                 }
             }
@@ -617,12 +674,14 @@ impl BidirectionalMediaPipeline {
             if last_sr_time.elapsed() >= sr_interval {
                 if let Ok(mut tracker) = stats_tracker.lock() {
                     let sr = tracker.generate_sr(current_timestamp);
-                    
+
                     if let Ok(srtcp_bytes) = srtcp_send.protect(&sr.a_bytes()) {
                         if send_socket.send_to(&srtcp_bytes, remote_rtcp_addr).is_ok() {
                             if let Some(ref si) = sr.sender_info {
-                                println!("[BIDIR-RTCP] ✓ Sent SR: {} packets sent, {} octets | RR: received={}, lost={}, jitter={}",
-                                    si.packet_count, si.octet_count,
+                                println!(
+                                    "[BIDIR-RTCP] ✓ Sent SR: {} packets sent, {} octets | RR: received={}, lost={}, jitter={}",
+                                    si.packet_count,
+                                    si.octet_count,
                                     tracker.receiver_stats.packets_received,
                                     tracker.receiver_stats.cumulative_lost(),
                                     tracker.receiver_stats.jitter as u32
@@ -684,7 +743,9 @@ impl BidirectionalMediaPipeline {
                         }
                     }
                 }
-                Err(ref e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
+                Err(ref e)
+                    if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut =>
+                {
                     // Normal timeout, continue
                 }
                 Err(e) => {
@@ -714,9 +775,14 @@ pub fn create_bidirectional_pipeline(
     stats_sender: Option<Sender<RtcpStats>>,
     shutdown_lock: Arc<RwLock<bool>>,
 ) -> Result<(), MediaError> {
-    let mut pipeline = BidirectionalMediaPipeline::new(
-        local_ssrc, remote_ssrc, shutdown_lock, stats_sender
-    );
+    let mut pipeline =
+        BidirectionalMediaPipeline::new(local_ssrc, remote_ssrc, shutdown_lock, stats_sender);
     pipeline.initialize_srtp(dtls_keying_material, i_am_client)?;
-    pipeline.start(rtp_send_transport, rtp_recv_transport, rtcp_transport, feed_local, feed_remote)
+    pipeline.start(
+        rtp_send_transport,
+        rtp_recv_transport,
+        rtcp_transport,
+        feed_local,
+        feed_remote,
+    )
 }

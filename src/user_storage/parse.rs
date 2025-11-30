@@ -39,8 +39,8 @@ fn unescape_field(field: &str) -> String {
 pub fn parse_line(line: &str) -> Result<(u64, String, String), FileError> {
     let mut parts = Vec::new();
     let mut current = String::new();
-    let mut chars = line.chars();
-    while let Some(c) = chars.next() {
+
+    for c in line.chars() {
         if c == ',' {
             if current.ends_with('\\') {
                 current.pop();

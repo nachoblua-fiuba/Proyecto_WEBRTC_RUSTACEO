@@ -18,8 +18,7 @@ pub enum MediaError {
 
     LockError(String),
 
-    CryptoError(String), 
+    CryptoError(String),
 
     UnknownError(String),
-
 }

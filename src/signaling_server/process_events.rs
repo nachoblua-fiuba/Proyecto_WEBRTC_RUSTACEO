@@ -17,9 +17,7 @@ pub fn process_register(
     password: &str,
     msg_type: &str,
 ) -> Result<u64, Message> {
-    if let Err(err_msg) = check_username_available(state, username, msg_type) {
-        return Err(err_msg);
-    }
+    check_username_available(state, username, msg_type)?;
     let mut state_w = state
         .write()
         .map_err(|_| build_base_ack(msg_type, "error", "Failed to acquire write lock"))?;

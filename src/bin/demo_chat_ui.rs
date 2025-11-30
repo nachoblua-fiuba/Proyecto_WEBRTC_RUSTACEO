@@ -1,6 +1,6 @@
+use roomrtc::config::init::init_config;
 use roomrtc::ui::ChatApp;
 use std::env;
-use roomrtc::config::init::init_config;
 
 fn main() -> Result<(), eframe::Error> {
     // 1) Leer argumentos de CLI

@@ -21,23 +21,25 @@ impl Message {
 
     pub fn insert(&mut self, key: String, value: String) {
         self.payload.insert(key, value);
-    } 
+    }
 
     /// Extrae el tipo del mensaje.
     fn parse_type(raw: &str) -> Result<String, ProtocolError> {
         raw.trim()
-            .splitn(2, '|')
+            .split('|')
             .next()
             .map(|s| s.to_string())
-            .ok_or(ProtocolError::DecodeError("Missing message type".to_string()))
+            .ok_or(ProtocolError::DecodeError(
+                "Missing message type".to_string(),
+            ))
     }
 
     /// Extrae y convierte el payload en HashMap.
     fn parse_payload(raw: &str) -> Result<HashMap<String, String>, ProtocolError> {
         let payload_str = raw
             .trim()
-            .splitn(2, '|')
-            .nth(1)
+            .split_once('|')
+            .map(|x| x.1)
             .ok_or(ProtocolError::DecodeError("Missing payload".to_string()))?;
 
         let mut payload = HashMap::new();
@@ -46,12 +48,12 @@ impl Message {
                 continue;
             }
             let mut kv = pair.splitn(2, '=');
-            let key = kv
-                .next()
-                .ok_or_else(|| ProtocolError::DecodeError(format!("Malformed key in pair '{}'", pair)))?;
-            let val = kv
-                .next()
-                .ok_or_else(|| ProtocolError::DecodeError(format!("Malformed value in pair '{}'", pair)))?;
+            let key = kv.next().ok_or_else(|| {
+                ProtocolError::DecodeError(format!("Malformed key in pair '{}'", pair))
+            })?;
+            let val = kv.next().ok_or_else(|| {
+                ProtocolError::DecodeError(format!("Malformed value in pair '{}'", pair))
+            })?;
             payload.insert(key.to_string(), val.to_string());
         }
         Ok(payload)
@@ -111,4 +113,3 @@ impl fmt::Display for Message {
         write!(f, "{}", self.encode())
     }
 }
-

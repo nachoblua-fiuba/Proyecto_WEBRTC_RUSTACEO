@@ -1,6 +1,6 @@
 use crate::ice_stun::errors::IceError;
-use crate::sdp::ErrorSDP;
 use crate::protocol::errors::ProtocolError;
+use crate::sdp::ErrorSDP;
 
 #[derive(Debug)]
 pub enum PeerError {
@@ -23,7 +23,7 @@ pub enum PeerError {
 
     IceError(IceError),
 
-    NoDataAvailable
+    NoDataAvailable,
 }
 
 impl std::fmt::Display for PeerError {
@@ -36,7 +36,7 @@ impl std::fmt::Display for PeerError {
             PeerError::GeneralError(msg) => write!(f, "GeneralError: {msg}"),
             PeerError::TransportNotConnected => writeln!(f, "Error: Transport not connected"),
             PeerError::IceError(err) => write!(f, "{err}"),
-            PeerError::NoDataAvailable => writeln!(f, "Error: No Data Available")
+            PeerError::NoDataAvailable => writeln!(f, "Error: No Data Available"),
         }
     }
 }

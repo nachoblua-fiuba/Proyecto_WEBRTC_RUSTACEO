@@ -93,7 +93,7 @@ pub fn gather_reflexive_candidates(
             Ok(addr) => addr,
             Err(_) => continue,
         };
-        let reflexive_candidate = create_reflexive_candidate(&candidate, public_addr);
+        let reflexive_candidate = create_reflexive_candidate(candidate, public_addr);
         let reflexive = Arc::new(reflexive_candidate);
         reflexive_candidates.push(reflexive);
     }

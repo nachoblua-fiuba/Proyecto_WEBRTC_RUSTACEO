@@ -27,7 +27,7 @@ pub fn persist_user_or_rollback(state: &mut ServerState, user_id: u64) -> bool {
             return false;
         }
     };
-    if let Err(_) = save_user(user) {
+    if save_user(user).is_err() {
         return false;
     }
     true

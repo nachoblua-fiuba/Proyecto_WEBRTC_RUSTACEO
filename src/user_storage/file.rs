@@ -28,6 +28,7 @@ pub fn load_users() -> Result<HashMap<u64, User>, FileError> {
         .read(true)
         .write(true)
         .create(true)
+        .truncate(false)
         .open(file_path)
         .map_err(FileError::Io)?;
     let reader = BufReader::new(file);

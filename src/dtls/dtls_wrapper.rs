@@ -1,7 +1,7 @@
+use crate::logger::SimpleLogger;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, UdpSocket};
 use udp_dtls::{Certificate, DtlsAcceptor, DtlsConnector, DtlsStream, Identity, UdpChannel};
-use crate::logger::SimpleLogger; 
 
 #[derive(Debug)]
 pub enum DtlsError {
@@ -49,9 +49,9 @@ impl DtlsTransport {
     pub fn new(socket: UdpSocket, is_client: bool) -> Result<Self, DtlsError> {
         let role = if is_client { "client" } else { "server" };
         let logger = SimpleLogger::new(&format!("DtlsTransport-{}", role), "videocall.log");
-        
+
         logger.info(&format!("Creando nuevo transporte DTLS como {}", role));
-        
+
         Ok(Self {
             socket,
             is_client,
@@ -64,17 +64,20 @@ impl DtlsTransport {
     /// Conecta al peer remoto y realiza el handshake DTLS
     pub fn connect(&mut self, remote_addr: SocketAddr) -> Result<(), DtlsError> {
         self.logger.info(&format!(
-            "Iniciando conexión DTLS como {} hacia {}", 
-            if self.is_client { "cliente" } else { "servidor" },
+            "Iniciando conexión DTLS como {} hacia {}",
+            if self.is_client {
+                "cliente"
+            } else {
+                "servidor"
+            },
             remote_addr
         ));
 
         let channel = UdpChannel {
-            socket: self.socket.try_clone()
-                .map_err(|e| {
-                    self.logger.error(&format!("Error clonando socket: {}", e));
-                    e
-                })?,
+            socket: self.socket.try_clone().map_err(|e| {
+                self.logger.error(&format!("Error clonando socket: {}", e));
+                e
+            })?,
             remote_addr,
         };
 
@@ -92,25 +95,21 @@ impl DtlsTransport {
     }
 
     /// Conecta como cliente DTLS
-    fn connect_as_client(
-        &self,
-        channel: UdpChannel
-    ) -> Result<DtlsStream<UdpChannel>, DtlsError> {
-
+    fn connect_as_client(&self, channel: UdpChannel) -> Result<DtlsStream<UdpChannel>, DtlsError> {
         println!("[DTLS-Client] Cargando certificados...");
 
         let root_ca_bytes = include_bytes!("../certificates/root-ca.der");
-        let root_ca = Certificate::from_der(root_ca_bytes)
-            .map_err(|e| {
-                self.logger.error(&format!("Error cargando CA: {:?}", e));
-                DtlsError::ConfigError(format!("Error cargando CA: {:?}", e))
-            })?;
+        let root_ca = Certificate::from_der(root_ca_bytes).map_err(|e| {
+            self.logger.error(&format!("Error cargando CA: {:?}", e));
+            DtlsError::ConfigError(format!("Error cargando CA: {:?}", e))
+        })?;
         let connector = DtlsConnector::builder()
             .add_root_certificate(root_ca)
             .danger_accept_invalid_hostnames(true)
             .build()
             .map_err(|e| {
-                self.logger.error(&format!("Error creando connector: {:?}", e));
+                self.logger
+                    .error(&format!("Error creando connector: {:?}", e));
                 DtlsError::ConfigError(format!("Error creando connector: {:?}", e))
             })?;
 
@@ -130,41 +129,37 @@ impl DtlsTransport {
                             continue;
                         }
                         Err(other) => {
-                            self.logger.error(&format!("Error en handshake DTLS (cliente): {:?}", other));
+                            self.logger
+                                .error(&format!("Error en handshake DTLS (cliente): {:?}", other));
                             return Err(DtlsError::HandshakeFailed(format!("{:?}", other)));
                         }
                     }
                 }
             }
             Err(other) => {
-                self.logger.error(&format!("Error en handshake DTLS (cliente): {:?}", other));
+                self.logger
+                    .error(&format!("Error en handshake DTLS (cliente): {:?}", other));
                 return Err(DtlsError::HandshakeFailed(format!("{:?}", other)));
             }
         }
     }
 
-
     /// Conecta como servidor DTLS
-    fn connect_as_server(
-        &self,
-        channel: UdpChannel
-    ) -> Result<DtlsStream<UdpChannel>, DtlsError> {
-
+    fn connect_as_server(&self, channel: UdpChannel) -> Result<DtlsStream<UdpChannel>, DtlsError> {
         self.logger.info("Cargando identidad para servidor DTLS...");
 
         let identity_bytes = include_bytes!("../certificates/identity.p12");
-        let identity = Identity::from_pkcs12(identity_bytes, "mypass")
-            .map_err(|e| {
-                self.logger.error(&format!("Error cargando identidad: {:?}", e));
-                DtlsError::ConfigError(format!("Error cargando identidad: {:?}", e))
-            })?;
+        let identity = Identity::from_pkcs12(identity_bytes, "mypass").map_err(|e| {
+            self.logger
+                .error(&format!("Error cargando identidad: {:?}", e));
+            DtlsError::ConfigError(format!("Error cargando identidad: {:?}", e))
+        })?;
 
-        let acceptor = DtlsAcceptor::builder(identity)
-            .build()
-            .map_err(|e| {
-                self.logger.error(&format!("Error creando acceptor: {:?}", e));
-                DtlsError::ConfigError(format!("Error creando acceptor: {:?}", e))
-            })?;
+        let acceptor = DtlsAcceptor::builder(identity).build().map_err(|e| {
+            self.logger
+                .error(&format!("Error creando acceptor: {:?}", e));
+            DtlsError::ConfigError(format!("Error creando acceptor: {:?}", e))
+        })?;
 
         self.logger.info("Realizando handshake como servidor DTLS");
 
@@ -184,14 +179,16 @@ impl DtlsTransport {
                             continue;
                         }
                         Err(other) => {
-                            self.logger.error(&format!("Error en handshake servidor DTLS: {:?}", other));
+                            self.logger
+                                .error(&format!("Error en handshake servidor DTLS: {:?}", other));
                             return Err(DtlsError::HandshakeFailed(format!("{:?}", other)));
                         }
                     }
                 }
             }
             Err(other) => {
-                self.logger.error(&format!("Error en handshake servidor DTLS: {:?}", other));
+                self.logger
+                    .error(&format!("Error en handshake servidor DTLS: {:?}", other));
                 return Err(DtlsError::HandshakeFailed(format!("{:?}", other)));
             }
         }
@@ -203,17 +200,16 @@ impl DtlsTransport {
             return Err(DtlsError::CryptoError("DTLS no conectado".into()));
         }
 
-        let stream = self.stream.as_mut()
-            .ok_or_else(|| {
-                self.logger.error("Stream no disponible para encriptación");
-                DtlsError::CryptoError("Stream no disponible".into())
-            })?;
+        let stream = self.stream.as_mut().ok_or_else(|| {
+            self.logger.error("Stream no disponible para encriptación");
+            DtlsError::CryptoError("Stream no disponible".into())
+        })?;
 
-        stream.write_all(data)
-            .map_err(|e| {
-                self.logger.error(&format!("Error escribiendo datos encriptados: {}", e));
-                DtlsError::CryptoError(format!("Error escribiendo: {}", e))
-            })?;
+        stream.write_all(data).map_err(|e| {
+            self.logger
+                .error(&format!("Error escribiendo datos encriptados: {}", e));
+            DtlsError::CryptoError(format!("Error escribiendo: {}", e))
+        })?;
 
         Ok(data.to_vec())
     }
@@ -224,18 +220,18 @@ impl DtlsTransport {
             return Err(DtlsError::CryptoError("DTLS no conectado".into()));
         }
 
-        let stream = self.stream.as_mut()
-            .ok_or_else(|| {
-                self.logger.error("Stream no disponible para desencriptación");
-                DtlsError::CryptoError("Stream no disponible".into())
-            })?;
+        let stream = self.stream.as_mut().ok_or_else(|| {
+            self.logger
+                .error("Stream no disponible para desencriptación");
+            DtlsError::CryptoError("Stream no disponible".into())
+        })?;
 
         let mut buffer = vec![0u8; data.len()];
-        let n = stream.read(&mut buffer)
-            .map_err(|e| {
-                self.logger.error(&format!("Error leyendo datos desencriptados: {}", e));
-                DtlsError::CryptoError(format!("Error leyendo: {}", e))
-            })?;
+        let n = stream.read(&mut buffer).map_err(|e| {
+            self.logger
+                .error(&format!("Error leyendo datos desencriptados: {}", e));
+            DtlsError::CryptoError(format!("Error leyendo: {}", e))
+        })?;
 
         buffer.truncate(n);
         Ok(buffer)
@@ -247,13 +243,16 @@ impl DtlsTransport {
             return Err(DtlsError::CryptoError("DTLS no conectado".into()));
         }
 
-        let stream = self.stream.as_ref()
+        let stream = self
+            .stream
+            .as_ref()
             .ok_or_else(|| DtlsError::CryptoError("Stream no disponible".into()))?;
 
-        let key_material = stream.keying_material(60)
+        let key_material = stream
+            .keying_material(60)
             .map_err(|e| DtlsError::CryptoError(format!("Error exportando claves: {:?}", e)))?;
 
-        // se divide el material según RFC 
+        // se divide el material según RFC
         let client_write_key = key_material[0..16].to_vec();
         let server_write_key = key_material[16..32].to_vec();
         let client_write_salt = key_material[32..46].to_vec();
@@ -285,11 +284,11 @@ impl DtlsTransport {
     /// Cierra la conexión DTLS
     pub fn shutdown(&mut self) -> Result<(), DtlsError> {
         if let Some(stream) = &mut self.stream {
-            stream.shutdown()
-                .map_err(|e| {
-                    self.logger.error(&format!("Error durante shutdown DTLS: {}", e));
-                    DtlsError::IoError(e)
-                })?;
+            stream.shutdown().map_err(|e| {
+                self.logger
+                    .error(&format!("Error durante shutdown DTLS: {}", e));
+                DtlsError::IoError(e)
+            })?;
             self.connected = false;
         }
         Ok(())

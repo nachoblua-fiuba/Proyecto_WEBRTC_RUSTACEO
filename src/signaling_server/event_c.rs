@@ -33,7 +33,7 @@ impl Event {
         Event {
             message: msg,
             client_id: None,
-            client_tx: client_tx,
+            client_tx,
         }
     }
 
@@ -45,7 +45,7 @@ impl Event {
         Event {
             message: msg,
             client_id: Some(client_id),
-            client_tx: client_tx,
+            client_tx,
         }
     }
 
@@ -209,10 +209,7 @@ impl Event {
             None => "",
         };
         match process_answer(state, caller_id, responder_id, sdp, msg_type) {
-            Ok(()) => {
-                let resp = build_base_ack(msg_type, "ok", "");
-                resp
-            }
+            Ok(()) => build_base_ack(msg_type, "ok", ""),
             Err(msg) => {
                 rollback_answer(state, caller_id, responder_id);
                 msg

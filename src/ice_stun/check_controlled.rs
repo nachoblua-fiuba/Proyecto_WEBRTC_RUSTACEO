@@ -1,3 +1,4 @@
+use crate::config::utils::load_int;
 use crate::ice_stun::checklist::CheckList;
 use crate::ice_stun::errors::IceError;
 use crate::ice_stun::ice_transport::IceTransport;
@@ -5,14 +6,17 @@ use crate::ice_stun::message::IncomingMsg;
 use crate::ice_stun::pair::CandidatePair;
 use crate::ice_stun::stun_request::StunRequest;
 use crate::ice_stun::stun_response::StunResponse;
+use crate::logger::logger::SimpleLogger;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::net::UdpSocket;
-use std::sync::{Arc, mpsc, atomic::{AtomicBool, Ordering}};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 use std::thread;
 use std::time::Duration;
-use crate::logger::logger::SimpleLogger;
-use crate::config::utils::load_int;
 
 fn parse_stun_request(bytes: &[u8]) -> Result<StunRequest, IceError> {
     let msg_type = u16::from_be_bytes([bytes[0], bytes[1]]);
@@ -97,7 +101,14 @@ pub fn run_controlled(
         let stop_clone = Arc::clone(&stop_flag);
 
         let handle = thread::spawn(move || {
-            handle_requests(sock, tx_clone, &local_ufrag, &remote_ufrag, &password, stop_clone)
+            handle_requests(
+                sock,
+                tx_clone,
+                &local_ufrag,
+                &remote_ufrag,
+                &password,
+                stop_clone,
+            )
         });
         handles.push(handle);
     }
@@ -113,8 +124,11 @@ pub fn run_controlled(
         let _ = handle.join();
     }
 
-     logger.info(&format!("Inicializando DTLS en {} transportes...", transports.len()));
-    
+    logger.info(&format!(
+        "Inicializando DTLS en {} transportes...",
+        transports.len()
+    ));
+
     for transport in &mut transports {
         // El peer controlled actúa como SERVIDOR DTLS
         if let Err(e) = transport.init_dtls_with_role(false) {
@@ -124,12 +138,15 @@ pub fn run_controlled(
                 context: None,
             });
         }
-        
-        logger.info(&format!("DTLS inicializado para componente {:?}", transport.component()));
+
+        logger.info(&format!(
+            "DTLS inicializado para componente {:?}",
+            transport.component()
+        ));
     }
 
     logger.info("Realizando handshake DTLS...");
-    
+
     for transport in &mut transports {
         if let Err(e) = transport.connect_dtls() {
             logger.error(&format!("Error en handshake DTLS: {}", e));
@@ -138,8 +155,11 @@ pub fn run_controlled(
                 context: None,
             });
         }
-        
-        logger.info(&format!("Handshake DTLS completado para componente {:?}", transport.component()));
+
+        logger.info(&format!(
+            "Handshake DTLS completado para componente {:?}",
+            transport.component()
+        ));
     }
 
     logger.info("Todos los transportes con DTLS establecido");
@@ -155,7 +175,7 @@ fn handle_incoming_messages(
     use std::collections::HashSet;
     let mut components_done: HashSet<u8> = HashSet::new();
     let num_components = checklists.len();
-    
+
     while components_done.len() < num_components {
         let msg = match rx.recv() {
             Ok(m) => m,
@@ -166,18 +186,18 @@ fn handle_incoming_messages(
                 });
             }
         };
-        
+
         for (&component_id, checklist) in checklists.iter_mut() {
             if components_done.contains(&component_id) {
                 continue;
             }
-            
+
             if let Some(pair) = checklist
                 .pairs_mut()
                 .iter_mut()
                 .find(|p| p.matches_incoming(msg.socket_local(), msg.src(), Some(msg.priority())))
             {
-                if let Err(_) = nominate_pair(pair, transports, msg.src()) {
+                if nominate_pair(pair, transports, msg.src()).is_err() {
                     pair.mark_failed();
                     continue;
                 }
@@ -186,7 +206,7 @@ fn handle_incoming_messages(
             }
         }
     }
-    
+
     Ok(())
 }
 
@@ -196,17 +216,25 @@ fn nominate_pair(
     remote_src: SocketAddr,
 ) -> Result<(), IceError> {
     pair.nominate();
-    
+
     let sock = pair.local_socket().ok_or(IceError::UnknownState {
         state: "CandidatePair has no socket".to_string(),
         context: None,
     })?;
-    
+
     // Crear transport con Arc<UdpSocket>
-    let logger = SimpleLogger::new(&format!("ICE_TRANSPORT_{:?}", pair.local().component()), "ice.log");
-    let transport = IceTransport::new(Arc::clone(sock), pair.local().component(), remote_src, logger);
+    let logger = SimpleLogger::new(
+        &format!("ICE_TRANSPORT_{:?}", pair.local().component()),
+        "ice.log",
+    );
+    let transport = IceTransport::new(
+        Arc::clone(sock),
+        pair.local().component(),
+        remote_src,
+        logger,
+    );
     transports.push(transport);
-    
+
     Ok(())
 }
 
@@ -237,7 +265,7 @@ fn handle_requests(
             Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
             Err(_) => break,
         };
-        
+
         let parsed = match stun_binding_response(
             &buf[..len],
             src,
@@ -249,9 +277,9 @@ fn handle_requests(
             Ok(info) => info,
             Err(_) => continue,
         };
-        
+
         let (priority, use_candidate) = parsed;
-        
+
         if use_candidate {
             let msg = IncomingMsg::new(local_addr, src, priority, use_candidate);
             if tx.send(msg).is_err() {

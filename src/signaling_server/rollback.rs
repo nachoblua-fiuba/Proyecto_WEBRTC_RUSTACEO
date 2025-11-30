@@ -6,11 +6,11 @@ pub fn rollback_reply_states(
     caller_id_opt: Option<u64>,
     responder_id_opt: Option<u64>,
 ) {
-    if let (Some(caller_id), Some(responder_id)) = (caller_id_opt, responder_id_opt) {
-        if let Ok(mut state_w) = state.write() {
-            state_w.mark_user_available(caller_id);
-            state_w.mark_user_available(responder_id);
-        }
+    if let (Some(caller_id), Some(responder_id)) = (caller_id_opt, responder_id_opt)
+        && let Ok(mut state_w) = state.write()
+    {
+        state_w.mark_user_available(caller_id);
+        state_w.mark_user_available(responder_id);
     }
 }
 

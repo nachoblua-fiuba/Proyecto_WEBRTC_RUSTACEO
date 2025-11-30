@@ -76,3 +76,9 @@ impl ServerState {
         self.set_user_state(client_id, UserState::Disconnected);
     }
 }
+
+impl Default for ServerState {
+    fn default() -> Self {
+        Self::new()
+    }
+}

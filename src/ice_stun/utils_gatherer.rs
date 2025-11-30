@@ -100,7 +100,7 @@ pub fn create_reflexive_candidate(
         host_candidate.component(),
         CandidateType::Reflexive,
         public_addr,
-        host_candidate.socket().map(|s| Arc::clone(s)),
+        host_candidate.socket().map(Arc::clone),
         rand::random::<u64>(),
         host_candidate.id().into(),
         Some(host_candidate.addr().ip()),

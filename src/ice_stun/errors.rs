@@ -1,10 +1,10 @@
 // errors.rs
+use crate::user_storage::FileError;
 use std::error::Error;
 use std::fmt;
 use std::sync::MutexGuard;
 use std::sync::PoisonError;
 use std::sync::mpsc;
-use crate::user_storage::FileError;
 
 /// Enum de errores del módulo ICE
 #[derive(Debug)]
@@ -178,7 +178,6 @@ impl From<std::net::AddrParseError> for IceError {
         IceError::ParseError(err.to_string())
     }
 }
-
 
 impl From<FileError> for IceError {
     fn from(err: FileError) -> IceError {

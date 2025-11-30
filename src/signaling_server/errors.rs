@@ -1,5 +1,5 @@
-use crate::user_storage::errors::FileError;
 use crate::signaling_server::tls_config::TlsConfigError;
+use crate::user_storage::errors::FileError;
 use std::fmt;
 use std::io;
 use std::sync::mpsc;
@@ -36,7 +36,6 @@ impl fmt::Display for ServerError {
             ServerError::Other(msg) => write!(f, "Server error: {}", msg),
             ServerError::FileError(e) => write!(f, "File error: {}", e),
             ServerError::TlsConfigError(msg) => write!(f, "TLS config error: {}", msg),
-
         }
     }
 }

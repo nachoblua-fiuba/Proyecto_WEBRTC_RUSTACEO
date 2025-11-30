@@ -1,6 +1,6 @@
-use std::sync::OnceLock;
 use crate::config::AppConfig;
 use crate::user_storage::FileError;
+use std::sync::OnceLock;
 
 pub static APP_CONFIG: OnceLock<AppConfig> = OnceLock::new();
 

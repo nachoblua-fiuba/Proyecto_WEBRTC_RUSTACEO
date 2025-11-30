@@ -1,9 +1,9 @@
 use rustls::ServerConnection;
-use std::io::{Write};
-use std::net::TcpStream;
-use std::io::{BufReader};
 use std::io::BufRead;
+use std::io::BufReader;
 use std::io::Read;
+use std::io::Write;
+use std::net::TcpStream;
 
 pub struct TlsStream {
     stream: rustls::StreamOwned<ServerConnection, TcpStream>,
@@ -33,15 +33,13 @@ impl TlsStream {
         let mut buf = [0u8; 4096];
 
         match self.stream.read(&mut buf) {
-            Ok(0) => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+            Ok(0) => Err(std::io::ErrorKind::UnexpectedEof.into()),
             Ok(n) => {
                 let s = String::from_utf8_lossy(&buf[..n]).to_string();
-                return Ok(Some(s));
+                Ok(Some(s))
             }
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                return Ok(None);
-            }
-            Err(e) => return Err(e),
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+            Err(e) => Err(e),
         }
     }
 
@@ -53,18 +51,10 @@ impl TlsStream {
         }
         let mut buf = [0u8; 1];
         match sock.peek(&mut buf) {
-            Ok(0) => {
-                return true;
-            }
-            Ok(_) => {
-                return false;
-            }
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                return false;
-            }
-            Err(_) => {
-                return true;
-            }
+            Ok(0) => true,
+            Ok(_) => false,
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => false,
+            Err(_) => true,
         }
     }
 }

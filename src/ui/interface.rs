@@ -1,7 +1,7 @@
 use crate::logger::SimpleLogger;
 use crate::peer::authenticator::ProcessedEvent;
 use crate::peer::peer::Peer;
-use crate::rtp::rtcp::RtcpStats;
+use crate::rtp::rtcp_stats::RtcpStats;
 use crate::ui::call_logic::{self, CallSetup, UserInfo};
 use eframe::egui;
 use std::sync::mpsc::TryRecvError;

@@ -4,7 +4,7 @@ use crate::media_capture_n_encoding::framergb8::FrameRgb8;
 use crate::media_capture_n_encoding::videopipeline::BidirectionalMediaPipeline;
 use crate::peer::errors::PeerError;
 use crate::peer::peer::Peer;
-use crate::rtp::rtcp::RtcpStats;
+use crate::rtp::rtcp_stats::RtcpStats;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, RwLock};
 use std::thread;

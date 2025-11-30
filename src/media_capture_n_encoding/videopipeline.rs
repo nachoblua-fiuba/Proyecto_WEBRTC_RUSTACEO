@@ -348,7 +348,7 @@ impl BidirectionalMediaPipeline {
         receiver_addr: SocketAddr,
         mut srtp_send: SrtpContext,
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
-        rtcp_msg_tx: Sender<RtcpMessage>,
+        _rtcp_msg_tx: Sender<RtcpMessage>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
         let mut packetizer = H264RtpPacketizer::new(1400, 96);
@@ -369,31 +369,23 @@ impl BidirectionalMediaPipeline {
             let data = &encoded_frame.data;
             let rtp_packets = packetizer.packetize(data, timestamp);
             
-            let mut total_payload_size = 0usize;
-            
             for rtp_packet in &rtp_packets {
-                total_payload_size += rtp_packet.len();
+                let packet_size = rtp_packet.len();
                 
                 match srtp_send.protect(rtp_packet) {
                     Ok(srtp_packet) => {
                         socket.send_to(&srtp_packet, receiver_addr).ok();
+                        
+                        // track each packet sent
+                        if let Ok(mut tracker) = stats_tracker.lock() {
+                            tracker.record_sent_packet(timestamp, packet_size);
+                        }
                     }
                     Err(e) => {
                         eprintln!("[BIDIR-SENDING] Failed to protect packet: {:?}", e);
                     }
                 }
             }
-
-            // actualizar sender stats
-            if let Ok(mut tracker) = stats_tracker.lock() {
-                tracker.record_sent_packet(timestamp, total_payload_size);
-            }
-            
-            // Notificar a la thread RTCP sobre el paquete enviado
-            let _ = rtcp_msg_tx.send(RtcpMessage::SentRtpPacket { 
-                timestamp, 
-                payload_size: total_payload_size 
-            });
 
             timestamp = timestamp.wrapping_add(TIMESTAMP_INCREMENTO);
             

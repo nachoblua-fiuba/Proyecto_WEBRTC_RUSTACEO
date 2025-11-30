@@ -1,5 +1,5 @@
+use crate::config::utils::load_string;
 use crate::signaling_server::server_entities::User;
-use crate::user_storage::config::Config;
 use crate::user_storage::errors::FileError;
 use crate::user_storage::parse::{escape_field, parse_line, parser_user};
 use std::collections::HashMap;
@@ -23,35 +23,24 @@ pub fn load_users_from_reader<R: std::io::BufRead>(
 }
 
 pub fn load_users() -> Result<HashMap<u64, User>, FileError> {
-    let config = Config::load()?; // cargar config
-    let file_path = config.get_path_file();
-
+    let file_path = load_string("storage", "users_file")?;
     let file = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
-        .open(file_path)?;
-
+        .open(file_path)
+        .map_err(FileError::Io)?;
     let reader = BufReader::new(file);
     load_users_from_reader(reader)
 }
 
 pub fn save_user(user: &User) -> Result<(), FileError> {
-    let config = match Config::load() {
-        Ok(c) => c,
-        Err(e) => {
-            println!("Failed to load config: {:?}", e);
-            return Err(e);
-        }
-    };
-    let file_path = config.get_path_file();
-
+    let file_path = load_string("storage", "users_file")?;
     let mut file = OpenOptions::new()
         .append(true)
         .create(true)
         .open(file_path)
         .map_err(FileError::Io)?;
-
     save_user_to_writer(&mut file, user)
 }
 

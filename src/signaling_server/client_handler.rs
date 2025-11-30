@@ -99,7 +99,7 @@ pub fn receive_response(resp_rx: &mpsc::Receiver<Message>) -> Option<Message> {
 pub fn send_response_to_client(
     tls_stream: &mut TlsStream,
     msg: &Message,
-    logger: &SimpleLogger,
+    _logger: &SimpleLogger,
 ) -> std::io::Result<()> {
     let encoded = msg.encode();
     tls_stream.write_all((encoded + "\n").as_bytes())?;

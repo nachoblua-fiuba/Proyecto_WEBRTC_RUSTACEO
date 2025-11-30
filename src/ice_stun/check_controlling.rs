@@ -11,9 +11,7 @@ use std::net::UdpSocket;
 use std::sync::Arc;
 use std::time::Duration;
 use crate::logger::logger::SimpleLogger;   
-
-const MAX_RETRIES: usize = 3;
-const BASE_RTO_MS: u64 = 500;
+use crate::config::utils::load_int;
 
 pub fn build_stun_binding_request(
     local_ufrag: &str,
@@ -280,8 +278,8 @@ fn perform_connectivity_checks(
     local_priority: u32,
 ) -> Result<bool, IceError> {
     let mut attempt = 0;
-    
-    while attempt < MAX_RETRIES {
+    let max_retries = load_int("ice", "max_retries")?;
+    while attempt < max_retries {
         let rto = compute_rto(attempt);
         
         sock_ref
@@ -355,7 +353,14 @@ fn perform_nomination(
     Ok(IceTransport::new(Arc::clone(sock_ref), component, remote, logger))
 }
 
-fn compute_rto(attempt: usize) -> Duration {
-    let rto_ms = BASE_RTO_MS.saturating_mul(1 << attempt);
-    Duration::from_millis(rto_ms)
+fn compute_rto(attempt: u64) -> Duration {
+    let base_rto_ms = match load_int("ice", "base_rto_ms") {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("Error loading base_rto_ms: {}", e);
+            return Duration::ZERO;
+        }
+    };
+    let rto_ms = base_rto_ms.saturating_mul(1 << attempt);
+    Duration::from_millis(rto_ms as u64)
 }

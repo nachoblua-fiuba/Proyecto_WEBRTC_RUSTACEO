@@ -1,11 +1,10 @@
 // errors.rs
-
-use crate::ice::channel::IceMessage;
 use std::error::Error;
 use std::fmt;
 use std::sync::MutexGuard;
 use std::sync::PoisonError;
 use std::sync::mpsc;
+use crate::user_storage::FileError;
 
 /// Enum de errores del módulo ICE
 #[derive(Debug)]
@@ -149,14 +148,6 @@ impl From<std::io::Error> for IceError {
     }
 }
 
-impl From<mpsc::SendError<IceMessage>> for IceError {
-    fn from(err: mpsc::SendError<IceMessage>) -> IceError {
-        IceError::ChannelSendFailed {
-            reason: err.to_string(),
-        }
-    }
-}
-
 impl From<mpsc::RecvError> for IceError {
     fn from(err: mpsc::RecvError) -> IceError {
         IceError::ChannelReceiveFailed {
@@ -185,5 +176,12 @@ impl<T> From<PoisonError<MutexGuard<'_, T>>> for IceError {
 impl From<std::net::AddrParseError> for IceError {
     fn from(err: std::net::AddrParseError) -> IceError {
         IceError::ParseError(err.to_string())
+    }
+}
+
+
+impl From<FileError> for IceError {
+    fn from(err: FileError) -> IceError {
+        IceError::ParseError(format!("FileError: {}", err))
     }
 }

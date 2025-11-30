@@ -12,6 +12,7 @@ use std::sync::{Arc, mpsc, atomic::{AtomicBool, Ordering}};
 use std::thread;
 use std::time::Duration;
 use crate::logger::logger::SimpleLogger;
+use crate::config::utils::load_int;
 
 fn parse_stun_request(bytes: &[u8]) -> Result<StunRequest, IceError> {
     let msg_type = u16::from_be_bytes([bytes[0], bytes[1]]);
@@ -222,8 +223,13 @@ fn handle_requests(
         Ok(addr) => addr,
         Err(_) => return,
     };
-    
-    let _ = socket.set_read_timeout(Some(Duration::from_secs(5)));
+    let timeout = match load_int("ice", "timeout") {
+        Ok(v) => v,
+        Err(_) => {
+            return;
+        }
+    };
+    let _ = socket.set_read_timeout(Some(Duration::from_secs(timeout)));
 
     while !stop.load(Ordering::SeqCst) {
         let (len, src) = match socket.recv_from(&mut buf) {

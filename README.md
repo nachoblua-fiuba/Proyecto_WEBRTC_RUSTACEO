@@ -26,10 +26,10 @@ Tambien se debe compilar con el flag `target-cpu=native` para tener un boost de 
 
 ### Como correr
 Para ejecutar la aplicacion se debe ejecutar primero el signaling server y luego la interfaz. Para ello desde una terminal se debe
-ejecutar el siguiente comando: `cargo run --bin signaling_server`. Y en otra se debe ejecutar: `cargo run --release --bin demo_chat_ui`.
+ejecutar el siguiente comando: `cargo run --bin signaling_server config/app.conf`. Y en otra se debe ejecutar: `cargo run --release --bin demo_chat_ui config/app.conf`.
 
 Para poder ver el funcionamiento con 2 computadoras distintas se debe seguir los pasos previamente mencionados en una computadora y luego
-en otra computadora volver a ejecutar: `cargo run --release --bin demo_chat_ui`. 
+en otra computadora volver a ejecutar: `cargo run --release --bin demo_chat_ui config/app.conf`. 
 
 Una vez levantada la aplicacion en ambas computadoras se debe realizar lo siguiente, en ambas computadoras completar el campo del signaling
 server con la IP de la computadora donde se levanto este, luego en donde pide la IP del peer, completar el campo con el IP de la computadora

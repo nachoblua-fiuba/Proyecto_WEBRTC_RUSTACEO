@@ -1,5 +1,5 @@
 // component.rs
-use crate::ice::errors::IceError;
+use crate::ice_stun::errors::IceError;
 
 /// Enum que representa los componentes de transporte de un candidato ICE
 /// RTP para medios y RTCP para control/feedback

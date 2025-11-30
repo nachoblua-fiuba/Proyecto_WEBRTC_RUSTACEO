@@ -32,7 +32,6 @@ pub fn receive_message(
     if let Some(pos) = line_buffer.find('\n') {
         let line = line_buffer[..=pos].to_string();
         line_buffer.drain(..=pos);
-        logger.debug(&format!("Línea completa recibida: {:?}", line.trim()));
         match Message::new(line.trim()) {
             Ok(msg) => return Some(msg),
             Err(_) => {
@@ -103,7 +102,6 @@ pub fn send_response_to_client(
     logger: &SimpleLogger,
 ) -> std::io::Result<()> {
     let encoded = msg.encode();
-    logger.debug(&format!("Enviando mensaje: {}", encoded));
     tls_stream.write_all((encoded + "\n").as_bytes())?;
 
     Ok(())

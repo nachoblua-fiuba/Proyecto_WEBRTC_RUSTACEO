@@ -84,9 +84,10 @@ impl eframe::App for ChatApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
 
         if let Some(init_time) = self.call_recieved_time {
+            let logger = SimpleLogger::new("UI_CALL_TIMEOUT", "videocall.log");
             println!("Contador: {:?}", init_time.elapsed());
             if init_time.elapsed() > Duration::from_secs(18){
-                println!("Se acabo el tiempo");
+                logger.info("se acabo el tiempo, rechazando llamada");
                 if let (Some(peer), Some(caller_id)) = (&self.peer, self.incoming_caller_id) {
                     let mut peer_lock = peer.lock().unwrap();
                     let _result = call_logic::reject_call(&mut *peer_lock, caller_id);
@@ -107,7 +108,7 @@ impl eframe::App for ChatApp {
                     self.state = AppState::InCall;  // ← Cambiar a InCall aquí
                 }
                 Ok(Ok(None)) => {  // ← Nuevo caso para cuando no hay transports
-                    println!("[UI] Llamada no establecida - peer remoto rechazó o no hay transports");
+                    logger.error("Llamada no establecida - peer remoto rechazó o no hay transports");
                     
                     // Limpiar estado del peer
                     if let Some(peer) = &self.peer {
@@ -123,7 +124,7 @@ impl eframe::App for ChatApp {
                     self.call_setup_receiver = None;
                 }
                 Ok(Err(e)) => {
-                    eprintln!("[UI] Error en llamada: {}", e);
+                    logger.error(&format!("Error en llamada: {}", e));
                     self.state = AppState::UserList;
                     self.call_setup_receiver = None;
                 }
@@ -243,11 +244,9 @@ impl ChatApp {
     fn handle_login(&mut self) {
          match call_logic::login(&self.server_ip, self.server_port, &self.username, &self.password) {
             Ok((peer, user_id)) => {
-                println!("[UI] Login exitoso: user_id={}", user_id);
                 
                 let peer_arc = Arc::new(Mutex::new(peer));
                 
-                println!("Llega a los self");
                 self.peer = Some(peer_arc);
                 self.user_id = Some(user_id);
                 self.state = AppState::UserList;
@@ -264,7 +263,6 @@ impl ChatApp {
     fn handle_register(&mut self) {
         match call_logic::register(&self.server_ip, self.server_port, &self.username, &self.password) {
             Ok(_) => {
-                println!("[UI] Registro exitoso");
                 self.error_message = Some("✅ Registro exitoso. Ahora puedes iniciar sesión.".to_string());
                 self.show_register = false;
             }
@@ -372,7 +370,6 @@ impl ChatApp {
 
     fn handle_incoming_call(&mut self, caller_id: u64, username: String) {
         self.call_recieved_time = Some(Instant::now());
-        println!("Tomo llamada {:?}", self.call_recieved_time);
         self.incoming_caller_id = Some(caller_id);
         self.incoming_caller_name = Some(username);
         self.state = AppState::IncomingCall;
@@ -380,7 +377,6 @@ impl ChatApp {
         
     fn initiate_call(&mut self, callee_id: u64) {
         if let Some(peer) = &self.peer {
-            println!("[UI] Iniciando llamada a user_id={}", callee_id);
             
             let (tx, rx) = mpsc::channel();
             let peer_clone = Arc::clone(peer);
@@ -443,7 +439,6 @@ impl ChatApp {
     
     fn accept_incoming_call(&mut self) {
         if let (Some(peer), Some(caller_id)) = (&self.peer, self.incoming_caller_id) {
-            println!("[UI] Aceptando llamada de ID: {}", caller_id);
             
             let (tx, rx) = mpsc::channel();
             let peer_clone = Arc::clone(peer);
@@ -465,7 +460,6 @@ impl ChatApp {
     }
         
     fn reject_incoming_call(&mut self) {
-        println!("[UI] Rechazando llamada");
         
         if let (Some(peer), Some(caller_id)) = (&self.peer, self.incoming_caller_id) {
             let mut peer_lock = peer.lock().unwrap();
@@ -576,11 +570,12 @@ impl ChatApp {
 
          if let Some(ref stat_rx) = setup.stat_rx {
             while let Ok(stats) = stat_rx.try_recv() {
-                println!("[UI] 📊 Stats recibidas: sent={}, recv={}, lost={}, jitter={:.2}ms", 
+                let logger = SimpleLogger::new("UI_STATS", "stats.log");
+                logger.info(&format!("Stats recibidas: sent={}, recv={}, lost={}, jitter={:.2}ms",
                 stats.packets_sent, 
                 stats.packets_received, 
                 stats.packets_lost, 
-                stats.jitter_ms
+                stats.jitter_ms)
             );
                 self.latest_stats = Some(stats);
             }
@@ -621,50 +616,39 @@ impl ChatApp {
         }
         
         if should_disconnect {
-            println!("[UI] Conexión perdida");
             self.end_call();
         }
     }
     
     fn end_call(&mut self) {
-        println!("[UI] 1. Finalizando llamada...");
         
         // Señalar shutdown
         if let Some(setup) = &self.call_setup {
-            println!("[UI] 2. Señalando shutdown...");
             if let Ok(mut lock) = setup.shutdown.write() {
                 *lock = true;
-                println!("[UI] 3. Shutdown señalado");
             }
         }
         
-        println!("[UI] 4. Limpiando estado...");
         // Limpiar estado
         self.call_setup = None;
         self.remote_texture = None;
         self.local_texture = None;
         self.latest_stats = None;
         
-        println!("[UI] 5. Cambiando a UserList...");
         self.state = AppState::UserList;
         
-        println!("[UI] 6. Intentando hangup en thread...");
         // Hangup en thread separado
         if let Some(peer) = &self.peer {
             let peer_clone = Arc::clone(peer);
             
             thread::spawn(move || {
-                println!("[HANGUP-THREAD] 1. Thread iniciado");
                 if let Ok(mut peer_lock) = peer_clone.lock() {
-                    println!("[HANGUP-THREAD] 2. Lock adquirido");
                     let _ = call_logic::hangup(&mut *peer_lock);
-                    println!("[HANGUP-THREAD] 3. Hangup completado");
                 } else {
-                    println!("[HANGUP-THREAD] ❌ No pudo adquirir lock");
+
                 }
             });
         }
         
-        println!("[UI] 7. end_call completado");
     }
 }

@@ -186,7 +186,6 @@ pub fn message_loop(
         }
         let event = Event::new_from_client_message(msg, client_id, Arc::clone(resp_tx));
         let response = event.execute(state);
-        logger.debug(&format!("Evento ejecutado: {}", event.message().get_type()));
         let _ = resp_tx.send(response);
         receive_channel(stream, &rx);
     }

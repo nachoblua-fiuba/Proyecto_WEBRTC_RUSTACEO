@@ -1,10 +1,10 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
-use crate::media_capture_n_encoding::encodedframergb8::EncodedFrame;
+use crate::media_capture_n_encoding::framergb8::FrameRgb8;
 
-/// A simple frame jitter buffer for encoded video frames
+
 pub struct FrameJitterBuffer {
-    buffer: VecDeque<EncodedFrame>,
+    buffer: VecDeque<FrameRgb8>,
     min_frames: usize,
     buffering: bool,
     buffering_start: Option<Instant>,
@@ -19,7 +19,7 @@ pub struct FrameJitterBuffer {
 impl FrameJitterBuffer {
     const MAX_BUFFER_CAPACITY: usize = 10;
 
-    pub fn new(initial_delay: Duration, _frame_interval: Duration) -> Self {
+    pub fn new(initial_delay: Duration) -> Self {
         println!("[JITTER-BUFFER] Init: initial_delay={:?}", initial_delay);
         Self {
             buffer: VecDeque::with_capacity(Self::MAX_BUFFER_CAPACITY),
@@ -33,17 +33,16 @@ impl FrameJitterBuffer {
         }
     }
 
-    /// Push a frame into the buffer
-    pub fn push(&mut self, _timestamp: u32, frame: EncodedFrame) {
+    pub fn push(&mut self, frame: FrameRgb8) {
         self.total_pushes += 1;
 
-        // Start buffering timer on first frame
+        // start buffering 
         if self.buffering_start.is_none() {
             self.buffering_start = Some(Instant::now());
             println!("[JITTER-BUFFER] Buffering started, waiting {:?}", self.initial_delay);
         }
 
-        // Drop oldest if buffer is full
+        // drop oldest if full
         if self.buffer.len() >= Self::MAX_BUFFER_CAPACITY {
             self.buffer.pop_front();
             self.total_drops += 1;
@@ -53,9 +52,9 @@ impl FrameJitterBuffer {
         self.buffer.push_back(frame);
     }
 
-    /// Pop the next frame if ready
-    pub fn pop(&mut self) -> Option<EncodedFrame> {
-        // Still in buffering phase?
+    /// pop the next frame if ready
+    pub fn pop(&mut self) -> Option<FrameRgb8> {
+        // in buffering phase?
         if self.buffering {
             if let Some(start) = self.buffering_start {
                 let elapsed = start.elapsed();
@@ -74,11 +73,11 @@ impl FrameJitterBuffer {
             }
         }
 
-        // Pop next frame
+        // pop  frame
         if let Some(frame) = self.buffer.pop_front() {
             self.total_pops += 1;
             
-            // Check for underrun
+            // underrun ?
             if self.buffer.is_empty() {
                 println!("[JITTER-BUFFER] ⚠️ Underrun, re-buffering");
                 self.buffering = true;

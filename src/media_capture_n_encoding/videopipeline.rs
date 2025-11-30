@@ -150,11 +150,15 @@ impl BidirectionalMediaPipeline {
         )));
         
         // channels
+        // SEND PATH: capture -> encode -> send
         let buffer = Arc::new(RwLock::new(None::<FrameRgb8>));
         let (encoded_tx, encoded_rx) = mpsc::sync_channel(0);
         let (ready_tx, ready_rx) = mpsc::sync_channel(0);
-        let (assembled_tx, assembled_rx) = mpsc::sync_channel(5);  // Assembler -> Jitter Buffer
-        let (smoothed_tx, smoothed_rx) = mpsc::sync_channel(2);    // Jitter Buffer -> Decoder
+        
+        // RECEIVE PATH: network -> assemble -> decode -> jitter buffer -> display
+        let (assembled_tx, assembled_rx) = mpsc::sync_channel(10);  // Assembler -> Decoder
+        let (decoded_tx, decoded_rx) = mpsc::sync_channel(5);       // Decoder -> Jitter Buffer/Display
+        
         let (pli_tx, pli_rx) = mpsc::channel::<()>();
         let (rtcp_msg_tx, rtcp_msg_rx) = mpsc::channel::<RtcpMessage>();
         
@@ -211,24 +215,24 @@ impl BidirectionalMediaPipeline {
             })
             .map_err(|_| MediaError::SpawnError("Failed to spawn receiving thread".to_string()))?;
         
-        // Jitter buffer thread
-        let shutdown_clone = Arc::clone(&shutdown_lock);
-        let jitter_handle = thread::Builder::new()
-            .name("bidir-jitter".to_string())
-            .spawn(move || {
-                let _ = Self::jitter_buffer_loop(assembled_rx, smoothed_tx, shutdown_clone, 60, 100);
-            })
-            .map_err(|_| MediaError::SpawnError("Failed to spawn jitter buffer thread".to_string()))?;
-        
-        // Decoding thread
+        // Decoding thread - decodes as fast as possible, sends to jitter buffer
         let shutdown_clone = Arc::clone(&shutdown_lock);
         let rtcp_msg_tx_dec = rtcp_msg_tx.clone();
         let decoding_handle = thread::Builder::new()
             .name("bidir-decoding".to_string())
             .spawn(move || {
-                let _ = Self::decoding_loop(smoothed_rx, feed_remote, rtcp_msg_tx_dec, shutdown_clone);
+                let _ = Self::decoding_loop(assembled_rx, decoded_tx, rtcp_msg_tx_dec, shutdown_clone);
             })
             .map_err(|_| MediaError::SpawnError("Failed to spawn decoding thread".to_string()))?;
+        
+        // jitter buffer + display thread - smooths output to feed_remote at steady rate
+        let shutdown_clone = Arc::clone(&shutdown_lock);
+        let jitter_handle = thread::Builder::new()
+            .name("bidir-jitter-display".to_string())
+            .spawn(move || {
+                let _ = Self::jitter_display_loop(decoded_rx, feed_remote, shutdown_clone, 60, 100);
+            })
+            .map_err(|_| MediaError::SpawnError("Failed to spawn jitter/display thread".to_string()))?;
         
         // RTCP handler thread 
         let shutdown_clone = Arc::clone(&shutdown_lock);
@@ -251,8 +255,8 @@ impl BidirectionalMediaPipeline {
         encoding_handle.join().ok();
         sending_handle.join().ok();
         receiving_handle.join().ok();
-        jitter_handle.join().ok();
         decoding_handle.join().ok();
+        jitter_handle.join().ok();
         rtcp_handle.join().ok();
 
         Ok(())
@@ -464,51 +468,9 @@ impl BidirectionalMediaPipeline {
         }
     }
 
-
-    fn jitter_buffer_loop(
-        frame_rx: Receiver<(EncodedFrame, u32)>,
-        decoder_tx: SyncSender<Option<EncodedFrame>>,
-        shutdown_lock: Arc<RwLock<bool>>,
-        target_fps: u32,
-        initial_buffer_delay_ms: u64,
-    ) -> Result<(), MediaError> {
-        let frame_interval = Duration::from_secs_f64(1.0 / target_fps as f64);
-        let mut buffer = FrameJitterBuffer::new(
-            Duration::from_millis(initial_buffer_delay_ms),
-            frame_interval,
-        );
-        
-        let mut next_poll_time = Instant::now();
-        
-        loop {
-            if let Ok(lock) = shutdown_lock.read() {
-                if *lock {
-                    println!("[BIDIR-JITTER] Shutdown");
-                    break Ok(());
-                }
-            }
-            
-            while let Ok((frame, ts)) = frame_rx.try_recv() {
-                buffer.push(ts, frame);
-            }
-
-            let now = Instant::now();
-            if next_poll_time > now {
-                sleep(next_poll_time - now);
-            }
-
-            let frame_option = buffer.pop();
-            
-            if decoder_tx.send(frame_option).is_err() {
-                break Err(MediaError::ChannelError("Decoder channel closed".to_string()));
-            }
-
-            next_poll_time += frame_interval;
-        }
-    }
-
+    /// Decoding loop - receives assembled encoded frames and decodes as fast as possible
     fn decoding_loop(
-        receiver: Receiver<Option<EncodedFrame>>,
+        receiver: Receiver<(EncodedFrame, u32)>,
         sender: SyncSender<FrameRgb8>,
         rtcp_msg_tx: Sender<RtcpMessage>,
         shutdown_lock: Arc<RwLock<bool>>,
@@ -526,32 +488,71 @@ impl BidirectionalMediaPipeline {
                 }
             }
 
-            let encoded_option = receiver.recv()
-                .map_err(|_| MediaError::ChannelError("channel recv->decoder closed".to_string()))?;
+            let (encoded_frame, _timestamp) = receiver.recv()
+                .map_err(|_| MediaError::ChannelError("channel assembler->decoder closed".to_string()))?;
 
-            match encoded_option {
-                Some(encoded_frame) => {
-                    match decoder.decode(&encoded_frame) {
-                        Ok(Some(frame)) => {
-                            error_count = 0;
-                            sender.send(frame).ok();
-                        },
-                        Ok(None) => {
-                            // esto es normal, no representa un error de decoding (puede ser que falte info para generar un frame completo)
-                            continue;
-                        },
-                        Err(_) => {
-                            error_count += 1;
-                            if error_count >= 3 {
-                                let _ = decoder.reset_decoder();
-                                let _ = rtcp_msg_tx.send(RtcpMessage::RequestPli);
-                                error_count = 0;
-                            }
-                        },
+            match decoder.decode(&encoded_frame) {
+                Ok(Some(frame)) => {
+                    error_count = 0;
+                    if sender.try_send(frame).is_err() {
+                        println!("[BIDIR-DECODING] Channel to jitter buffer full, dropping frame");
                     }
-                }
-                None => continue,
+                },
+                Ok(None) => {
+                    continue;
+                },
+                Err(_) => {
+                    error_count += 1;
+                    if error_count >= 3 {
+                        let _ = decoder.reset_decoder();
+                        let _ = rtcp_msg_tx.send(RtcpMessage::RequestPli);
+                        error_count = 0;
+                    }
+                },
             }
+        }
+    }
+
+    fn jitter_display_loop(
+        decoded_rx: Receiver<FrameRgb8>,
+        display_tx: SyncSender<FrameRgb8>,
+        shutdown_lock: Arc<RwLock<bool>>,
+        target_fps: u32,
+        initial_buffer_delay_ms: u64,
+    ) -> Result<(), MediaError> {
+        let frame_interval = Duration::from_secs_f64(1.0 / target_fps as f64);
+        let mut buffer = FrameJitterBuffer::new(Duration::from_millis(initial_buffer_delay_ms));
+        
+        let mut next_display_time = Instant::now();
+        
+        loop {
+            if let Ok(lock) = shutdown_lock.read() {
+                if *lock {
+                    println!("[BIDIR-JITTER-DISPLAY] Shutdown");
+                    break Ok(());
+                }
+            }
+            
+            // drain all available decoded frames into jitter buffer
+            while let Ok(frame) = decoded_rx.try_recv() {
+                buffer.push(frame);
+            }
+
+            // wait until next display time
+            let now = Instant::now();
+            if next_display_time > now {
+                sleep(next_display_time - now);
+            }
+
+            // try to get a frame from jitter buffer
+            if let Some(frame) = buffer.pop() {
+                // send to display
+                if display_tx.send(frame).is_err() {
+                    break Err(MediaError::ChannelError("Display channel closed".to_string()));
+                }
+            }
+
+            next_display_time += frame_interval;
         }
     }
 

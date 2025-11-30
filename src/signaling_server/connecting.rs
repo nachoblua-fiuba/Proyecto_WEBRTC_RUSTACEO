@@ -19,11 +19,12 @@ use std::sync::mpsc;
 use std::sync::mpsc::Receiver;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
+use crate::config::utils::load_int;
 
-fn receive_channel_with_timeout(stream: &mut TlsStream, rx: &Receiver<Message>) {
+fn receive_channel_with_timeout(stream: &mut TlsStream, rx: &Receiver<Message>, timeout: u64) {
     let logger = SimpleLogger::new("CHANNEL_RECEIVER", "server.log");
     // Intentar recibir un mensaje con timeout
-    match rx.recv_timeout(Duration::from_millis(100)) {
+    match rx.recv_timeout(Duration::from_millis(timeout)) {
         Ok(msg) => {
             if let Err(e) = send_response_to_client(stream, &msg, &logger) {
                 eprintln!("Error enviando: {}", e);
@@ -178,6 +179,12 @@ pub fn message_loop(
     rx: &Receiver<Message>,
     logger: &SimpleLogger,
 ) {
+    let timeout = match load_int("signaling", "timeout") {
+        Ok(v) => v,
+        Err(_) => {
+            return
+        }
+    };
     logger.info("Configurando stream como no bloqueante");
     let _ = stream.set_nonblocking();
     let mut line_buffer = String::new();
@@ -191,7 +198,7 @@ pub fn message_loop(
                     cleanup_user_on_disconnect(client_id, state, logger);
                     return;
                 }
-                receive_channel_with_timeout(stream, rx);
+                receive_channel_with_timeout(stream, rx, timeout);
                 continue;
             }
         };

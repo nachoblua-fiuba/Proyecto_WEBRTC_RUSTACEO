@@ -15,6 +15,7 @@ enum AppState {
     UserList,
     IncomingCall,
     InCall,
+    Waiting,
 }
 
 pub struct ChatApp {
@@ -174,6 +175,7 @@ impl eframe::App for ChatApp {
                 AppState::UserList => self.show_user_list_screen(ui),
                 AppState::IncomingCall => self.show_incoming_call_screen(ui),
                 AppState::InCall => self.show_call_screen(ui),
+                AppState::Waiting => self.show_waiting_screen(ui),
             }
         });
     }
@@ -390,7 +392,16 @@ impl ChatApp {
             });
             
             self.call_setup_receiver = Some(rx);
+            self.state = AppState::Waiting;
         }
+    }
+
+    fn show_waiting_screen(&mut self, ui: &mut egui::Ui){
+        ui.vertical_centered(|ui| {
+            ui.add_space(220.0);
+            ui.spinner();
+            ui.label("Esperando video remoto...");
+        });
     }
     
     fn logout(&mut self) {

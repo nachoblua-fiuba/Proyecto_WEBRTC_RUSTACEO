@@ -1,114 +1,165 @@
-/// Representa el encabezado (Header) de un paquete RTP
-#[derive(Debug)]
-pub struct PaqueteRtp {
+/// RTP header size in bytes
+pub const RTP_HEADER_SIZE: usize = 12;
+
+#[derive(Debug, Clone)]
+pub struct RtpHeader {
+    /// RTP version (always 2)
     pub version: u8,
+    /// Padding flag
     pub padding: bool,
+    /// Extension flag
     pub extension: bool,
-    pub csrc_count: u8,
-    pub marcador: bool,
-    pub tipo_carga: u8,
-    pub numero_secuencia: u16,
-    pub marca_tiempo: u32,
+    /// Marker bit (frame boundary for video)
+    pub marker: bool,
+    /// Payload type
+    pub payload_type: u8,
+    /// Sequence number (wraps around)
+    pub sequence_number: u16,
+    /// Timestamp
+    pub timestamp: u32,
+    /// Synchronization source identifier
     pub ssrc: u32,
-    pub carga_util: Vec<u8>,
 }
 
-impl PaqueteRtp {
-    /// Crea un nuevo paquete RTP.
-    pub fn nuevo(secuencia: u16, marca_tiempo: u32, ssrc: u32, carga_util: &[u8]) -> Self {
-        PaqueteRtp {
+impl RtpHeader {
+    pub fn new(
+        payload_type: u8,
+        sequence_number: u16,
+        timestamp: u32,
+        ssrc: u32,
+        marker: bool,
+    ) -> Self {
+        Self {
             version: 2,
             padding: false,
             extension: false,
-            csrc_count: 0,
-            marcador: false,
-            tipo_carga: 96,
-            numero_secuencia: secuencia,
-            marca_tiempo,
+            marker,
+            payload_type,
+            sequence_number,
+            timestamp,
             ssrc,
-            carga_util: carga_util.to_vec(),
         }
     }
-    /*
-    Byte 0: V P X CC
-    Byte 1: M PT
-    Bytes 2 y 3: Número de secuencia (u16)
-    Bytes 4 a 7: Marca de tiempo u32, se extraen de izquierda a derecha (Big Endian)
-    Bytes 8 a 11: SSRC u32, se extraen los bytes de izquierda a derecha (Big Endian)
-    */
-    /// Serializa el paquete RTP en un buffer de bytes para el envío por la red,
-    /// usando operaciones de bit-shifting para simular Big Endian.
-    pub fn a_bytes(&self) -> Vec<u8> {
-        let mut buffer = Vec::new();
 
-        let mut byte0: u8 = (self.version << 6) | (self.csrc_count & 0x0F);
-        if self.padding {
-            byte0 |= 0x20;
-        }
-        if self.extension {
-            byte0 |= 0x10;
-        }
-        buffer.push(byte0);
+    pub fn to_bytes(&self) -> [u8; RTP_HEADER_SIZE] {
+        let mut header = [0u8; RTP_HEADER_SIZE];
 
-        let byte1: u8 = (self.tipo_carga & 0x7F) | if self.marcador { 0x80 } else { 0x00 };
-        buffer.push(byte1);
-        buffer.push(((self.numero_secuencia >> 8) & 0xFF) as u8);
-        buffer.push((self.numero_secuencia & 0xFF) as u8);
+        // Byte 0: V(2), P(1), X(1), CC(4)
+        header[0] =
+            (self.version << 6) | ((self.padding as u8) << 5) | ((self.extension as u8) << 4);
 
-        buffer.push(((self.marca_tiempo >> 24) & 0xFF) as u8);
-        buffer.push(((self.marca_tiempo >> 16) & 0xFF) as u8);
-        buffer.push(((self.marca_tiempo >> 8) & 0xFF) as u8);
-        buffer.push((self.marca_tiempo & 0xFF) as u8);
+        // Byte 1: M(1), PT(7)
+        header[1] = ((self.marker as u8) << 7) | (self.payload_type & 0x7F);
 
-        buffer.push(((self.ssrc >> 24) & 0xFF) as u8);
-        buffer.push(((self.ssrc >> 16) & 0xFF) as u8);
-        buffer.push(((self.ssrc >> 8) & 0xFF) as u8);
-        buffer.push((self.ssrc & 0xFF) as u8);
+        // Bytes 2-3: sequence number
+        header[2..4].copy_from_slice(&self.sequence_number.to_be_bytes());
 
-        for byte in &self.carga_util {
-            buffer.push(*byte);
-        }
-        buffer
+        // Bytes 4-7: Timestamp
+        header[4..8].copy_from_slice(&self.timestamp.to_be_bytes());
+
+        // Bytes 8-11: SSRC
+        header[8..12].copy_from_slice(&self.ssrc.to_be_bytes());
+
+        header
     }
+
+    /// Parseo un RTP header a partir de bytes
+    pub fn from_bytes(data: &[u8]) -> Option<Self> {
+        if data.len() < RTP_HEADER_SIZE {
+            return None;
+        }
+
+        let version = (data[0] >> 6) & 0x03;
+        if version != 2 {
+            return None;
+        }
+
+        Some(Self {
+            version,
+            padding: (data[0] & 0x20) != 0,
+            extension: (data[0] & 0x10) != 0,
+            marker: (data[1] & 0x80) != 0,
+            payload_type: data[1] & 0x7F,
+            sequence_number: u16::from_be_bytes([data[2], data[3]]),
+            timestamp: u32::from_be_bytes([data[4], data[5], data[6], data[7]]),
+            ssrc: u32::from_be_bytes([data[8], data[9], data[10], data[11]]),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RtpPacketInfo {
+    /// Sequence number
+    pub sequence_number: u16,
+    /// Timestamp
+    pub timestamp: u32,
+    /// Marker bit
+    pub marker: bool,
+    /// Payload type
+    pub payload_type: u8,
+    /// SSRC
+    pub ssrc: u32,
+    /// Payload data (sin RTP header)
+    pub payload: Vec<u8>,
+}
+
+/// Parsea un paquete RTP completo (header + payload)
+pub fn parse_rtp_packet(data: &[u8]) -> Option<RtpPacketInfo> {
+    if data.len() < RTP_HEADER_SIZE {
+        return None;
+    }
+
+    let header = RtpHeader::from_bytes(data)?;
+    let payload = data[RTP_HEADER_SIZE..].to_vec();
+
+    Some(RtpPacketInfo {
+        sequence_number: header.sequence_number,
+        timestamp: header.timestamp,
+        marker: header.marker,
+        payload_type: header.payload_type,
+        ssrc: header.ssrc,
+        payload,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // Función de prueba para verificar que el encabezado RTP se serialice correctamente
     #[test]
-    fn test_rtp_serializacion_basica() {
-        let ssrc_prueba: u32 = 0xAAAAAAAA;
-        let secuencia_prueba: u16 = 0x1234;
-        let marca_tiempo_prueba: u32 = 0xFEDCBA98;
+    fn test_rtp_header_roundtrip() {
+        let header = RtpHeader::new(96, 0x1234, 0xFEDCBA98, 0xAAAAAAAA, true);
 
-        let carga_util_prueba: &[u8] = &[0x01, 0x02, 0x03, 0x04];
+        let bytes = header.to_bytes();
+        assert_eq!(bytes.len(), 12);
 
-        let paquete = PaqueteRtp::nuevo(
-            secuencia_prueba,
-            marca_tiempo_prueba,
-            ssrc_prueba,
-            carga_util_prueba,
-        );
+        let parsed = RtpHeader::from_bytes(&bytes).unwrap();
+        assert_eq!(parsed.version, 2);
+        assert_eq!(parsed.payload_type, 96);
+        assert_eq!(parsed.sequence_number, 0x1234);
+        assert_eq!(parsed.timestamp, 0xFEDCBA98);
+        assert_eq!(parsed.ssrc, 0xAAAAAAAA);
+        assert!(parsed.marker);
+    }
 
-        let bytes = paquete.a_bytes();
+    #[test]
+    fn test_parse_rtp_packet() {
+        let header = RtpHeader::new(96, 100, 3000, 0x12345678, false);
+        let mut packet = header.to_bytes().to_vec();
+        packet.extend_from_slice(&[0x01, 0x02, 0x03, 0x04]);
 
-        assert_eq!(
-            bytes.len(),
-            16,
-            "La longitud del paquete debe ser 16 bytes."
-        );
+        let info = parse_rtp_packet(&packet).unwrap();
+        assert_eq!(info.sequence_number, 100);
+        assert_eq!(info.timestamp, 3000);
+        assert_eq!(info.ssrc, 0x12345678);
+        assert!(!info.marker);
+        assert_eq!(info.payload, vec![0x01, 0x02, 0x03, 0x04]);
+    }
 
-        assert_eq!(bytes[0], 0x80, "Error en V P X CC");
-        assert_eq!(bytes[1], 0x60, "Error en M PT");
-        assert_eq!(bytes[2], 0x12, "Error en Secuencia MSB");
-        assert_eq!(bytes[3], 0x34, "Error en Secuencia LSB");
-        assert_eq!(bytes[4], 0xFE, "Error en Marca de Tiempo Byte 1");
-        assert_eq!(bytes[7], 0x98, "Error en Marca de Tiempo Byte 4");
-        assert_eq!(bytes[8], 0xAA, "Error en SSRC Byte 1");
-        assert_eq!(bytes[11], 0xAA, "Error en SSRC Byte 4");
-
-        assert_eq!(&bytes[12..], carga_util_prueba, "Error en Carga Útil");
+    #[test]
+    fn test_rtp_header_too_short() {
+        let short_data = [0u8; 10];
+        assert!(RtpHeader::from_bytes(&short_data).is_none());
+        assert!(parse_rtp_packet(&short_data).is_none());
     }
 }

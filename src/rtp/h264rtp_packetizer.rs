@@ -1,39 +1,7 @@
-/// RTP header (12 bytes)
-#[derive(Debug, Clone)]
-struct RtpHeader {
-    version: u8, // Siempre 2
-    padding: bool,
-    extension: bool,
-    marker: bool,
-    payload_type: u8,
-    sequence_number: u16,
-    timestamp: u32,
-    ssrc: u32,
-}
+use super::rtp::RtpHeader;
 
-impl RtpHeader {
-    fn to_bytes(&self) -> [u8; 12] {
-        let mut header = [0u8; 12];
-
-        // Byte 0: V(2), P(1), X(1), CC(4)
-        header[0] =
-            (self.version << 6) | ((self.padding as u8) << 5) | ((self.extension as u8) << 4);
-
-        // Byte 1: M(1), PT(7)
-        header[1] = ((self.marker as u8) << 7) | (self.payload_type & 0x7F);
-
-        // Bytes 2-3: numero secuencia
-        header[2..4].copy_from_slice(&self.sequence_number.to_be_bytes());
-
-        // Bytes 4-7: Timestamp
-        header[4..8].copy_from_slice(&self.timestamp.to_be_bytes());
-
-        // Bytes 8-11: SSRC
-        header[8..12].copy_from_slice(&self.ssrc.to_be_bytes());
-
-        header
-    }
-}
+// Re-export para backwards compatibility
+pub use super::rtp::parse_rtp_packet;
 
 /// H.264 RTP Packetizer
 pub struct H264RtpPacketizer {
@@ -283,31 +251,8 @@ impl H264RtpPacketizer {
     }
 }
 
-pub struct RtpPacketInfo {
-    pub(crate) sequence_number: u16,
-    pub(crate) timestamp: u32,
-    pub(crate) marker: bool,
-    pub(crate) payload: Vec<u8>,
-}
-
-pub fn parse_rtp_packet(data: &[u8]) -> Option<RtpPacketInfo> {
-    if data.len() < 12 {
-        return None;
-    }
-
-    let marker = (data[1] & 0x80) != 0;
-    let sequence_number = u16::from_be_bytes([data[2], data[3]]);
-    let timestamp = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
-    let payload = data[12..].to_vec();
-
-    Some(RtpPacketInfo {
-        sequence_number,
-        timestamp,
-        marker,
-        payload,
-    })
-}
-
+/// Depacketizar un payload RTP de H.264, manejando paquetes de agregacion STAP-A.
+/// Devuelve una lista de unidades NAL extraídas del payload.
 pub fn depacketize_rtp_payload(payload: &[u8]) -> Vec<Vec<u8>> {
     if payload.is_empty() {
         return Vec::new();

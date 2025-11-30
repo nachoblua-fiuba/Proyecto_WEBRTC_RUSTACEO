@@ -5,10 +5,11 @@ use roomrtc::logger::logger::SimpleLogger;
 
 fn main() -> Result<(), eframe::Error> {
     let _ = SimpleLogger::clean_logs();
+    let logger = SimpleLogger::new("ChatApp_Main", "auth.log");
     // 1) Leer argumentos de CLI
     let args: Vec<String> = env::args().collect();
     if args.len() != 2 {
-        eprintln!("Uso: {} /ruta/al/archivo.conf", args[0]);
+        logger.error(&format!("Uso {} /ruta/al/archivo.conf", args[0]));
         std::process::exit(1);
     }
 
@@ -16,7 +17,7 @@ fn main() -> Result<(), eframe::Error> {
 
     // 2) Inicializar configuración global
     if let Err(e) = init_config(config_path) {
-        eprintln!("❌ Error cargando configuración: {}", e);
+        logger.error(&format!("Error cargando configuración: {}", e));
         std::process::exit(1);
     }
 

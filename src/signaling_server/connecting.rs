@@ -22,6 +22,32 @@ use crate::protocol::responses::build_ack;
 use rustls::{ServerConfig, ServerConnection};
 use crate::signaling_server::tls_stream::TlsStream;
 use crate::logger::logger::SimpleLogger;
+use std::time::Duration;
+
+fn receive_channel_with_timeout(stream: &mut TlsStream, rx: &Receiver<Message>) {
+    let logger = SimpleLogger::new("CHANNEL_RECEIVER", "server.log");
+    loop {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(msg) => {
+                if let Err(e) = send_response_to_client(stream, &msg, &logger) {
+                    eprintln!("Error enviando: {}", e);
+                    break;
+                }
+                while let Ok(msg) = rx.try_recv() {
+                    if let Err(e) = send_response_to_client(stream, &msg, &logger) {
+                        eprintln!("Error enviando: {}", e);
+                        return;
+                    }
+                }
+                break;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                break;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+}
 
 fn receive_channel(stream: &mut TlsStream, rx: &Receiver<Message>) {
     let logger = SimpleLogger::new("CHANNEL_RECEIVER", "server.log");
@@ -168,7 +194,7 @@ pub fn message_loop(
                     cleanup_user_on_disconnect(client_id, state, logger);
                     return;
                 }
-                receive_channel(stream, &rx);
+                receive_channel_with_timeout(stream, &rx);
                 continue;
             }
         };

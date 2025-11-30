@@ -243,60 +243,70 @@ impl Rtcp {
         }
     }
 
-    /// Serializa el paquete en un buffer de bytes
-    pub fn a_bytes(&self) -> Vec<u8> {
-        let mut buffer = Vec::new();
-
-        // Header común
+    /// Serializa el header común RTCP
+    fn serializar_header(&self, buffer: &mut Vec<u8>) {
         let byte0: u8 = (self.version << 6) | ((self.padding as u8) << 5) | (self.count & 0x1F);
         buffer.push(byte0);
         buffer.push(self.tipo_paquete);
         buffer.push(((self.length >> 8) & 0xFF) as u8);
         buffer.push((self.length & 0xFF) as u8);
         buffer.extend_from_slice(&self.ssrc_emisor.to_be_bytes());
+    }
+
+    /// Serializa el payload de un Sender Report
+    fn serializar_sr(&self, buffer: &mut Vec<u8>) {
+        if let Some(si) = &self.sender_info {
+            buffer.extend_from_slice(&si.a_bytes());
+        }
+        self.serializar_report_blocks(buffer);
+    }
+
+    /// Serializa los bloques de reporte
+    fn serializar_report_blocks(&self, buffer: &mut Vec<u8>) {
+        for rb in &self.report_blocks {
+            buffer.extend_from_slice(&rb.a_bytes());
+        }
+    }
+
+    /// Serializa el payload de un BYE
+    fn serializar_bye(&self, buffer: &mut Vec<u8>) {
+        if let Some(razon) = &self.razon {
+            let bytes_razon = razon.as_bytes();
+            buffer.push(bytes_razon.len() as u8);
+            buffer.extend_from_slice(bytes_razon);
+
+            // Padding to 32-bit boundary
+            while buffer.len() % 4 != 0 {
+                buffer.push(0);
+            }
+        }
+    }
+
+    /// Serializa el payload de un PLI
+    fn serializar_pli(&self, buffer: &mut Vec<u8>) {
+        if let Some(ssrc_media) = self.ssrc_media {
+            buffer.extend_from_slice(&ssrc_media.to_be_bytes());
+        }
+    }
+
+    /// Serializa el paquete en un buffer de bytes
+    pub fn a_bytes(&self) -> Vec<u8> {
+        let mut buffer = Vec::new();
+        self.serializar_header(&mut buffer);
 
         match self.tipo_paquete {
-            200 => {
-                // Sender Report
-                if let Some(si) = &self.sender_info {
-                    buffer.extend_from_slice(&si.a_bytes());
-                }
-                for rb in &self.report_blocks {
-                    buffer.extend_from_slice(&rb.a_bytes());
-                }
-            }
-            201 => {
-                // Receiver Report
-                for rb in &self.report_blocks {
-                    buffer.extend_from_slice(&rb.a_bytes());
-                }
-            }
-            203 => {
-                // BYE
-                if let Some(razon) = &self.razon {
-                    let bytes_razon = razon.as_bytes();
-                    buffer.push(bytes_razon.len() as u8);
-                    buffer.extend_from_slice(bytes_razon);
-
-                    while buffer.len() % 4 != 0 {
-                        buffer.push(0);
-                    }
-                }
-            }
-            206 => {
-                // PLI
-                if let Some(ssrc_media) = self.ssrc_media {
-                    buffer.extend_from_slice(&ssrc_media.to_be_bytes());
-                }
-            }
+            200 => self.serializar_sr(&mut buffer),
+            201 => self.serializar_report_blocks(&mut buffer),
+            203 => self.serializar_bye(&mut buffer),
+            206 => self.serializar_pli(&mut buffer),
             _ => {}
         }
 
         buffer
     }
 
-    /// Deserializa un paquete RTCP desde un buffer de bytes
-    pub fn desde_bytes(buffer: &[u8]) -> Result<Self, RtcpError> {
+    /// Parsea el header común RTCP
+    fn parsear_header(buffer: &[u8]) -> Result<(u8, bool, u8, u8, u16, u32), RtcpError> {
         if buffer.len() < 8 {
             return Err(RtcpError::BufferCorto);
         }
@@ -308,6 +318,66 @@ impl Rtcp {
         let length = u16::from_be_bytes([buffer[2], buffer[3]]);
         let ssrc_emisor = u32::from_be_bytes([buffer[4], buffer[5], buffer[6], buffer[7]]);
 
+        Ok((version, padding, count, tipo_paquete, length, ssrc_emisor))
+    }
+
+    /// Parsea un Sender Report (PT=200)
+    fn parsear_sr(buffer: &[u8], count: u8) -> Result<(Option<SenderInfo>, Vec<ReportBlock>), RtcpError> {
+        if buffer.len() < 28 {
+            return Err(RtcpError::BufferCorto);
+        }
+
+        let sender_info = Some(SenderInfo::desde_bytes(&buffer[8..])?);
+        let report_blocks = Self::parsear_report_blocks(&buffer[28..], count)?;
+
+        Ok((sender_info, report_blocks))
+    }
+
+    /// Parsea los bloques de reporte desde un offset dado
+    fn parsear_report_blocks(buffer: &[u8], count: u8) -> Result<Vec<ReportBlock>, RtcpError> {
+        let mut report_blocks = Vec::new();
+        let mut offset = 0;
+
+        for _ in 0..count {
+            if offset + 24 > buffer.len() {
+                break;
+            }
+            report_blocks.push(ReportBlock::desde_bytes(&buffer[offset..])?);
+            offset += 24;
+        }
+
+        Ok(report_blocks)
+    }
+
+    /// Parsea un paquete BYE (PT=203)
+    fn parsear_bye(buffer: &[u8]) -> Option<String> {
+        if buffer.len() <= 8 {
+            return None;
+        }
+
+        let razon_len = buffer[8] as usize;
+        if 9 + razon_len <= buffer.len() {
+            let razon_bytes = &buffer[9..9 + razon_len];
+            Some(String::from_utf8_lossy(razon_bytes).into_owned())
+        } else {
+            None
+        }
+    }
+
+    /// Parsea un paquete PLI (PT=206)
+    fn parsear_pli(buffer: &[u8], count: u8) -> Option<u32> {
+        if count == 1 && buffer.len() >= 12 {
+            Some(u32::from_be_bytes([buffer[8], buffer[9], buffer[10], buffer[11]]))
+        } else {
+            None
+        }
+    }
+
+    /// Deserializa un paquete RTCP desde un buffer de bytes
+    pub fn desde_bytes(buffer: &[u8]) -> Result<Self, RtcpError> {
+        let (version, padding, count, tipo_paquete, length, ssrc_emisor) =
+            Self::parsear_header(buffer)?;
+
         let mut sender_info: Option<SenderInfo> = None;
         let mut report_blocks: Vec<ReportBlock> = Vec::new();
         let mut razon: Option<String> = None;
@@ -315,51 +385,18 @@ impl Rtcp {
 
         match tipo_paquete {
             200 => {
-                // Sender Report
-                if buffer.len() < 28 {
-                    return Err(RtcpError::BufferCorto);
-                }
-                sender_info = Some(SenderInfo::desde_bytes(&buffer[8..])?);
-
-                let mut offset = 28;
-                for _ in 0..count {
-                    if offset + 24 > buffer.len() {
-                        break;
-                    }
-                    report_blocks.push(ReportBlock::desde_bytes(&buffer[offset..])?);
-                    offset += 24;
-                }
+                let (si, rb) = Self::parsear_sr(buffer, count)?;
+                sender_info = si;
+                report_blocks = rb;
             }
             201 => {
-                // Receiver Report
-                let mut offset = 8;
-                for _ in 0..count {
-                    if offset + 24 > buffer.len() {
-                        break;
-                    }
-                    report_blocks.push(ReportBlock::desde_bytes(&buffer[offset..])?);
-                    offset += 24;
-                }
+                report_blocks = Self::parsear_report_blocks(&buffer[8..], count)?;
             }
             203 => {
-                // BYE
-                let mut offset = 8;
-                if offset < buffer.len() {
-                    let razon_len_byte = buffer[offset] as usize;
-                    offset += 1;
-                    if offset + razon_len_byte <= buffer.len() {
-                        let razon_bytes = &buffer[offset..offset + razon_len_byte];
-                        razon = Some(String::from_utf8_lossy(razon_bytes).into_owned());
-                    }
-                }
+                razon = Self::parsear_bye(buffer);
             }
             206 => {
-                // PLI
-                if count == 1 && buffer.len() >= 12 {
-                    ssrc_media = Some(u32::from_be_bytes([
-                        buffer[8], buffer[9], buffer[10], buffer[11],
-                    ]));
-                }
+                ssrc_media = Self::parsear_pli(buffer, count);
             }
             _ => {
                 return Err(RtcpError::TipoIncorrecto);

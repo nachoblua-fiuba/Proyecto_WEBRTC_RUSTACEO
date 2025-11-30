@@ -97,7 +97,7 @@ impl BidirectionalMediaPipeline {
         self.srtcp_send = Some(SrtcpContext::new(send_key, send_salt, self.local_ssrc));
         self.srtcp_recv = Some(SrtcpContext::new(recv_key, recv_salt, self.remote_ssrc));
 
-        println!("[SRTP-INIT-BIDIR] ✓ SRTP/SRTCP inicializados correctamente");
+        println!("[SRTP-INIT-BIDIR] SRTP/SRTCP initialized successfully");
         Ok(())
     }
 
@@ -122,14 +122,14 @@ impl BidirectionalMediaPipeline {
             || self.srtcp_recv.is_none()
         {
             return Err(MediaError::CryptoError(
-                "SRTP no inicializado. Llama a initialize_srtp() primero".to_string(),
+                "SRTP not initialized. Call initialize_srtp() first".to_string(),
             ));
         }
 
         let remote_rtp_addr = *rtp_send_transport.remote_addr();
         let remote_rtcp_addr = *rtcp_transport.remote_addr();
 
-        // Clonar los sockets
+        // Clone sockets
         let rtp_send_socket = rtp_send_transport
             .socket()
             .try_clone()
@@ -146,28 +146,27 @@ impl BidirectionalMediaPipeline {
             MediaError::CloningError("Failed to clone RTCP socket for recv".to_string())
         })?;
 
-        // Tomar los contextos SRTP
+        // Take SRTP contexts
         let srtp_send = self.srtp_send.take().unwrap();
         let srtp_recv = self.srtp_recv.take().unwrap();
         let srtcp_send = self.srtcp_send.take().unwrap();
         let srtcp_recv = self.srtcp_recv.take().unwrap();
 
-        // Crear stats tracker compartido
+        // Shared stats tracker
         let stats_tracker = Arc::new(Mutex::new(RtcpStatsTracker::new(
             self.local_ssrc,
             self.remote_ssrc,
             self.stats_sender.clone(),
         )));
 
-        // channels
-        // SEND PATH: capture -> encode -> send
+        // Channels - SEND PATH: capture -> encode -> send
         let buffer = Arc::new(RwLock::new(None::<FrameRgb8>));
         let (encoded_tx, encoded_rx) = mpsc::sync_channel(0);
         let (ready_tx, ready_rx) = mpsc::sync_channel(0);
 
-        // RECEIVE PATH: network -> assemble -> decode -> jitter buffer -> display
-        let (assembled_tx, assembled_rx) = mpsc::sync_channel(10); // Assembler -> Decoder
-        let (decoded_tx, decoded_rx) = mpsc::sync_channel(5); // Decoder -> Jitter Buffer/Display
+        // Channels - RECEIVE PATH: network -> assemble -> decode -> jitter buffer -> display
+        let (assembled_tx, assembled_rx) = mpsc::sync_channel(10);
+        let (decoded_tx, decoded_rx) = mpsc::sync_channel(5);
 
         let (pli_tx, pli_rx) = mpsc::channel::<()>();
         let (rtcp_msg_tx, rtcp_msg_rx) = mpsc::channel::<RtcpMessage>();
@@ -176,118 +175,70 @@ impl BidirectionalMediaPipeline {
         let local_ssrc = self.local_ssrc;
         let remote_ssrc = self.remote_ssrc;
 
-        // Capture thread
-        let buffer_clone = Arc::clone(&buffer);
-        let shutdown_clone = Arc::clone(&shutdown_lock);
-        let capture_handle = thread::Builder::new()
-            .name("bidir-capture".to_string())
-            .spawn(move || {
-                let _ = Self::capture_loop(buffer_clone, feed_local, shutdown_clone);
-            })
-            .map_err(|_| MediaError::SpawnError("Failed to spawn capture thread".to_string()))?;
+        // Spawn all threads
+        let capture_handle = Self::spawn_capture_thread(
+            Arc::clone(&buffer),
+            feed_local,
+            Arc::clone(&shutdown_lock),
+        )?;
 
-        // Encoding thread
-        let buffer_clone = Arc::clone(&buffer);
-        let shutdown_clone = Arc::clone(&shutdown_lock);
-        let pli_rx_clone = pli_rx;
-        let encoding_handle = thread::Builder::new()
-            .name("bidir-encoding".to_string())
-            .spawn(move || {
-                let _ = Self::encoding_loop(
-                    buffer_clone,
-                    encoded_tx,
-                    ready_rx,
-                    pli_rx_clone,
-                    shutdown_clone,
-                );
-            })
-            .map_err(|_| MediaError::SpawnError("Failed to spawn encoding thread".to_string()))?;
+        let encoding_handle = Self::spawn_encoding_thread(
+            Arc::clone(&buffer),
+            encoded_tx,
+            ready_rx,
+            pli_rx,
+            Arc::clone(&shutdown_lock),
+        )?;
 
-        // Sending thread ( stats tracking)
-        let shutdown_clone = Arc::clone(&shutdown_lock);
-        let stats_clone = Arc::clone(&stats_tracker);
-        let rtcp_msg_tx_send = rtcp_msg_tx.clone();
-        let sending_handle = thread::Builder::new()
-            .name("bidir-sending".to_string())
-            .spawn(move || {
-                let _ = Self::srtp_sending_loop(
-                    encoded_rx,
-                    ready_tx,
-                    rtp_send_socket,
-                    remote_rtp_addr,
-                    srtp_send,
-                    stats_clone,
-                    rtcp_msg_tx_send,
-                    shutdown_clone,
-                );
-            })
-            .map_err(|_| MediaError::SpawnError("Failed to spawn sending thread".to_string()))?;
+        let sending_handle = Self::spawn_sending_thread(
+            encoded_rx,
+            ready_tx,
+            rtp_send_socket,
+            remote_rtp_addr,
+            srtp_send,
+            Arc::clone(&stats_tracker),
+            rtcp_msg_tx.clone(),
+            Arc::clone(&shutdown_lock),
+        )?;
 
-        // Receiving thread (stats tracking)
-        let shutdown_clone = Arc::clone(&shutdown_lock);
-        let stats_clone = Arc::clone(&stats_tracker);
-        let rtcp_msg_tx_recv = rtcp_msg_tx.clone();
-        let receiving_handle = thread::Builder::new()
-            .name("bidir-receiving".to_string())
-            .spawn(move || {
-                let _ = Self::srtp_receiving_loop(
-                    rtp_recv_socket,
-                    assembled_tx,
-                    srtp_recv,
-                    stats_clone,
-                    rtcp_msg_tx_recv,
-                    shutdown_clone,
-                );
-            })
-            .map_err(|_| MediaError::SpawnError("Failed to spawn receiving thread".to_string()))?;
+        let receiving_handle = Self::spawn_receiving_thread(
+            rtp_recv_socket,
+            assembled_tx,
+            srtp_recv,
+            Arc::clone(&stats_tracker),
+            rtcp_msg_tx.clone(),
+            Arc::clone(&shutdown_lock),
+        )?;
 
-        // Decoding thread - decodes as fast as possible, sends to jitter buffer
-        let shutdown_clone = Arc::clone(&shutdown_lock);
-        let rtcp_msg_tx_dec = rtcp_msg_tx.clone();
-        let decoding_handle = thread::Builder::new()
-            .name("bidir-decoding".to_string())
-            .spawn(move || {
-                let _ =
-                    Self::decoding_loop(assembled_rx, decoded_tx, rtcp_msg_tx_dec, shutdown_clone);
-            })
-            .map_err(|_| MediaError::SpawnError("Failed to spawn decoding thread".to_string()))?;
+        let decoding_handle = Self::spawn_decoding_thread(
+            assembled_rx,
+            decoded_tx,
+            rtcp_msg_tx.clone(),
+            Arc::clone(&shutdown_lock),
+        )?;
 
-        // jitter buffer + display thread - smooths output to feed_remote at steady rate
-        let shutdown_clone = Arc::clone(&shutdown_lock);
-        let jitter_handle = thread::Builder::new()
-            .name("bidir-jitter-display".to_string())
-            .spawn(move || {
-                let _ = Self::jitter_display_loop(decoded_rx, feed_remote, shutdown_clone, 60, 100);
-            })
-            .map_err(|_| {
-                MediaError::SpawnError("Failed to spawn jitter/display thread".to_string())
-            })?;
+        let jitter_handle = Self::spawn_jitter_display_thread(
+            decoded_rx,
+            feed_remote,
+            Arc::clone(&shutdown_lock),
+            60,
+            100,
+        )?;
 
-        // RTCP handler thread
-        let shutdown_clone = Arc::clone(&shutdown_lock);
-        let stats_clone = Arc::clone(&stats_tracker);
-        let rtcp_handle = thread::Builder::new()
-            .name("bidir-rtcp".to_string())
-            .spawn(move || {
-                let _ = Self::rtcp_handler_loop(
-                    rtcp_send_socket,
-                    rtcp_recv_socket,
-                    remote_rtcp_addr,
-                    local_ssrc,
-                    remote_ssrc,
-                    srtcp_send,
-                    srtcp_recv,
-                    stats_clone,
-                    rtcp_msg_rx,
-                    pli_tx,
-                    shutdown_clone,
-                );
-            })
-            .map_err(|_| {
-                MediaError::SpawnError("Failed to spawn RTCP handler thread".to_string())
-            })?;
+        let rtcp_handle = Self::spawn_rtcp_thread(
+            rtcp_send_socket,
+            rtcp_recv_socket,
+            remote_rtcp_addr,
+            local_ssrc,
+            remote_ssrc,
+            srtcp_send,
+            srtcp_recv,
+            Arc::clone(&stats_tracker),
+            rtcp_msg_rx,
+            pli_tx,
+            shutdown_lock,
+        )?;
 
-        // Esperar a que terminen todos las threads
         capture_handle.join().ok();
         encoding_handle.join().ok();
         sending_handle.join().ok();
@@ -299,6 +250,171 @@ impl BidirectionalMediaPipeline {
         Ok(())
     }
 
+    // ========== THREAD SPAWNERS ==========
+
+    fn spawn_capture_thread(
+        buffer: Arc<RwLock<Option<FrameRgb8>>>,
+        feed_local: Option<SyncSender<FrameRgb8>>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<thread::JoinHandle<()>, MediaError> {
+        thread::Builder::new()
+            .name("bidir-capture".to_string())
+            .spawn(move || {
+                let _ = Self::capture_loop(buffer, feed_local, shutdown_lock);
+            })
+            .map_err(|_| MediaError::SpawnError("Failed to spawn capture thread".to_string()))
+    }
+
+    fn spawn_encoding_thread(
+        buffer: Arc<RwLock<Option<FrameRgb8>>>,
+        encoded_tx: SyncSender<EncodedFrame>,
+        ready_rx: Receiver<()>,
+        pli_rx: Receiver<()>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<thread::JoinHandle<()>, MediaError> {
+        thread::Builder::new()
+            .name("bidir-encoding".to_string())
+            .spawn(move || {
+                let _ = Self::encoding_loop(buffer, encoded_tx, ready_rx, pli_rx, shutdown_lock);
+            })
+            .map_err(|_| MediaError::SpawnError("Failed to spawn encoding thread".to_string()))
+    }
+
+    fn spawn_sending_thread(
+        encoded_rx: Receiver<EncodedFrame>,
+        ready_tx: SyncSender<()>,
+        socket: UdpSocket,
+        remote_addr: SocketAddr,
+        srtp_send: SrtpContext,
+        stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
+        rtcp_msg_tx: Sender<RtcpMessage>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<thread::JoinHandle<()>, MediaError> {
+        thread::Builder::new()
+            .name("bidir-sending".to_string())
+            .spawn(move || {
+                let _ = Self::srtp_sending_loop(
+                    encoded_rx,
+                    ready_tx,
+                    socket,
+                    remote_addr,
+                    srtp_send,
+                    stats_tracker,
+                    rtcp_msg_tx,
+                    shutdown_lock,
+                );
+            })
+            .map_err(|_| MediaError::SpawnError("Failed to spawn sending thread".to_string()))
+    }
+
+    fn spawn_receiving_thread(
+        socket: UdpSocket,
+        assembled_tx: SyncSender<(EncodedFrame, u32)>,
+        srtp_recv: SrtpContext,
+        stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
+        rtcp_msg_tx: Sender<RtcpMessage>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<thread::JoinHandle<()>, MediaError> {
+        thread::Builder::new()
+            .name("bidir-receiving".to_string())
+            .spawn(move || {
+                let _ = Self::srtp_receiving_loop(
+                    socket,
+                    assembled_tx,
+                    srtp_recv,
+                    stats_tracker,
+                    rtcp_msg_tx,
+                    shutdown_lock,
+                );
+            })
+            .map_err(|_| MediaError::SpawnError("Failed to spawn receiving thread".to_string()))
+    }
+
+    fn spawn_decoding_thread(
+        assembled_rx: Receiver<(EncodedFrame, u32)>,
+        decoded_tx: SyncSender<FrameRgb8>,
+        rtcp_msg_tx: Sender<RtcpMessage>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<thread::JoinHandle<()>, MediaError> {
+        thread::Builder::new()
+            .name("bidir-decoding".to_string())
+            .spawn(move || {
+                let _ = Self::decoding_loop(assembled_rx, decoded_tx, rtcp_msg_tx, shutdown_lock);
+            })
+            .map_err(|_| MediaError::SpawnError("Failed to spawn decoding thread".to_string()))
+    }
+
+    fn spawn_jitter_display_thread(
+        decoded_rx: Receiver<FrameRgb8>,
+        feed_remote: SyncSender<FrameRgb8>,
+        shutdown_lock: Arc<RwLock<bool>>,
+        target_fps: u32,
+        initial_buffer_delay_ms: u64,
+    ) -> Result<thread::JoinHandle<()>, MediaError> {
+        thread::Builder::new()
+            .name("bidir-jitter-display".to_string())
+            .spawn(move || {
+                let _ = Self::jitter_display_loop(
+                    decoded_rx,
+                    feed_remote,
+                    shutdown_lock,
+                    target_fps,
+                    initial_buffer_delay_ms,
+                );
+            })
+            .map_err(|_| MediaError::SpawnError("Failed to spawn jitter/display thread".to_string()))
+    }
+
+    fn spawn_rtcp_thread(
+        send_socket: UdpSocket,
+        recv_socket: UdpSocket,
+        remote_addr: SocketAddr,
+        local_ssrc: u32,
+        remote_ssrc: u32,
+        srtcp_send: SrtcpContext,
+        srtcp_recv: SrtcpContext,
+        stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
+        rtcp_msg_rx: Receiver<RtcpMessage>,
+        pli_tx: Sender<()>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<thread::JoinHandle<()>, MediaError> {
+        thread::Builder::new()
+            .name("bidir-rtcp".to_string())
+            .spawn(move || {
+                let _ = Self::rtcp_handler_loop(
+                    send_socket,
+                    recv_socket,
+                    remote_addr,
+                    local_ssrc,
+                    remote_ssrc,
+                    srtcp_send,
+                    srtcp_recv,
+                    stats_tracker,
+                    rtcp_msg_rx,
+                    pli_tx,
+                    shutdown_lock,
+                );
+            })
+            .map_err(|_| MediaError::SpawnError("Failed to spawn RTCP handler thread".to_string()))
+    }
+
+    // ========= THREAD CREATION FUNCTIONS =========
+
+    fn create_capture_thread(
+        buffer: Arc<RwLock<Option<FrameRgb8>>>,
+        feed_local: Option<SyncSender<FrameRgb8>>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<thread::JoinHandle<()>, MediaError> {
+        let handle = thread::Builder::new()
+            .name("bidir-capture".to_string())
+            .spawn(move || {
+                let _ = Self::capture_loop(buffer, feed_local, shutdown_lock);
+            })
+            .map_err(|_| MediaError::SpawnError("Failed to spawn capture thread".to_string()))?;
+
+        Ok(handle)
+    }
+    
     // ========== THREAD LOOPS ==========
 
     fn capture_loop(

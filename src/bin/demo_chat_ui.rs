@@ -1,8 +1,10 @@
 use roomrtc::config::init::init_config;
 use roomrtc::ui::ChatApp;
 use std::env;
+use roomrtc::logger::logger::SimpleLogger;
 
 fn main() -> Result<(), eframe::Error> {
+    let _ = SimpleLogger::clean_logs();
     // 1) Leer argumentos de CLI
     let args: Vec<String> = env::args().collect();
     if args.len() != 2 {

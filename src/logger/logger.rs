@@ -63,4 +63,14 @@ impl SimpleLogger {
     pub fn create_child(&self, child_component: &str) -> Self {
         Self::new(child_component, &self.log_file)
     }
+
+    pub fn clean_logs() -> std::io::Result<()> {
+        let log_dir = "logs";
+        if std::fs::metadata(log_dir).is_ok() {
+            std::fs::remove_dir_all(log_dir)?;
+        }
+        // Crear directorio vacío
+        std::fs::create_dir_all(log_dir)?;
+        Ok(())
+    }
 }

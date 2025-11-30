@@ -8,11 +8,10 @@ use crate::user_storage::file;
 use std::sync::{Arc, RwLock};
 
 pub fn main() {
-    // 1) iniciar logger
+    let _ = SimpleLogger::clean_logs();
     let logger = SimpleLogger::new("SIGNALING_SERVER", "server.log");
     logger.info("Iniciando Servidor de Signaling...");
 
-    // 2) leer argumentos
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
         logger.error("Uso: signaling_server <ruta/app.conf>");
@@ -20,13 +19,11 @@ pub fn main() {
     }
     let conf_path = &args[1];
 
-    // 3) inicializar configuración global
     if let Err(e) = init_config(conf_path) {
         logger.error(&format!("Error cargando config: {}", e));
         std::process::exit(1);
     }
 
-    // 4) iniciar servidor
     if let Err(e) = run() {
         logger.error(&format!("Error fatal en servidor: {}", e));
         std::process::exit(1);

@@ -1,14 +1,12 @@
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
+use crate::logger::logger::SimpleLogger;
 /// Errores paquetes RTCP
 #[derive(Debug, Clone, PartialEq)]
 pub enum RtcpError {
     BufferCorto,
     TipoIncorrecto,
 }
-
-// ========== STATS ==========
 
 /// Snapshot de estadisticas para monitoring/logging
 #[derive(Debug, Clone)]
@@ -428,11 +426,16 @@ pub fn get_ntp_timestamp() -> u64 {
 
 impl std::fmt::Display for RtcpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let logger = SimpleLogger::new("RtcpError", "videocall.log");
         match self {
             RtcpError::BufferCorto => {
-                write!(f, "Buffer demasiado corto para ser un paquete RTCP válido")
+                logger.error("Buffer demasiado corto para paquete RTCP válido");
+                write!(f, "Buffer demasiado corto para paquete RTCP válido") 
             }
-            RtcpError::TipoIncorrecto => write!(f, "Tipo de paquete RTCP no soportado"),
+            RtcpError::TipoIncorrecto => {
+                logger.error("Tipo de paquete RTCP no soportado");
+                write!(f, "Tipo de paquete RTCP no soportado") 
+            }
         }
     }
 }

@@ -7,6 +7,7 @@ use crate::sdp::utils::{
     generar_sesion_respuesta, validar_media_compatible, validar_numero_medios,
 };
 use crate::sdp::utils::{parsear_linea, parsear_linea_origen, parsear_medio};
+use crate::logger::logger::SimpleLogger;
 
 #[derive(Debug, PartialEq)]
 pub struct SessionDescription {
@@ -81,6 +82,8 @@ impl SessionDescription {
             }
         }
         if session_info.session_id.is_empty() {
+            let logger = SimpleLogger::new("SessionDescription", "sdp.log");
+            logger.error("Falta línea 'o=' en el SDP");
             return Err(ErrorSDP::CampoFaltante(
                 "Línea 'o=' (origen de sesión) es requerida.".to_string(),
             ));
@@ -192,7 +195,9 @@ impl SessionDescription {
     }
 
     pub fn create_credentials(&self) -> Result<IceCredentials, ErrorSDP> {
+        let logger = SimpleLogger::new("SessionDescription", "sdp.log");
         let media = self.media_descriptions.first().ok_or_else(|| {
+            logger.error("SDP sin medias para leer credenciales ICE");
             ErrorSDP::EstructuraInvalida("SDP sin medias para leer credenciales ICE".to_string())
         })?;
 
@@ -209,10 +214,12 @@ impl SessionDescription {
             }
         }
         let ufrag = ufrag.ok_or_else(|| {
+            logger.error("No se encontró 'ice-ufrag' en el SDP");
             ErrorSDP::EstructuraInvalida("No se encontró 'ice-ufrag' en el SDP".to_string())
         })?;
 
         let pwd = pwd.ok_or_else(|| {
+            logger.error("No se encontró 'ice-pwd' en el SDP");
             ErrorSDP::EstructuraInvalida("No se encontró 'ice-pwd' en el SDP".to_string())
         })?;
         Ok(IceCredentials::new(ufrag, pwd))

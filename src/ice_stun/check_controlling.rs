@@ -112,6 +112,8 @@ pub fn stun_binding_request(
     _password: &str,
     local_priority: u32,
 ) -> Result<SocketAddr, IceError> {
+    let logger = SimpleLogger::new("STUN_Binding", "ice.log");
+    
     let req_bytes = build_stun_binding_request(
         local_ufrag,
         remote_ufrag,
@@ -122,16 +124,34 @@ pub fn stun_binding_request(
 
     socket
         .send_to(&req_bytes, remote)
-        .map_err(|e| IceError::ConnectivityCheckFailed {
-            local_candidate: "".into(),
-            remote_candidate: "".into(),
-            reason: Some(format!("send_to failed: {}", e)),
+        .map_err(|e| {
+            logger.error(&format!("Error al enviar solicitud STUN a {}: {}", remote, e));
+            IceError::ConnectivityCheckFailed {
+                local_candidate: "".into(),
+                remote_candidate: "".into(),
+                reason: Some(format!("send_to failed: {}", e)),
+            }
         })?;
 
-    let resp_bytes = receive_and_parse_stun_response(socket, timeout)?;
-    let resp = parse_stun_response(&resp_bytes)?;
-    let remote_addr = resolve_nominated_remote_addr(&resp, remote, use_candidate)?;
+    let resp_bytes = receive_and_parse_stun_response(socket, timeout)
+        .map_err(|e| {
+            logger.error(&format!("Error al recibir respuesta STUN de {}: {}", remote, e));
+            e
+        })?;
+        
+    let resp = parse_stun_response(&resp_bytes)
+        .map_err(|e| {
+            logger.error(&format!("Error al analizar respuesta STUN de {}: {}", remote, e));
+            e
+        })?;
+        
+    let remote_addr = resolve_nominated_remote_addr(&resp, remote, use_candidate)
+        .map_err(|e| {
+            logger.error(&format!("Error al resolver dirección nominada de {}: {}", remote, e));
+            e
+        })?;
 
+    logger.debug(&format!("Enlace STUN exitoso con {}", remote_addr));
     Ok(remote_addr)
 }
 
@@ -149,9 +169,14 @@ pub fn run_controlling(
 
     for component_id in component_ids {
         let checklist = checklists.get_mut(&component_id).unwrap();
+        logger.debug(&format!("Procesando componente {}", component_id));
+        
         match process_component(component_id, checklist, local_ufrag, remote_ufrag, password) {
             Ok(t) => transports.push(t),
-            Err(e) => return Err(e),
+            Err(e) => {
+                logger.error(&format!("Error en componente {}: {}", component_id, e));
+                return Err(e);
+            }
         }
     }
 
@@ -170,7 +195,7 @@ pub fn run_controlling(
             });
         }
 
-        logger.info(&format!(
+        logger.debug(&format!(
             "DTLS inicializado para componente {:?}",
             transport.component()
         ));
@@ -188,7 +213,7 @@ pub fn run_controlling(
             });
         }
 
-        logger.info(&format!(
+        logger.debug(&format!(
             "✓ Handshake DTLS completado para componente {:?}",
             transport.component()
         ));
@@ -206,6 +231,8 @@ fn process_component(
     remote_ufrag: &str,
     password: &str,
 ) -> Result<IceTransport, IceError> {
+    let logger = SimpleLogger::new(&format!("ICE_Component_{}", component_id), "ice.log");
+    
     for i in 0..checklist.pairs().len() {
         let pid = checklist.pairs()[i].id();
         checklist.mark_pending(pid);
@@ -225,14 +252,22 @@ fn process_component(
         };
 
         match transport {
-            Some(t) => return Ok(t),
-            None => checklist.mark_failed(pid),
+            Some(t) => {
+                logger.debug(&format!("Par {} nominado exitosamente", pid));
+                return Ok(t);
+            }
+            None => {
+                logger.debug(&format!("Par {} falló", pid));
+                checklist.mark_failed(pid);
+            }
         }
     }
 
+    let error_msg = format!("No se nominó ningún par válido para el componente {}", component_id);
+    logger.error(&error_msg);
     Err(IceError::NominationFailed {
         candidate_pair: format!("component {}", component_id),
-        reason: Some("No valid candidate pair nominated".into()),
+        reason: Some(error_msg),
     })
 }
 
@@ -286,8 +321,12 @@ fn perform_connectivity_checks(
     password: &str,
     local_priority: u32,
 ) -> Result<bool, IceError> {
+    let logger = SimpleLogger::new("ICE_Connectivity", "ice.log");
     let mut attempt = 0;
     let max_retries = load_int("ice", "max_retries")?;
+    
+    logger.debug(&format!("Iniciando verificaciones de conectividad con {} (intentos máximos: {})", remote, max_retries));
+    
     while attempt < max_retries {
         let rto = compute_rto(attempt);
 
@@ -310,13 +349,18 @@ fn perform_connectivity_checks(
             local_priority,
         ) {
             Ok(_) => {
+                logger.debug(&format!("Verificación de conectividad exitosa en intento {} con {}", attempt + 1, remote));
                 pair.mark_succeeded();
                 return Ok(true);
             }
-            Err(_) => attempt += 1,
+            Err(e) => {
+                logger.debug(&format!("Verificación de conectividad fallida en intento {} con {}: {}", attempt + 1, remote, e));
+                attempt += 1;
+            }
         }
     }
 
+    logger.warn(&format!("Todas las verificaciones de conectividad fallaron para {}", remote));
     pair.mark_failed();
     Ok(false)
 }
@@ -331,11 +375,18 @@ fn perform_nomination(
     password: &str,
     local_priority: u32,
 ) -> Result<IceTransport, IceError> {
+    let logger = SimpleLogger::new("ICE_Nomination", "ice.log");
+    
     let component = Component::from_index(component_id)
-        .map_err(|_| IceError::InvalidComponentIndex(component_id))?;
+        .map_err(|_| {
+            logger.error(&format!("Índice de componente inválido: {}", component_id));
+            IceError::InvalidComponentIndex(component_id)
+        })?;
 
     let rto = compute_rto(0);
 
+    logger.debug(&format!("Realizando nominación para componente {:?} con {}", component, remote));
+    
     stun_binding_request(
         sock_ref,
         remote,
@@ -347,7 +398,8 @@ fn perform_nomination(
         password,
         local_priority,
     )
-    .map_err(|_| {
+    .map_err(|e| {
+        logger.error(&format!("Nominación fallida para par {}: {}", pair.id(), e));
         pair.mark_failed();
         IceError::NominationFailed {
             candidate_pair: format!("pair {}", pair.id()),
@@ -356,14 +408,15 @@ fn perform_nomination(
     })?;
 
     pair.nominate();
+    logger.debug(&format!("Par {} nominado exitosamente", pair.id()));
 
     // Crear transport con Arc<UdpSocket>
-    let logger = SimpleLogger::new(&format!("ICE_TRANSPORT_{:?}", component), "ice.log");
+    let transport_logger = SimpleLogger::new(&format!("ICE_TRANSPORT_{:?}", component), "ice.log");
     Ok(IceTransport::new(
         Arc::clone(sock_ref),
         component,
         remote,
-        logger,
+        transport_logger,
     ))
 }
 
@@ -371,7 +424,8 @@ fn compute_rto(attempt: u64) -> Duration {
     let base_rto_ms = match load_int("ice", "base_rto_ms") {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("Error loading base_rto_ms: {}", e);
+            let logger = SimpleLogger::new("ICE_RTO", "ice.log");
+            logger.error(&format!("Error cargando base_rto_ms: {}", e));
             return Duration::ZERO;
         }
     };

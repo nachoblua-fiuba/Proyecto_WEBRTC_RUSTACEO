@@ -81,7 +81,7 @@ pub fn run_controlled(
     remote_ufrag: &str,
     password: &str,
 ) -> Result<Vec<IceTransport>, IceError> {
-    let logger = SimpleLogger::new("ICE_CONTROLLED", "ice.log");
+    let logger = SimpleLogger::new("ICE_CONTROLLED", "server.log");
     logger.info("Iniciando proceso ICE controlled");
     let (tx, rx) = mpsc::channel::<IncomingMsg>();
     let stop_flag = Arc::new(AtomicBool::new(false));
@@ -93,12 +93,15 @@ pub fn run_controlled(
         sockets.append(&mut list_socks);
     }
 
+    logger.info(&format!("Escuchando en {} sockets", sockets.len()));
+
     for sock in sockets {
         let tx_clone = tx.clone();
         let local_ufrag = local_ufrag.to_string();
         let remote_ufrag = remote_ufrag.to_string();
         let password = password.to_string();
         let stop_clone = Arc::clone(&stop_flag);
+        let thread_logger = SimpleLogger::new("ICE_LISTENER", "ice.log");
 
         let handle = thread::spawn(move || {
             handle_requests(
@@ -108,21 +111,28 @@ pub fn run_controlled(
                 &remote_ufrag,
                 &password,
                 stop_clone,
+                &thread_logger,
             )
         });
         handles.push(handle);
     }
 
     let mut transports: Vec<IceTransport> = Vec::new();
-    handle_incoming_messages(checklists, &rx, &mut transports)?;
+    if let Err(e) = handle_incoming_messages(checklists, &rx, &mut transports, &logger) {
+        logger.error(&format!("Error en handle_incoming_messages: {}", e));
+        return Err(e);
+    }
 
     // Señal para que los hilos terminen
     stop_flag.store(true, Ordering::SeqCst);
+    logger.debug("Señal de stop enviada a todos los hilos");
 
     // Esperar que todos los hilos finalicen
     for handle in handles {
         let _ = handle.join();
     }
+
+    logger.debug("Todos los hilos han finalizado");
 
     logger.info(&format!(
         "Inicializando DTLS en {} transportes...",
@@ -171,21 +181,27 @@ fn handle_incoming_messages(
     checklists: &mut HashMap<u8, CheckList>,
     rx: &mpsc::Receiver<IncomingMsg>,
     transports: &mut Vec<IceTransport>,
+    logger: &SimpleLogger,
 ) -> Result<(), IceError> {
     use std::collections::HashSet;
     let mut components_done: HashSet<u8> = HashSet::new();
     let num_components = checklists.len();
 
+    logger.info(&format!("Esperando nominaciones para {} componentes", num_components));
+
     while components_done.len() < num_components {
         let msg = match rx.recv() {
             Ok(m) => m,
             Err(_) => {
+                logger.error("Canal cerrado inesperadamente");
                 return Err(IceError::UnknownState {
                     state: "Channel closed unexpectedly".to_string(),
                     context: None,
                 });
             }
         };
+
+        logger.debug(&format!("Mensaje recibido de {} con use_candidate={}", msg.src(), msg.use_candidate()));
 
         for (&component_id, checklist) in checklists.iter_mut() {
             if components_done.contains(&component_id) {
@@ -197,16 +213,21 @@ fn handle_incoming_messages(
                 .iter_mut()
                 .find(|p| p.matches_incoming(msg.socket_local(), msg.src(), Some(msg.priority())))
             {
-                if nominate_pair(pair, transports, msg.src()).is_err() {
+                logger.info(&format!("Encontrado par coincidente para componente {}", component_id));
+
+                if let Err(e) = nominate_pair(pair, transports, msg.src(), logger) {
                     pair.mark_failed();
+                    logger.error(&format!("Error nominando par: {}", e));
                     continue;
                 }
                 components_done.insert(component_id);
+                logger.info(&format!("Componente {} completado", component_id));
                 break;
             }
         }
     }
 
+    logger.info("Todos los componentes han sido nominados");
     Ok(())
 }
 
@@ -214,27 +235,31 @@ fn nominate_pair(
     pair: &mut CandidatePair,
     transports: &mut Vec<IceTransport>,
     remote_src: SocketAddr,
+    logger: &SimpleLogger,
 ) -> Result<(), IceError> {
     pair.nominate();
+    logger.info(&format!("Par {} nominado por remoto", pair.id()));
 
-    let sock = pair.local_socket().ok_or(IceError::UnknownState {
-        state: "CandidatePair has no socket".to_string(),
-        context: None,
+    let sock = pair.local_socket().ok_or_else(|| {
+        let error = IceError::UnknownState {
+            state: "CandidatePair has no socket".to_string(),
+            context: None,
+        };
+        logger.error(&format!("Error: {}", error));
+        error
     })?;
 
     // Crear transport con Arc<UdpSocket>
-    let logger = SimpleLogger::new(
-        &format!("ICE_TRANSPORT_{:?}", pair.local().component()),
-        "ice.log",
-    );
+    let transport_logger = logger.create_child(&format!("ICE_TRANSPORT_{:?}", pair.local().component()));
     let transport = IceTransport::new(
         Arc::clone(sock),
         pair.local().component(),
         remote_src,
-        logger,
+        transport_logger,
     );
     transports.push(transport);
 
+    logger.debug("Transport creado exitosamente");
     Ok(())
 }
 
@@ -245,15 +270,23 @@ fn handle_requests(
     remote_ufrag: &str,
     password: &str,
     stop: Arc<AtomicBool>,
+    logger: &SimpleLogger,
 ) {
     let mut buf = [0u8; 1500];
     let local_addr = match socket.local_addr() {
         Ok(addr) => addr,
-        Err(_) => return,
+        Err(e) => {
+            logger.error(&format!("Error obteniendo dirección local: {}", e));
+            return;
+        }
     };
+
+    logger.info(&format!("Escuchando STUN requests en {}", local_addr));
+
     let timeout = match load_int("ice", "timeout") {
         Ok(v) => v,
-        Err(_) => {
+        Err(e) => {
+            logger.error(&format!("Error cargando timeout: {}", e));
             return;
         }
     };
@@ -263,8 +296,13 @@ fn handle_requests(
         let (len, src) = match socket.recv_from(&mut buf) {
             Ok((len, src)) => (len, src),
             Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
-            Err(_) => break,
+            Err(e) => {
+                logger.error(&format!("Error recibiendo datos: {}", e));
+                break;
+            }
         };
+
+        logger.debug(&format!("Paquete recibido de {} ({} bytes)", src, len));
 
         let parsed = match stun_binding_response(
             &buf[..len],
@@ -275,16 +313,23 @@ fn handle_requests(
             password,
         ) {
             Ok(info) => info,
-            Err(_) => continue,
+            Err(e) => {
+                logger.debug(&format!("STUN binding response falló: {}", e));
+                continue;
+            }
         };
 
         let (priority, use_candidate) = parsed;
 
         if use_candidate {
+            logger.info(&format!("use-candidate recibido de {} con prioridad {}", src, priority));
             let msg = IncomingMsg::new(local_addr, src, priority, use_candidate);
             if tx.send(msg).is_err() {
+                logger.error("Error enviando mensaje al canal");
                 break;
             }
         }
     }
+
+    logger.info("Hilo listener finalizado");
 }

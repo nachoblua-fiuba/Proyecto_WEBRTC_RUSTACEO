@@ -1,9 +1,11 @@
+use crate::config::utils::load_string;
 use crate::ice_stun::candidate::Candidate;
 use crate::ice_stun::candidate_type::CandidateType;
 use crate::ice_stun::component::Component;
 use crate::ice_stun::errors::IceError;
 use crate::ice_stun::stun_request::StunRequest;
 use crate::ice_stun::stun_response::StunResponse;
+
 use rand::Rng;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::Arc;
@@ -11,8 +13,15 @@ use std::time::Duration;
 
 /// Devuelve la IP principal de salida IPv4 del sistema
 fn primary_ipv4() -> Option<String> {
-    if let Ok(socket) = UdpSocket::bind("0.0.0.0:0")
-        && socket.connect("8.8.8.8:80").is_ok()
+
+    let bind_str = load_string("ice", "ipv4_bind").ok()?;
+    let connect_str = load_string("ice", "ipv4_connect").ok()?;
+
+    let bind_addr: SocketAddr = bind_str.parse().ok()?;
+    let connect_addr: SocketAddr = connect_str.parse().ok()?;
+
+    if let Ok(socket) = UdpSocket::bind(bind_addr)
+        && socket.connect(connect_addr).is_ok()
         && let Ok(local_addr) = socket.local_addr()
         && let SocketAddr::V4(addr_v4) = local_addr
     {
@@ -21,18 +30,18 @@ fn primary_ipv4() -> Option<String> {
     None
 }
 
-/// Devuelve la IP principal de salida IPv6 del sistema
+
 fn primary_ipv6() -> Option<String> {
-    if let Ok(socket) = UdpSocket::bind("[::]:0") {
-        if socket.connect("[2001:4860:4860::8888]:80").is_ok() {
-            if let Ok(local_addr) = socket.local_addr() {
-                match local_addr {
-                    SocketAddr::V4(addr_v4) => Some(addr_v4.ip().to_string()),
-                    SocketAddr::V6(addr_v6) => Some(addr_v6.ip().to_string()),
-                }
-            } else {
-                None
-            }
+    // Cargar valores del .conf
+    let bind_str = load_string("ice", "ipv6_bind").ok()?;
+    let connect_str = load_string("ice", "ipv6_connect").ok()?;
+
+    let bind_addr: SocketAddr = bind_str.parse().ok()?;
+    let connect_addr: SocketAddr = connect_str.parse().ok()?;
+
+    if let Ok(socket) = UdpSocket::bind(bind_addr) {
+        if socket.connect(connect_addr).is_ok() {
+            socket.local_addr().ok().map(|addr| addr.ip().to_string())
         } else {
             None
         }

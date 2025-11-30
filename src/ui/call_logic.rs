@@ -7,6 +7,7 @@ use crate::rtp::rtcp::RtcpStats;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, RwLock};
 use std::thread;
+use crate::logger::logger::SimpleLogger;
 
 #[derive(Debug, Clone)]
 pub struct UserInfo {
@@ -30,11 +31,14 @@ pub fn login(
     username: &str,
     password: &str,
 ) -> Result<(Peer, u64), PeerError> {
+    let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
+    logger.info(&format!("[Logic] Conectando a {}:{} como '{}'", server_ip, server_port, username));
     // Conectar
     let mut peer = Peer::connect(server_ip, server_port, username)?;
     println!("Conecta al logear");
     // Login
     let user_id = peer.login(username, password)?;
+    logger.info(&format!("[Logic] Login exitoso, user_id={}", user_id));
     println!("logra logear");
     
     Ok((peer, user_id))
@@ -47,12 +51,14 @@ pub fn register(
     username: &str,
     password: &str,
 ) -> Result<(), PeerError> {
+    let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
+    logger.info(&format!("[Logic] Conectando a {}:{} para registrar '{}'", server_ip, server_port, username));
     // Conectar
     let mut peer = Peer::connect(server_ip, server_port, username)?;
     
     // Registrar
     peer.register(username, password)?;
-    
+    logger.info(&format!("[Logic] Registro exitoso para '{}'", username));
     println!("[Logic] Registro exitoso");
     
     Ok(())
@@ -69,15 +75,23 @@ pub fn initiate_call(
     peer: &mut Peer,
     callee_id: u64,
 ) -> Result<Option<CallSetup>, String> {
+    let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
+    logger.info(&format!("[Logic] Iniciando llamada al usuario ID={}", callee_id));
     let mut agent = peer.start_videocall(callee_id)
-        .map_err(|e| format!("Error starting call: {:?}", e))?;
+        .map_err(|e| {
+            logger.error(&format!("Error iniciando llamada: {:?}", e));
+            format!("Error starting call: {:?}", e)
+        })?;
     
     let transports = peer.receive_answer_and_connect(&mut agent)
-        .map_err(|e| format!("Error connecting ICE: {:?}", e))?;
+        .map_err(|e| {
+            logger.error(&format!("Error en conexión ICE: {:?}", e));
+            format!("Error connecting ICE: {:?}", e)
+        })?;
     
     match transports {
         Some(transports) => {
-            let (rtp_transport, rtcp_transport) = setup_secure_transports(transports, true)?;
+            let (rtp_transport, rtcp_transport) = setup_secure_transports(transports, true, &logger)?;
             let (ssrc_sender, ssrc_receiver) = get_ssrcs(peer)?;
             let setup = setup_pipelines(
                 rtp_transport,
@@ -86,9 +100,13 @@ pub fn initiate_call(
                 ssrc_receiver,
                 true,
             )?;
+            logger.info("[Logic] Llamada iniciada exitosamente");
             Ok(Some(setup))
         }
-        None => Ok(None)
+        None => {
+            logger.warn("La llamada fue rechazada o no se pudo establecer");
+            Ok(None)
+        }
     }
 }
 
@@ -97,10 +115,14 @@ pub fn accept_call(
     peer: &mut Peer,
     caller_id: u64,
 ) -> Result<Option<CallSetup>, String> {
+    let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
     let transports = peer.join_videocall(caller_id)
-        .map_err(|e| format!("Error joining call: {:?}", e))?;
+        .map_err(|e| {
+            logger.error(&format!("Error uniéndose a llamada: {:?}", e));
+            format!("Error joining call: {:?}", e)
+        })?;
     
-    let (rtp_transport, rtcp_transport) = setup_secure_transports(transports, false)?;
+    let (rtp_transport, rtcp_transport) = setup_secure_transports(transports, false, &logger)?;
     
     let (ssrc_sender, ssrc_receiver) = get_ssrcs(peer)?;
     
@@ -111,7 +133,7 @@ pub fn accept_call(
         ssrc_receiver,
         false,
     )?;
-    
+    logger.info("[Logic] Llamada aceptada exitosamente");
     Ok(Some(setup))
 }
 
@@ -119,7 +141,9 @@ pub fn reject_call(
     peer: &mut Peer,
     caller_id: u64,
 ) -> Result<(), String> {
+    let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
     let _ = peer.reject_call(caller_id);
+    logger.info(&format!("[Logic] Llamada de ID={} rechazada", caller_id));
     
     Ok(())
 }
@@ -131,11 +155,11 @@ pub fn wait_for_incoming_call(peer: &mut Peer) -> Result<(u64, String), PeerErro
 }
 
 pub fn hangup(peer: &mut Peer) -> Result<(), PeerError> {
-    println!("[Logic] Colgando...");
+    let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
+    logger.info("[Logic] colgando");
     
     peer.hangup()?;
-    
-    println!("[Logic] ✅ Llamada terminada");
+    logger.info("[Logic] Llamada terminada");
     Ok(())
 }
 
@@ -165,19 +189,32 @@ fn split_rtp_rtcp(
 fn setup_secure_transports(
     transports: Vec<IceTransport>,
     is_caller: bool,
+    logger: &SimpleLogger,
 ) -> Result<(IceTransport, IceTransport), String> {
     
     let (mut rtp_transport, mut rtcp_transport) = split_rtp_rtcp(transports)?;
-    
+    logger.debug("Inicializando DTLS para RTP...");
     rtp_transport.init_dtls_with_role(is_caller)
-        .map_err(|e| format!("DTLS RTP init failed: {}", e))?;
+        .map_err(|e| {
+            logger.error(&format!("Error inicializando DTLS RTP: {}", e));
+            format!("DTLS RTP init failed: {}", e)
+        })?;
     rtcp_transport.init_dtls_with_role(is_caller)
-        .map_err(|e| format!("DTLS RTCP init failed: {}", e))?;
+        .map_err(|e| {
+            logger.error(&format!("Error inicializando DTLS RTP: {}", e));
+            format!("DTLS RTP init failed: {}", e)
+        })?;
     
     rtp_transport.connect_dtls()
-        .map_err(|e| format!("DTLS RTP handshake failed: {}", e))?;
+        .map_err(|e| {
+            logger.error(&format!("Error en handshake DTLS RTP: {}", e));
+            format!("DTLS RTP handshake failed: {}", e)
+        })?;
     rtcp_transport.connect_dtls()
-        .map_err(|e| format!("DTLS RTCP handshake failed: {}", e))?;
+        .map_err(|e| {
+            logger.error(&format!("Error en handshake DTLS RTP: {}", e));
+            format!("DTLS RTP handshake failed: {}", e)
+        })?;
     
     Ok((rtp_transport, rtcp_transport))
 }
@@ -185,15 +222,16 @@ fn setup_secure_transports(
 fn get_ssrcs(peer: &Peer) -> Result<(u32, u32), String> {
     let ssrcs_sender = peer.get_ssrc_sender();
     let ssrcs_receiver = peer.get_ssrc_receiver();
+    let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
     
     if ssrcs_sender.is_empty() || ssrcs_receiver.is_empty() {
+        logger.error("No hay SSRCs disponibles");
         return Err("No SSRCs available".into());
     }
     
     let ssrc_sender = ssrcs_sender[0].id();
     let ssrc_receiver = ssrcs_receiver[0].id();
-    
-    println!("[Logic] → SSRCs: sender={}, receiver={}", ssrc_sender, ssrc_receiver);
+    logger.info(&format!("SSRCs obtenidos: sender={}, receiver={}", ssrc_sender, ssrc_receiver));
     
     Ok((ssrc_sender, ssrc_receiver))
 }
@@ -206,8 +244,9 @@ fn setup_pipelines(
     ssrc_receiver: u32,
     is_caller: bool,
 ) -> Result<CallSetup, String> {
-    println!("[Logic] → Configurando pipeline bidireccional de video...");
-    
+    let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
+    logger.info("[Logic] Configurando pipeline bidireccional de video...");
+
     // Shutdown lock compartido
     let shutdown = Arc::new(RwLock::new(false));
     
@@ -226,12 +265,17 @@ fn setup_pipelines(
     
     // Exportar claves SRTP desde DTLS
     let keying_material = rtp_transport.get_srtp_keying_material()
-        .map_err(|e| format!("Error exportando claves SRTP: {}", e))?;
+        .map_err(|e| {
+            logger.error(&format!("Error exportando claves SRTP: {}", e));
+            format!("Error exportando claves SRTP: {}", e)
+        })?;
     
     pipeline.initialize_srtp(&keying_material, is_caller)
-        .map_err(|e| format!("Error initializing SRTP: {:?}", e))?;
-    
-    println!("[Logic] ✅ SRTP inicializado");
+        .map_err(|e| {
+            logger.error(&format!("Error inicializando SRTP: {:?}", e));
+            format!("Error initializing SRTP: {:?}", e)
+        })?;
+    logger.info("[Logic] Claves SRTP inicializadas correctamente");
     
     // Clonar el transport RTP para usar el mismo socket en send y recv
     let rtp_transport_clone = rtp_transport.clone();
@@ -245,11 +289,11 @@ fn setup_pipelines(
             Some(local_frame_tx), // feed_local
             remote_frame_tx,      // feed_remote
         ) {
-            eprintln!("[PIPELINE-THREAD] Error: {:?}", e);
+            let logger = SimpleLogger::new("PIPELINE-THREAD", "videocall.log");
+            logger.error(&format!("[PIPELINE-THREAD] Error: {:?}", e));
         }
     });
-    
-    println!("[Logic] ✅ Pipeline bidireccional iniciado");
+    logger.info("[Logic] Pipeline iniciado en thread separado");
     
     Ok(CallSetup {
         remote_frame_rx,

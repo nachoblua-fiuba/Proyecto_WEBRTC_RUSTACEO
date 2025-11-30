@@ -1,12 +1,16 @@
 use crate::protocol::message::Message;
+use crate::signaling_server::errors::ServerError;
 use crate::signaling_server::server_entities::{User, UserState};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
+use crate::config::utils::load_int;
 
 pub struct ServerState {
     users: HashMap<u64, User>,
     connections: HashMap<u64, Arc<Sender<Message>>>,
+    max_users: u64,
+    len_users: u64,
 }
 
 impl ServerState {
@@ -14,6 +18,8 @@ impl ServerState {
         Self {
             users: HashMap::new(),
             connections: HashMap::new(),
+            max_users: 0,
+            len_users: 0,
         }
     }
 
@@ -26,6 +32,24 @@ impl ServerState {
             self.get_user(user_id).map(|u| u.get_state()),
             Some(UserState::Connected)
         )
+    }
+
+    pub fn set_max_users(&mut self) -> Result<(), ServerError> {
+        let users_max = load_int("signaling", "max_users")?;
+        self.max_users = users_max;
+        Ok(())
+    }
+
+    pub fn len(&self) -> u64 {
+        self.len_users
+    }
+
+    pub fn max_users(&self) -> u64 {
+        self.max_users
+    }
+
+    pub fn server_full(&self) -> bool {
+        self.len_users == self.max_users
     }
 
     /// Devuelve el canal de comunicación (`Sender<Message>`) del usuario dado, si existe.
@@ -48,10 +72,12 @@ impl ServerState {
 
     pub fn add_connection(&mut self, client_id: u64, tx: Arc<Sender<Message>>) {
         self.connections.insert(client_id, tx);
+        self.len_users += 1;
     }
 
     pub fn remove_connection(&mut self, client_id: u64) {
         self.connections.remove(&client_id);
+        self.len_users -= 1;
     }
 
     // Actualizar estado del usuario

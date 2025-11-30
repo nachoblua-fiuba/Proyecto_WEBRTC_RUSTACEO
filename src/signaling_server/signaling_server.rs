@@ -38,6 +38,11 @@ pub fn main() {
 pub fn run() -> Result<(), ServerError> {
     let logger = SimpleLogger::new("SIGNALING_SERVER", "server.log");
     let state = Arc::new(RwLock::new(ServerState::new()));
+    {
+        let mut state_w = state.write()?;
+        let _ = state_w.set_max_users()?;
+    }
+
     logger.info("Cargando usuarios desde archivo...");
     load_users_into_state(&state)?;
     logger.info("Usuarios cargados correctamente");

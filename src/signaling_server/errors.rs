@@ -3,6 +3,7 @@ use crate::user_storage::errors::FileError;
 use std::fmt;
 use std::io;
 use std::sync::mpsc;
+use std::sync::{PoisonError};
 
 #[derive(Debug)]
 pub enum ServerError {
@@ -67,5 +68,11 @@ impl From<TlsConfigError> for ServerError {
 impl From<rustls::Error> for ServerError {
     fn from(e: rustls::Error) -> Self {
         ServerError::Other(format!("TLS connection error: {:?}", e))
+    }
+}
+
+impl<T> From<PoisonError<T>> for ServerError {
+    fn from(e: PoisonError<T>) -> Self {
+        ServerError::Other(format!("Lock poisoned: {}", e))
     }
 }

@@ -46,6 +46,10 @@ pub fn validate_login_locked(
         return Err("Invalid password");
     }
 
+    if state.server_full() {
+        return Err("The server capacity is full.");
+    }
+    
     Ok(user.get_id())
 }
 

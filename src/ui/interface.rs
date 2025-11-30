@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use crate::peer::authenticator::ProcessedEvent;
 use crate::rtp::rtcp::RtcpStats;
+use crate::logger::SimpleLogger;
 
 #[derive(Default, PartialEq)]
 enum AppState {
@@ -108,6 +109,7 @@ impl eframe::App for ChatApp {
                     self.state = AppState::InCall;  // ← Cambiar a InCall aquí
                 }
                 Ok(Ok(None)) => {  // ← Nuevo caso para cuando no hay transports
+                    let logger = SimpleLogger::new("UI_CALL_NO_TRANSPORT", "videocall.log");
                     logger.error("Llamada no establecida - peer remoto rechazó o no hay transports");
                     
                     // Limpiar estado del peer
@@ -124,6 +126,7 @@ impl eframe::App for ChatApp {
                     self.call_setup_receiver = None;
                 }
                 Ok(Err(e)) => {
+                    let logger = SimpleLogger::new("UI_CALL_ERROR", "videocall.log");
                     logger.error(&format!("Error en llamada: {}", e));
                     self.state = AppState::UserList;
                     self.call_setup_receiver = None;

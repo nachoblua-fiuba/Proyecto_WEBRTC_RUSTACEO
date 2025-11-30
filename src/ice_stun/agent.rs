@@ -16,6 +16,7 @@ use crate::ice_stun::utils::{generate_pwd, generate_ufrag};
 use crate::ice_stun::utils_gatherer::create_host_candidates_from_raw;
 use crate::logger::logger::SimpleLogger;
 use std::sync::Arc;
+use crate::config::utils::{load_string, load_int};
 
 pub struct IceAgent {
     controlling: bool,
@@ -115,7 +116,9 @@ impl IceAgent {
         logger.info("Recolectando candidatos ICE");
         let host_raw = gather_host_candidates_from_interfaces()?;
         create_host_candidates_from_raw(host_raw, &mut self.local_candidates)?;
-        let stun_server = ("stun.l.google.com", 19302)
+        let stun_name = load_string("ice", "stun_server")?;
+        let stun_port = load_int("ice", "stun_port")? as u16;
+        let stun_server = (stun_name.as_str(), stun_port)
             .to_socket_addrs()?
             .next()
             .ok_or(IceError::ParseError("No STUN address resolved".into()))?;

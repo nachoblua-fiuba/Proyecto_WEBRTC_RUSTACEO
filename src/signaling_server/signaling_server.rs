@@ -37,7 +37,7 @@ pub fn run() -> Result<(), ServerError> {
     let state = Arc::new(RwLock::new(ServerState::new()));
     {
         let mut state_w = state.write()?;
-        let _ = state_w.set_max_users()?;
+        state_w.set_max_users()?;
     }
 
     logger.info("Cargando usuarios desde archivo...");

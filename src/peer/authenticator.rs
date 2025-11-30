@@ -85,7 +85,6 @@ impl TlsAuthClient {
 
     /// Envía un Message y espera una respuesta
     pub fn send_and_receive(&mut self, msg: &Message) -> Result<Message, PeerError> {
-        println!("LLEGUE A SEND AND RECEIVE");
         let encoded = msg.encode() + "\n";
 
         self.stream
@@ -153,18 +152,18 @@ impl TlsAuthClient {
 
         match self.stream.read_line(&mut line) {
             Ok(0) => {
-                return Err(PeerError::ConnectionError("closed".into()));
+                Err(PeerError::ConnectionError("closed".into()))
             }
             Ok(_) => {
                 let msg = Message::new(&line)?;
                 let event = self.process_event(&msg)?;
-                return Ok(Some(event));
+                Ok(Some(event))
             }
             Err(ref e) if e.kind() == ErrorKind::WouldBlock => {
-                return Ok(None);
+                Ok(None)
             }
             Err(e) => {
-                return Err(PeerError::ConnectionError(format!("read error: {}", e)));
+                Err(PeerError::ConnectionError(format!("read error: {}", e)))
             }
         }
     }

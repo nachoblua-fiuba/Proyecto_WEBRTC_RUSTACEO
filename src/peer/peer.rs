@@ -85,7 +85,7 @@ impl Peer {
             .ok_or_else(|| PeerError::SignalingError("No hay sesión iniciada".into()))?;
 
         let msg = build_users_message(user_id);
-        let _ = self.send_message(&msg)?;
+        self.send_message(&msg)?;
         Ok(())
     }
 
@@ -245,7 +245,7 @@ impl Peer {
         let sdp_text = event
             .get("sdp")
             .ok_or_else(|| PeerError::SignalingError("Reply sin SDP".into()))?;
-        if sdp_text == "" {
+        if sdp_text.is_empty() {
             self.logger.warn("Llamada rechazada");
             return Ok(None);
         }

@@ -14,31 +14,14 @@ use crate::ice_stun::errors::IceError;
 use crate::ice_stun::ice_transport::IceTransport;
 
 /// Crea un IceAgent para un peer de videollamada.
-///
-/// # Parámetros
-/// - controlling: true si el peer será host, false si será joiner
-/// - component_count: número de componentes (ej. RTP/RTCP = 2)
-///
-/// # Retorna
-/// - IceAgent inicializado con candidatos locales y checklists
-///
-/// # Notas
-/// - Se encarga de crear IceChannel interno
-/// - No genera aún pares ni ejecuta connectivity checks
+
 pub fn create_ice_agent(controlling: bool, component_count: u8) -> Result<IceAgent, IceError> {
     let mut agent = IceAgent::new(controlling, component_count);
-    let _local_ids = agent.gather_candidates()?;
+    agent.gather_candidates()?;
     Ok(agent)
 }
 
 /// Agrega los candidatos remotos de un SDP a un IceAgent.
-///
-/// # Parámetros
-/// - agent: IceAgent mutable
-/// - remote_sdp: SessionDescription del peer remoto
-///
-/// # Retorna
-/// - Vector con los IDs de candidatos agregados
 pub fn add_remote_candidates_from_sdp(
     agent: &mut IceAgent,
     remote_sdp: &SessionDescription,
@@ -244,7 +227,7 @@ mod tests {
         .unwrap();
         media.append_candidate_line("candidate:1 1 UDP 2122252543 192.168.1.2 5004 typ host");
 
-        let remote_sdp = crate::sdp::SessionDescription::nueva_oferta("123".into(), 0, vec![media]);
+        let remote_sdp = crate::sdp::SessionDescription::nueva_oferta("123", 0, vec![media]);
 
         let added_ids = add_remote_candidates_from_sdp(&mut agent, &remote_sdp).unwrap();
 

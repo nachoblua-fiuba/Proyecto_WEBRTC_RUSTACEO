@@ -3,6 +3,7 @@ use crate::peer::errors::PeerError;
 use crate::peer::tls_config;
 use crate::protocol::message::Message;
 use crate::protocol::senders::build_register_login_message;
+use crate::signaling_server::tls_stream;
 use rustls::{ClientConnection, StreamOwned};
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -21,45 +22,57 @@ pub struct TlsAuthClient {
 }
 
 impl TlsAuthClient {
-    /// Conecta al servidor de signaling con TLS
     pub fn connect(ip: &str, port: u16, ca_cert_path: &str) -> Result<Self, PeerError> {
         let logger = SimpleLogger::new("TlsAuthClient", "auth.log");
         let addr = format!("{ip}:{port}");
         logger.info(&format!("Conectando a {}", addr));
 
-        // Conectar TCP
-        let stream = TcpStream::connect(&addr).map_err(|e| {
+        let stream = Self::establish_tcp_connection(&addr, &logger)?;
+        let tls_config = Self::load_tls_config(ca_cert_path, &logger)?;
+        let server_name = Self::create_server_name(&logger)?;
+        let tls_conn = Self::create_tls_connection(tls_config, server_name, &logger)?;
+        let tls_stream = StreamOwned::new(tls_conn, stream);
+        
+        let buffered_stream = BufReader::new(tls_stream);
+        logger.info("Conexión TLS establecida");
+        
+        Ok(Self {
+            stream: buffered_stream,
+            logger,
+        })
+    }
+
+    fn establish_tcp_connection(addr: &str, logger: &SimpleLogger) -> Result<TcpStream, PeerError> {
+        TcpStream::connect(addr).map_err(|e| {
             logger.error(&format!("Error conectando: {}", e));
             PeerError::ConnectionError(format!(
                 "No se pudo conectar al servidor de signaling en {addr}: {e}"
             ))
-        })?;
+        })
+    }
 
-        // Cargar configuración TLS
-        let tls_config = tls_config::load_tls_config(ca_cert_path).map_err(|e| {
+    fn load_tls_config(ca_cert_path: &str, logger: &SimpleLogger) -> Result<Arc<rustls::ClientConfig>, PeerError> {
+        tls_config::load_tls_config(ca_cert_path).map_err(|e| {
             logger.error(&format!("Error cargando TLS: {}", e));
             PeerError::ConnectionError(format!("Error cargando configuración TLS: {e}"))
-        })?;
+        })
+    }
 
-        // Crear conexión TLS
-        let server_name = rustls::ServerName::try_from("localhost").map_err(|_| {
+    fn create_server_name(logger: &SimpleLogger) -> Result<rustls::ServerName, PeerError> {
+        rustls::ServerName::try_from("localhost").map_err(|_| {
             logger.error("Nombre de servidor inválido");
             PeerError::ConnectionError("Invalid server name".into())
-        })?;
+        })
+    }
 
-        let tls_conn =
-            ClientConnection::new(Arc::clone(&tls_config), server_name).map_err(|e| {
-                logger.error(&format!("Error en conexión TLS: {}", e));
-                PeerError::ConnectionError(format!("Error creando conexión TLS: {e}"))
-            })?;
-
-        // Crear stream TLS
-        let tls_stream = StreamOwned::new(tls_conn, stream);
-        let buffered_stream = BufReader::new(tls_stream);
-        logger.info("Conexión TLS establecida");
-        Ok(Self {
-            stream: buffered_stream,
-            logger,
+    fn create_tls_connection(
+        tls_config: Arc<rustls::ClientConfig>,
+        server_name: rustls::ServerName,
+        logger: &SimpleLogger,
+    ) -> Result<ClientConnection, PeerError> {
+        ClientConnection::new(tls_config, server_name).map_err(|e| {
+            logger.error(&format!("Error en conexión TLS: {}", e));
+            PeerError::ConnectionError(format!("Error creando conexión TLS: {e}"))
         })
     }
 
@@ -83,7 +96,6 @@ impl TlsAuthClient {
         Ok(())
     }
 
-    /// Envía un Message y espera una respuesta
     pub fn send_and_receive(&mut self, msg: &Message) -> Result<Message, PeerError> {
         let encoded = msg.encode() + "\n";
 
@@ -99,7 +111,6 @@ impl TlsAuthClient {
             PeerError::ConnectionError(format!("Error haciendo flush TLS: {e}"))
         })?;
 
-        // Leer respuesta
         let mut line = String::new();
         self.stream.read_line(&mut line).map_err(|e| {
             self.logger
@@ -138,7 +149,6 @@ impl TlsAuthClient {
             Ok(_) => Message::new(&line)
                 .map_err(|e| PeerError::SignalingError(format!("Error parseando evento: {e}"))),
             Err(ref e) if e.kind() == ErrorKind::WouldBlock => {
-                // ✅ NUEVO: Retornar error específico para WouldBlock
                 Err(PeerError::ConnectionError("WouldBlock".into()))
             }
             Err(e) => Err(PeerError::ConnectionError(format!(
@@ -239,10 +249,7 @@ impl TlsAuthClient {
     pub fn register(&mut self, username: &str, password: &str) -> Result<(), PeerError> {
         self.logger.info(&format!("Registrando: {}", username));
         let msg = build_register_login_message(username, password, "register");
-        println!("Paso Build");
         let response = self.send_and_receive(&msg)?;
-        println!("Paso SyR {}", response);
-
         if response.get_type() != "ack" {
             return Err(PeerError::SignalingError(
                 "Respuesta inesperada del servidor en register".into(),

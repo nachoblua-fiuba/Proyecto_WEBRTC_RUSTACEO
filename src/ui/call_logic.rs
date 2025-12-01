@@ -137,7 +137,7 @@ pub fn accept_call(peer: &mut Peer, caller_id: u64, users: Vec<UserInfo>) -> Res
             logger.info("[Logic] Llamada aceptada exitosamente");
             Ok(Some(setup))
         }
-        Some(caller) => {
+        Some(_caller) => {
             logger.info(&format!("[Logic] Usuario de ID={} no esta conectado", caller_id));
             Ok(None)
         }
@@ -150,7 +150,6 @@ pub fn reject_call(peer: &mut Peer, caller_id: u64, users: Vec<UserInfo>) -> Res
     let caller = users.iter().find(|u| u.id == caller_id);
     match caller {
         Some(caller) if (caller.status == "connected" || caller.status == "busy") => {
-            println!("{:?}", caller.status);
             let _ = peer.reject_call(caller_id);
             logger.info(&format!("[Logic] Llamada de ID={} rechazada", caller_id));
         }

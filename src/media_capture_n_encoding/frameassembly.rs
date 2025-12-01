@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use super::encodedframergb8::EncodedFrame;
+use crate::config::utils::{load_u16_or_default, load_usize_or_default};
 use crate::logger::logger::Logger;
 use crate::rtp;
 
@@ -15,10 +16,14 @@ pub struct FrameAssemblerConfig {
 
 impl Default for FrameAssemblerConfig {
     fn default() -> Self {
+        let max_wait_ms = load_usize_or_default("media", "frame_max_wait_ms", 100) as u64;
+        let max_frames = load_usize_or_default("media", "max_frames_buffered", 5);
+        let max_gap = load_u16_or_default("media", "max_seq_gap", 100);
+        
         Self {
-            max_wait_time: Duration::from_millis(100),
-            max_frames_buffered: 5,
-            max_seq_gap: 100,
+            max_wait_time: Duration::from_millis(max_wait_ms),
+            max_frames_buffered: max_frames,
+            max_seq_gap: max_gap,
         }
     }
 }
@@ -323,9 +328,12 @@ impl RtpFrameAssembler {
             frame_data.extend_from_slice(nal);
         }
 
+        let default_width = load_usize_or_default("media", "default_video_width", 1920);
+        let default_height = load_usize_or_default("media", "default_video_height", 1080);
+
         EncodedFrame {
             data: frame_data,
-            dimensions: (1920, 1080),
+            dimensions: (default_width, default_height),
         }
     }
 

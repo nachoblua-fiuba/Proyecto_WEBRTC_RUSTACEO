@@ -2,6 +2,7 @@ use super::encodedframergb8::{EncodeFrame, EncodedFrame, H264Encoder};
 use super::framergb8::{FrameRgb8, GenerateFrameRgb8};
 use super::{decodedframeiterator, opencvsource};
 
+use crate::config::utils::{load_u32_or_default, load_u8_or_default, load_usize_or_default};
 use crate::ice_stun::IceTransport;
 use crate::logger::logger::Logger;
 use crate::media_capture_n_encoding::frameassembly::{FrameAssemblerConfig, RtpFrameAssembler};
@@ -230,12 +231,15 @@ impl BidirectionalMediaPipeline {
             Arc::clone(&shutdown_lock),
         )?;
 
+        let target_fps = load_u32_or_default("media", "target_fps", 60);
+        let initial_buffer_delay_ms = load_usize_or_default("media", "initial_buffer_delay_ms", 100) as u64;
+
         let jitter_handle = Self::spawn_jitter_display_thread(
             decoded_rx,
             feed_remote,
             Arc::clone(&shutdown_lock),
-            60,
-            100,
+            target_fps,
+            initial_buffer_delay_ms,
         )?;
 
         let rtcp_handle = Self::spawn_rtcp_thread(
@@ -499,9 +503,12 @@ impl BidirectionalMediaPipeline {
         _rtcp_msg_tx: Sender<RtcpMessage>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
-        let mut packetizer = H264RtpPacketizer::new(1400, 96);
+        let mtu = load_usize_or_default("rtp", "mtu", 1400);
+        let payload_type = load_u8_or_default("rtp", "payload_type", 96);
+        let timestamp_increment = load_u32_or_default("rtp", "timestamp_increment", 3000);
+
+        let mut packetizer = H264RtpPacketizer::new(mtu, payload_type);
         let mut timestamp: u32 = 0;
-        const TIMESTAMP_INCREMENTO: u32 = 3000;
 
         let logger = Logger::new("BIDIR-SENDING", "media_call.log");
         loop {
@@ -524,7 +531,7 @@ impl BidirectionalMediaPipeline {
                 &stats_tracker,
             );
 
-            timestamp = timestamp.wrapping_add(TIMESTAMP_INCREMENTO);
+            timestamp = timestamp.wrapping_add(timestamp_increment);
 
             sender.send(()).ok();
         }
@@ -569,15 +576,21 @@ impl BidirectionalMediaPipeline {
         rtcp_msg_tx: Sender<RtcpMessage>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
+        let max_wait_ms = load_usize_or_default("media", "frame_max_wait_ms", 150) as u64;
+        let max_frames = load_usize_or_default("media", "max_frames_buffered", 5);
+        let max_gap = load_usize_or_default("media", "max_seq_gap", 50) as u16;
+        let socket_timeout = load_usize_or_default("media", "socket_read_timeout_ms", 5000) as u64;
+        let recv_buffer_size = load_usize_or_default("rtp", "recv_buffer_size", 2000);
+
         let config = FrameAssemblerConfig {
-            max_wait_time: Duration::from_millis(150),
-            max_frames_buffered: 5,
-            max_seq_gap: 50,
+            max_wait_time: Duration::from_millis(max_wait_ms),
+            max_frames_buffered: max_frames,
+            max_seq_gap: max_gap,
         };
         let mut assembler = RtpFrameAssembler::new(config);
 
         socket
-            .set_read_timeout(Some(Duration::from_millis(5000)))
+            .set_read_timeout(Some(Duration::from_millis(socket_timeout)))
             .ok();
 
         loop {
@@ -587,7 +600,7 @@ impl BidirectionalMediaPipeline {
                 break Ok(());
             }
 
-            let mut buf = [0u8; 2000];
+            let mut buf = vec![0u8; recv_buffer_size];
             match socket.recv_from(&mut buf) {
                 Ok((size, _)) => {
                     let rtp_packet = match srtp_recv.unprotect(&buf[..size]) {
@@ -650,6 +663,7 @@ impl BidirectionalMediaPipeline {
         let mut decoder = decodedframeiterator::H264Decoder::new()
             .map_err(|_| MediaError::DecodingError("no se pudo crear el decoder".to_string()))?;
 
+        let decode_errors_before_pli = load_usize_or_default("media", "decode_errors_before_pli", 3);
         let mut error_count = 0;
         let logger = Logger::new("BIDIR-DECODING", "media_call.log");
 
@@ -675,7 +689,7 @@ impl BidirectionalMediaPipeline {
                 }
                 Err(_) => {
                     error_count += 1;
-                    if error_count >= 3 {
+                    if error_count >= decode_errors_before_pli {
                         let _ = decoder.reset_decoder();
                         let _ = rtcp_msg_tx.send(RtcpMessage::RequestPli);
                         error_count = 0;
@@ -746,14 +760,18 @@ impl BidirectionalMediaPipeline {
         let logger = Logger::new("BIDIR-RTCP", "media_call.log");
         logger.info("handler RTCP iniciado para SR/RR bidireccional");
 
+        let rtcp_read_timeout_ms = load_usize_or_default("rtcp", "rtcp_read_timeout_ms", 100) as u64;
+        let sr_interval_secs = load_usize_or_default("rtcp", "sr_interval_secs", 5) as u64;
+        let stats_report_interval_secs = load_usize_or_default("rtcp", "stats_report_interval_secs", 10) as u64;
+
         recv_socket
-            .set_read_timeout(Some(Duration::from_millis(100)))
+            .set_read_timeout(Some(Duration::from_millis(rtcp_read_timeout_ms)))
             .ok();
 
         let mut last_sr_time = Instant::now();
         let mut last_stats_report = Instant::now();
-        let sr_interval = Duration::from_secs(5);
-        let stats_report_interval = Duration::from_secs(10);
+        let sr_interval = Duration::from_secs(sr_interval_secs);
+        let stats_report_interval = Duration::from_secs(stats_report_interval_secs);
         let mut current_timestamp: u32 = 0;
         let mut pending_pli = false;
 
@@ -902,7 +920,8 @@ impl BidirectionalMediaPipeline {
         local_ssrc: u32,
         shutdown_lock: &Arc<RwLock<bool>>,
     ) -> bool {
-        let mut buf = [0u8; 1500];
+        let rtcp_buffer_size = load_usize_or_default("rtcp", "rtcp_recv_buffer_size", 1500);
+        let mut buf = vec![0u8; rtcp_buffer_size];
         match recv_socket.recv_from(&mut buf) {
             Ok((size, src_addr)) => {
                 let rtcp_bytes = match srtcp_recv.unprotect(&buf[..size]) {

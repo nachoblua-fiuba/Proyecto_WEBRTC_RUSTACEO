@@ -1,4 +1,5 @@
 use super::rtp::RtpHeader;
+use crate::config::utils::load_usize_or_default;
 use crate::logger::logger::Logger;
 
 // re-export para backwards compatibility
@@ -16,13 +17,15 @@ pub struct H264RtpPacketizer {
 
 impl H264RtpPacketizer {
     pub fn new(mtu: usize, payload_type: u8) -> Self {
+        let aggregation_threshold = load_usize_or_default("rtp", "aggregation_threshold", 500);
+        
         Self {
             mtu,
             payload_type,
             sequence_number: 0,
             ssrc: rand::random::<u32>(),
             enable_aggregation: true,
-            aggregation_threshold: 500,
+            aggregation_threshold,
         }
     }
 

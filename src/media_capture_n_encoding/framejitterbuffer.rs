@@ -1,3 +1,4 @@
+use crate::config::utils::load_usize_or_default;
 use crate::logger::logger::Logger;
 use crate::media_capture_n_encoding::framergb8::FrameRgb8;
 use std::collections::VecDeque;
@@ -6,6 +7,7 @@ use std::time::{Duration, Instant};
 pub struct FrameJitterBuffer {
     buffer: VecDeque<FrameRgb8>,
     min_frames: usize,
+    max_capacity: usize,
     buffering: bool,
     buffering_start: Option<Instant>,
     initial_delay: Duration,
@@ -17,14 +19,16 @@ pub struct FrameJitterBuffer {
 }
 
 impl FrameJitterBuffer {
-    const MAX_BUFFER_CAPACITY: usize = 10;
-
     pub fn new(initial_delay: Duration) -> Self {
+        let max_capacity = load_usize_or_default("media", "jitter_buffer_capacity", 10);
+        let min_frames = load_usize_or_default("media", "jitter_min_frames", 2);
+        
         let logger = Logger::new("JITTER-BUFFER", "media_call.log");
         logger.info(&format!("Init: initial_delay={:?}", initial_delay));
         Self {
-            buffer: VecDeque::with_capacity(Self::MAX_BUFFER_CAPACITY),
-            min_frames: 2,
+            buffer: VecDeque::with_capacity(max_capacity),
+            min_frames,
+            max_capacity,
             buffering: true,
             buffering_start: None,
             initial_delay,
@@ -48,7 +52,7 @@ impl FrameJitterBuffer {
         }
 
         // descartar el mas viejo si esta lleno
-        if self.buffer.len() >= Self::MAX_BUFFER_CAPACITY {
+        if self.buffer.len() >= self.max_capacity {
             self.buffer.pop_front();
             self.total_drops += 1;
             logger.info(&format!(

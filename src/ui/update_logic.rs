@@ -1,3 +1,4 @@
+use crate::config::utils::load_int;
 use crate::logger::SimpleLogger;
 use crate::ui::interface::{ChatApp, AppState};
 use crate::ui::call_logic;
@@ -9,8 +10,11 @@ use std::time::{Duration, Instant};
 pub fn handle_call_timeout(app: &mut ChatApp){
     if let Some(init_time) = app.call_recieved_time {
         let logger = SimpleLogger::new("UI_CALL_TIMEOUT", "videocall.log");
-        println!("Contador: {:?}", init_time.elapsed());
-        if init_time.elapsed() > Duration::from_secs(28) {
+        let timer_callee = match load_int("peer", "timer_callee") {
+            Ok(timer_callee) => timer_callee,
+            Err(_) => {28}
+        };
+        if init_time.elapsed() > Duration::from_secs(timer_callee) {
             logger.info("se acabo el tiempo, rechazando llamada");
             if let (Some(peer), Some(caller_id)) = (&app.peer, app.incoming_caller_id) {
                 let mut peer_lock = peer.lock().unwrap();

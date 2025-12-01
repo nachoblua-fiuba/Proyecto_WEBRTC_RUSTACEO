@@ -1,3 +1,4 @@
+use crate::config::utils::load_int;
 use crate::ice_stun::agent::IceAgent;
 use crate::ice_stun::ice_transport::IceTransport;
 use crate::logger::logger::SimpleLogger;
@@ -138,7 +139,7 @@ impl Peer {
         self.auth_client.get_event()
     }
 
-    /// Inicia una videollamada como controlling peer
+    /// Inicia una videollamada como caller
     pub fn start_videocall(&mut self, target_id: u64) -> Result<IceAgent, PeerError> {
         let user_id = self
             .user_id
@@ -147,14 +148,11 @@ impl Peer {
         self.logger.info(&format!("Llamando a {}", target_id));
         self.current_target = Some(target_id);
 
-        // 1. Crear agente ICE
         let agent = create_ice_agent(true, 2)?;
 
-        // 2. Generar offer SDP
         let offer = generate_offer_with_identity(&agent, &self.identity)?;
         self.local_sdp = Some(offer);
 
-        // 3. Enviar call al servidor
         let msg = build_call_message(user_id, target_id);
         let response = self.send_and_receive(&msg)?;
 
@@ -177,46 +175,56 @@ impl Peer {
         &mut self,
         agent: &mut IceAgent,
     ) -> Result<Option<Vec<IceTransport>>, PeerError> {
-        let user_id = self
-            .user_id
+        let user_id = self.user_id
             .ok_or_else(|| PeerError::SignalingError("No hay sesión iniciada".into()))?;
-
-        let target_id = self
-            .current_target
+        let target_id = self.current_target
             .ok_or_else(|| PeerError::SignalingError("No hay target_id guardado".into()))?;
         self.logger.debug("Esperando reply");
+        let event = match self.wait_for_reply_with_timeout(target_id)? {
+            Some(ev) => ev,
+            None => return Ok(None),
+        };
+        if event.get_type() != "event" {
+            return Err(PeerError::SignalingError(format!(
+                "Esperaba evento, recibido: {}", event.get_type())));
+        }
+        let command = event.get("command")
+            .ok_or_else(|| PeerError::SignalingError("Evento sin comando".into()))?;
+        if command != "reply" {
+            return Err(PeerError::SignalingError(format!(
+                "Esperaba reply, recibido: {}", command)));
+        }
+        let transports = self.process_reply_and_establish_connection(
+            event, user_id, target_id, agent)?;
+        self.logger.info("Llamada establecida");
+        Ok(Some(transports))
+    }
 
-        // Esperar evento "reply" con el SDP offer del target
-        // ✅ NUEVO: Configurar timeout de 30 segundos
-        let timeout = Duration::from_secs(25);
+    /// Espera un evento reply con timeout configurable
+    fn wait_for_reply_with_timeout(&mut self, target_id: u64) -> Result<Option<Message>, PeerError> {
+        let timer_caller = match load_int("peer", "timer_caller") {
+            Ok(timer_callee) => timer_callee,
+            Err(_) => 30,
+        };
+        let timeout = Duration::from_secs(timer_caller);
         let start_time = Instant::now();
 
-        // ✅ NUEVO: Poner el socket en modo no bloqueante
         self.auth_client.set_non_blocking()?;
 
-        // Esperar evento "reply" con el SDP offer del target
         let event = loop {
-            // ✅ Verificar si se excedió el timeout
             if start_time.elapsed() > timeout {
-                println!("Time out esperando respuesta");
                 self.auth_client.set_blocking()?;
                 let _ = self.send_timeout(target_id);
                 return Ok(None);
             }
 
-            // ✅ Intentar recibir evento sin bloquear
             match self.try_receive_event() {
                 Ok(Some(msg)) => {
-                    // Verificar si es el evento reply que esperamos
-                    if msg.get_type() == "event" && msg.get("command") == Some(&"reply".to_string())
+                    if msg.get_type() == "event" 
+                        && msg.get("command") == Some(&"reply".to_string())
                     {
                         break msg;
                     }
-                    // Si no es reply, ignorar y seguir esperando
-                    println!(
-                        "[PEER] Ignorando mensaje mientras espero reply: {:?}",
-                        msg.get_type()
-                    );
                     continue;
                 }
                 Ok(None) => {
@@ -230,91 +238,60 @@ impl Peer {
         };
 
         self.auth_client.set_blocking()?;
+        Ok(Some(event))
+    }
 
-        if event.get_type() != "event" {
-            return Err(PeerError::SignalingError(format!(
-                "Esperaba evento, recibido: {}",
-                event.get_type()
-            )));
-        }
-
-        let command = event
-            .get("command")
-            .ok_or_else(|| PeerError::SignalingError("Evento sin comando".into()))?;
-
-        if command != "reply" {
-            return Err(PeerError::SignalingError(format!(
-                "Esperaba reply, recibido: {}",
-                command
-            )));
-        }
-
-        let sdp_text = event
-            .get("sdp")
+    /// Procesa el reply, genera answer y establece conexión ICE
+    fn process_reply_and_establish_connection(
+        &mut self,
+        event: Message,
+        user_id: u64,
+        target_id: u64,
+        agent: &mut IceAgent,
+    ) -> Result<Vec<IceTransport>, PeerError> {
+        let sdp_text = event.get("sdp")
             .ok_or_else(|| PeerError::SignalingError("Reply sin SDP".into()))?;
         if sdp_text.is_empty() {
             self.logger.warn("Llamada rechazada");
-            return Ok(None);
+            return Err(PeerError::SignalingError("SDP vacío - llamada rechazada".into()));
         }
         let sdp_unescaped = sdp_text.replace("\\n", "\n");
         let remote_sdp = SessionDescription::parsear_cadena(&sdp_unescaped)?;
-
-        // Generar answer (pasamos &remote_sdp, no self.remote_sdp)
-        let local_sdp_ref = self
-            .local_sdp
-            .as_ref()
+        let local_sdp_ref = self.local_sdp.as_ref()
             .ok_or_else(|| PeerError::SignalingError("No hay SDP local".into()))?;
-
         let answer = local_sdp_ref.generate_answer(&remote_sdp)?;
-
-        // Guardar SDPs (move, no clone)
         self.remote_sdp = Some(remote_sdp);
         self.local_sdp = Some(answer);
+        self.send_answer_and_wait_ack(user_id, target_id)?;
+        let remote_sdp_ref = self.remote_sdp.as_ref()
+            .ok_or_else(|| PeerError::SignalingError("No hay SDP remoto para ICE".into()))?;
+        let transports = complete_ice_connection_with_sdp(agent, remote_sdp_ref)?;
+        Ok(transports)
+    }
 
-        // Enviar answer al servidor
-        let answer_text = self
-            .local_sdp
-            .as_ref()
+    /// Envía el answer y espera confirmación del servidor
+    fn send_answer_and_wait_ack(&mut self, user_id: u64, target_id: u64) -> Result<(), PeerError> {
+        let answer_text = self.local_sdp.as_ref()
             .ok_or_else(|| PeerError::SignalingError("No hay SDP local para enviar answer".into()))?
             .to_str();
         let escaped_sdp = answer_text.replace('\n', "\\n");
         let msg = build_answer_message(user_id, target_id, &escaped_sdp);
         self.send_message(&msg)?;
-
         self.logger.debug("Answer enviado");
-
-        // Consumir el ACK del servidor
         let ack = self.receive_event()?;
-        if ack.get_type() == "ack" {
-            if ack.get("status") != Some(&"ok".to_string()) {
-                self.logger.error("Answer rechazado");
-                return Err(PeerError::SignalingError(format!(
-                    "Servidor rechazó answer: {:?}",
-                    ack.get("reason")
-                )));
-            }
-            // ACK exitoso, continuar
-        } else {
+        if ack.get_type() != "ack" {
             return Err(PeerError::SignalingError(format!(
-                "Esperaba ack después de answer, recibido: {}",
-                ack.get_type()
-            )));
+                "Esperaba ack después de answer, recibido: {}", ack.get_type())));
         }
-
-        // Completar conexión ICE
-        let remote_sdp_ref = self
-            .remote_sdp
-            .as_ref()
-            .ok_or_else(|| PeerError::SignalingError("No hay SDP remoto para ICE".into()))?;
-        let transports = complete_ice_connection_with_sdp(agent, remote_sdp_ref)?;
-
-        self.logger.info("Llamada establecida");
-        Ok(Some(transports))
+        if ack.get("status") != Some(&"ok".to_string()) {
+            self.logger.error("Answer rechazado");
+            return Err(PeerError::SignalingError(format!(
+                "Servidor rechazó answer: {:?}", ack.get("reason"))));
+        }
+        Ok(())
     }
 
     fn try_receive_event(&mut self) -> Result<Option<Message>, PeerError> {
-        // Como ya pusimos el socket en modo no bloqueante, receive_event
-        // retornará WouldBlock si no hay datos
         match self.auth_client.receive_event() {
             Ok(msg) => Ok(Some(msg)),
             Err(PeerError::ConnectionError(ref msg)) if msg.contains("WouldBlock") => Ok(None),
@@ -322,39 +299,35 @@ impl Peer {
         }
     }
 
-    /// Se une a una llamada existente (como controlled peer)
+    /// Se une a una videollamada como callee
     pub fn join_videocall(&mut self, caller_id: u64) -> Result<Vec<IceTransport>, PeerError> {
-        let user_id = self
-            .user_id
+        let user_id = self.user_id
             .ok_or_else(|| PeerError::SignalingError("No hay sesión iniciada".into()))?;
-
-        self.logger
-            .info(&format!("Aceptando llamada de {}", caller_id));
-
-        // 1. Crear agente ICE como controlled
+        self.logger.info(&format!("Aceptando llamada de {}", caller_id));
         let mut agent = create_ice_agent(false, 2)?;
-
-        // 2. Generar nuestro offer (que será el reply)
         let offer = generate_offer_with_identity(&agent, &self.identity)?;
         let offer_text = offer.to_str();
         self.local_sdp = Some(offer);
-
-        // 3. Enviar reply con nuestro SDP
         let escaped_sdp = offer_text.replace('\n', "\\n");
         let msg = build_reply_message(caller_id, user_id, &escaped_sdp);
         self.send_message(&msg)?;
-
         self.logger.debug("Reply enviado");
+        self.wait_for_reply_ack()?;
+        let remote_sdp = self.wait_for_answer_event()?;
+        self.remote_sdp = Some(remote_sdp);
+        let remote_sdp_ref = self.remote_sdp.as_ref()
+            .ok_or_else(|| PeerError::SignalingError("No hay SDP remoto para ICE".into()))?;
+        let transports = complete_ice_connection_with_sdp(&mut agent, remote_sdp_ref)?;
+        self.logger.info("Llamada establecida");
+        Ok(transports)
+    }
 
-        // 4. ✅ BUSCAR el ACK de reply (ignorar otros)
+    /// Espera ACK del comando reply
+    fn wait_for_reply_ack(&mut self) -> Result<(), PeerError> {
         loop {
             let ack = self.receive_event()?;
-            println!("[JOIN] Recibido: {}", ack);
-
             if ack.get_type() == "ack" {
                 let command = ack.get("command");
-
-                // Si es el ACK de reply, procesar
                 if command == Some(&"reply".to_string()) {
                     if ack.get("status") != Some(&"ok".to_string()) {
                         self.logger.error("Reply rechazado");
@@ -363,64 +336,40 @@ impl Peer {
                             ack.get("reason")
                         )));
                     }
-                    println!("[JOIN] ✅ ACK de reply recibido");
-                    break; // Salir del loop
+                    break;
                 } else {
-                    // Es otro ACK (ej: users), ignorar
-                    println!("[JOIN] ⏭️  Ignorando ACK de {:?}", command);
                     continue;
                 }
             } else {
-                // No es ACK, error
                 return Err(PeerError::SignalingError(format!(
                     "Esperaba ack, recibido: {}",
                     ack.get_type()
                 )));
             }
         }
+        Ok(())
+    }
 
-        // 5. ✅ BUSCAR el evento answer (ignorar otros)
+    /// Espera el evento answer con el SDP remoto
+    fn wait_for_answer_event(&mut self) -> Result<SessionDescription, PeerError> {
         self.logger.debug("Esperando answer");
         loop {
             let event = self.receive_event()?;
-            println!("[JOIN] Recibido evento: {}", event);
-
             if event.get_type() != "event" {
-                println!("[JOIN] ⏭️  No es evento, ignorando: {}", event.get_type());
                 continue;
             }
-
-            let command = event
-                .get("command")
+            let command = event.get("command")
                 .ok_or_else(|| PeerError::SignalingError("Evento sin comando".into()))?;
-
             if command == "answer" {
-                println!("[JOIN] ✅ Answer recibido");
-
-                let sdp_text = event
-                    .get("sdp")
+                let sdp_text = event.get("sdp")
                     .ok_or_else(|| PeerError::SignalingError("Answer sin SDP".into()))?;
                 let sdp_unescaped = sdp_text.replace("\\n", "\n");
                 let remote_sdp = SessionDescription::parsear_cadena(&sdp_unescaped)?;
-
-                self.remote_sdp = Some(remote_sdp);
-                break; // Salir del loop
+                return Ok(remote_sdp);
             } else {
-                // Es otro evento (ej: users, call), ignorar
-                println!("[JOIN] ⏭️  Ignorando evento: {}", command);
                 continue;
             }
         }
-
-        // 6. Completar conexión ICE
-        let remote_sdp_ref = self
-            .remote_sdp
-            .as_ref()
-            .ok_or_else(|| PeerError::SignalingError("No hay SDP remoto para ICE".into()))?;
-        let transports = complete_ice_connection_with_sdp(&mut agent, remote_sdp_ref)?;
-
-        self.logger.info("Llamada establecida");
-        Ok(transports)
     }
 
     pub fn send_timeout(&mut self, caller_id: u64) -> Result<(), PeerError> {
@@ -446,12 +395,9 @@ impl Peer {
 
         loop {
             let ack = self.receive_event()?;
-            println!("[JOIN] Recibido: {}", ack);
-
             if ack.get_type() == "ack" {
                 let command = ack.get("command");
 
-                // Si es el ACK de reply, procesar
                 if command == Some(&"reply".to_string()) {
                     if ack.get("status") != Some(&"ok".to_string()) {
                         return Err(PeerError::SignalingError(format!(
@@ -459,15 +405,11 @@ impl Peer {
                             ack.get("reason")
                         )));
                     }
-                    println!("[JOIN] ✅ ACK de reply recibido");
-                    break; // Salir del loop
+                    break;
                 } else {
-                    // Es otro ACK (ej: users), ignorar
-                    println!("[JOIN] ⏭️  Ignorando ACK de {:?}", command);
                     continue;
                 }
             } else {
-                // No es ACK, error
                 return Err(PeerError::SignalingError(format!(
                     "Esperaba ack, recibido: {}",
                     ack.get_type()
@@ -477,7 +419,6 @@ impl Peer {
         Ok(())
     }
 
-    /// Espera una llamada entrante
     pub fn wait_for_incoming_call(&mut self) -> Result<(u64, String), PeerError> {
         self.logger.debug("Esperando llamada entrante");
         loop {
@@ -508,16 +449,11 @@ impl Peer {
         }
     }
 
-    /// Finaliza la llamada
     pub fn hangup(&mut self) -> Result<(), PeerError> {
         self.logger.info("Finalizando llamada");
-        println!("Entro hangup");
         if let Some(user_id) = self.user_id {
-            println!("Entro if");
             let msg = build_bye_message(user_id);
-            println!("Paso build");
             let _response = self.send_and_receive(&msg)?;
-            println!("Paso SyR");
         }
 
         self.local_sdp = None;
@@ -542,8 +478,6 @@ impl Peer {
             .map(|sdp| sdp.get_ssrcs())
             .unwrap_or_default()
     }
-
-    // Métodos auxiliares privados
 
     fn send_and_receive(&mut self, msg: &Message) -> Result<Message, PeerError> {
         self.auth_client.send_and_receive(msg)

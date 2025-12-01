@@ -20,18 +20,64 @@ use std::sync::mpsc::Receiver;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 use crate::config::utils::load_int;
+use std::thread::JoinHandle;
+
+pub fn start_connection_monitor(
+    state: Arc<RwLock<ServerState>>,
+    check_interval_secs: u64
+) -> (JoinHandle<()>, Sender<()>) {
+    let (shutdown_tx, shutdown_rx) = mpsc::channel();
+    
+    let handle = thread::spawn(move || {
+        let logger = SimpleLogger::new("CONNECTION_MONITOR", "server.log");
+        logger.info("Monitor de conexiones iniciado");
+        loop {
+            match shutdown_rx.recv_timeout(Duration::from_secs(check_interval_secs)) {
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                }
+                Ok(_) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    logger.info("Monitor de conexiones detenido");
+                    break;
+                }
+            }
+            {
+                let mut state_write = match state.write() {
+                    Ok(guard) => guard,
+                    Err(e) => {
+                        logger.error(&format!("Error obteniendo escritura del estado: {}", e));
+                        continue;
+                    }
+                };
+                let ids: Vec<u64> = state_write.get_id().cloned().collect();
+
+                for id in ids {
+                    if !state_write.is_user_connected(id) {
+                        continue;
+                    }
+
+                    let exists = state_write.get_connection(id).is_some();
+                    if !exists {
+                        state_write.mark_user_disconnected(id);
+                    }
+                }
+            }
+        };
+    });
+    (handle, shutdown_tx)
+}
+
 
 fn receive_channel_with_timeout(stream: &mut TlsStream, rx: &Receiver<Message>, timeout: u64) {
     let logger = SimpleLogger::new("CHANNEL_RECEIVER", "server.log");
     // Intentar recibir un mensaje con timeout
     match rx.recv_timeout(Duration::from_millis(timeout)) {
         Ok(msg) => {
-            if let Err(e) = send_response_to_client(stream, &msg, &logger) {
+            if let Err(_e) = send_response_to_client(stream, &msg, &logger) {
                 return;
             }
             // Vaciar todos los mensajes que hayan quedado en el canal
             while let Ok(msg) = rx.try_recv() {
-                if let Err(e) = send_response_to_client(stream, &msg, &logger) {
+                if let Err(_e) = send_response_to_client(stream, &msg, &logger) {
                     return;
                 }
             }

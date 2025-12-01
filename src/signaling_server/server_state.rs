@@ -70,6 +70,10 @@ impl ServerState {
         self.users.values()
     }
 
+    pub fn get_id(&self) -> impl Iterator<Item = &u64>{
+        self.users.keys()
+    }
+
     pub fn add_connection(&mut self, client_id: u64, tx: Arc<Sender<Message>>) {
         self.connections.insert(client_id, tx);
         self.len_users += 1;
@@ -100,6 +104,10 @@ impl ServerState {
     // Marcar usuario como desconectado
     pub fn mark_user_disconnected(&mut self, client_id: u64) {
         self.set_user_state(client_id, UserState::Disconnected);
+    }
+
+    pub fn get_connections(&self) -> &HashMap<u64, Arc<Sender<Message>>> {
+        &self.connections
     }
 }
 

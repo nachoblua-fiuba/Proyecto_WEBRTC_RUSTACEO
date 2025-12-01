@@ -12,7 +12,7 @@ use crate::peer::utils::{
 use crate::protocol::message::Message;
 use crate::protocol::senders::{
     build_answer_message, build_bye_message, build_call_message, build_reply_message,
-    build_users_message,
+    build_users_message, build_timeout_message,
 };
 use crate::sdp::SessionDescription;
 use crate::sdp::ssrc::Ssrc;
@@ -414,6 +414,17 @@ impl Peer {
 
         self.logger.info("Llamada establecida");
         Ok(transports)
+    }
+
+    pub fn send_timeout(&mut self, caller_id: u64) -> Result<(), PeerError> {
+        self.logger
+            .info(&format!("Tiempo de espera finalizado"));
+        let user_id = self
+            .user_id
+            .ok_or_else(|| PeerError::SignalingError("No hay sesión iniciada".into()))?;
+        let msg = build_timeout_message(user_id, caller_id);
+        let _response = self.send_and_receive(&msg)?;
+        Ok(())
     }
 
     pub fn reject_call(&mut self, caller_id: u64) -> Result<(), PeerError> {

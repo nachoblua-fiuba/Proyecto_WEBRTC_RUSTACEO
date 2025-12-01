@@ -1,6 +1,5 @@
 use crate::sdp::errors::ErrorSDP;
 use crate::sdp::media_attribute::MediaAttribute;
-use crate::logger::logger::SimpleLogger;
 /// Representa la media stream (audio or video) within an SDP.
 #[derive(Debug, PartialEq)]
 pub struct MediaDescription {

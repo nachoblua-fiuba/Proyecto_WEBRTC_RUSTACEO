@@ -87,3 +87,37 @@ pub fn process_answer(
 
     Ok(())
 }
+
+pub fn process_timeout(
+    state: &Arc<RwLock<ServerState>>,
+    my_id: u64,
+    target_id: u64,
+    msg_type: &str,
+) -> Result<(), Message> {
+    let mut state_w = match state.write() {
+        Ok(lock) => lock,
+        Err(_) => return Err(build_base_ack(msg_type, "error", "Failed to acquire write lock"))
+    };
+    let target_username = get_username_locked(state, target_id)?;
+    if let Some(user) = state_w.get_user(target_id) {
+        if user.is_diconnected() {
+            state_w.mark_user_available(my_id);
+        }
+    }
+    let notify = if let Some(user) = state_w.get_user(target_id) {
+        if user.is_busy() {
+            state_w.mark_user_available(my_id);
+            state_w.mark_user_available(target_id);
+            true  
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    drop(state_w);
+    if notify {
+        let _ = notify_target_user(state, target_id, msg_type, || build_incoming_reply("", &target_username))?;
+    }
+    Ok(())
+}

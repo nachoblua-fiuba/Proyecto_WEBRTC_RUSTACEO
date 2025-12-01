@@ -143,6 +143,16 @@ pub fn reject_call(peer: &mut Peer, caller_id: u64) -> Result<(), String> {
     Ok(())
 }
 
+pub fn send_timeout(peer: &mut Peer, caller_id: u64) -> Result<(), String> {
+    let logger = SimpleLogger::new("TIMEOUT LOGIC", "videocall.log");
+    let _ = peer.send_timeout(caller_id);
+    logger.info(&format!("[Logic] Tiempo de espera finalizado"));
+
+    Ok(())
+}
+
+
+
 pub fn wait_for_incoming_call(peer: &mut Peer) -> Result<(u64, String), PeerError> {
     let (caller_id, caller_name) = peer.wait_for_incoming_call()?;
 

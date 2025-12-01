@@ -89,7 +89,7 @@ impl eframe::App for ChatApp {
                 logger.info("se acabo el tiempo, rechazando llamada");
                 if let (Some(peer), Some(caller_id)) = (&self.peer, self.incoming_caller_id) {
                     let mut peer_lock = peer.lock().unwrap();
-                    let _result = call_logic::reject_call(&mut *peer_lock, caller_id);
+                    let _result = call_logic::send_timeout(&mut *peer_lock, caller_id);
                 }
                 self.incoming_caller_id = None;
                 self.incoming_caller_name = None;
@@ -537,8 +537,6 @@ impl ChatApp {
 
     fn show_call_screen(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
-            ui.heading("En llamada");
-            ui.add_space(10.0);
 
             self.show_stats_panel(ui);
 

@@ -130,14 +130,11 @@ impl ChatApp {
     }
 
     fn credentials_input(&mut self, ui: &mut egui::Ui){
-        ui.horizontal(|ui| {
             ui.label("Usuario:");
             ui.text_edit_singleline(&mut self.username);
-        });
-        ui.horizontal(|ui| {
+            ui.add_space(10.0);
             ui.label("Contraseña:");
             ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
-        });
     }
 
     fn return_messages(&mut self, ui: &mut egui::Ui){

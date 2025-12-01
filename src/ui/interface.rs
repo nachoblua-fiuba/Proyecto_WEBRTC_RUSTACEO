@@ -232,7 +232,7 @@ impl ChatApp {
         ui.vertical_centered(|ui| {
             ui.add_space(220.0);
             ui.spinner();
-            ui.label("Esperando video remoto...");
+            ui.label("Esperando respuesta...");
         });
     }
 

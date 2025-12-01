@@ -1,12 +1,11 @@
 use crate::logger::SimpleLogger;
 use crate::peer::authenticator::ProcessedEvent;
-use crate::ui::interface::{ChatApp, AppState};
 use crate::ui::call_logic::{self, CallSetup, UserInfo};
+use crate::ui::interface::{AppState, ChatApp};
 use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Instant;
-
 
 pub fn handle_login(app: &mut ChatApp) {
     match call_logic::login(
@@ -63,7 +62,7 @@ pub fn refresh_users(app: &mut ChatApp) {
                         .into_iter()
                         .into_iter()
                         .map(|(id, (name, status))| UserInfo { id, name, status })
-                        .filter(|u| Some(u.id) != app.user_id) 
+                        .filter(|u| Some(u.id) != app.user_id)
                         .collect();
 
                     sort_user(&mut users_vec);
@@ -77,7 +76,7 @@ pub fn refresh_users(app: &mut ChatApp) {
     }
 }
 
-fn sort_user(users_vec: &mut Vec<UserInfo> ){
+fn sort_user(users_vec: &mut Vec<UserInfo>) {
     users_vec.sort_by(|user1, user2| {
         let priority1 = match user1.status.as_str() {
             "connected" => 0,
@@ -186,7 +185,7 @@ pub fn update_video_frames(app: &mut ChatApp, ctx: &egui::Context, setup: &CallS
     }
 }
 
-fn update_remote_frames(app: &mut ChatApp, ctx: &egui::Context, setup: &CallSetup) -> bool{
+fn update_remote_frames(app: &mut ChatApp, ctx: &egui::Context, setup: &CallSetup) -> bool {
     let mut should_disconnect = false;
     loop {
         match setup.remote_frame_rx.try_recv() {
@@ -213,17 +212,14 @@ fn update_remote_frames(app: &mut ChatApp, ctx: &egui::Context, setup: &CallSetu
     should_disconnect
 }
 
-fn update_local_frames(app: &mut ChatApp, ctx: &egui::Context, setup: &CallSetup){
+fn update_local_frames(app: &mut ChatApp, ctx: &egui::Context, setup: &CallSetup) {
     while let Ok(frame) = setup.local_frame_rx.try_recv() {
         let video = frame.render_egui();
         match &mut app.local_texture {
             Some(texture) => texture.set(video, egui::TextureOptions::default()),
             None => {
-                app.local_texture = Some(ctx.load_texture(
-                    "local_video",
-                    video,
-                    egui::TextureOptions::default(),
-                ));
+                app.local_texture =
+                    Some(ctx.load_texture("local_video", video, egui::TextureOptions::default()));
             }
         }
     }

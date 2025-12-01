@@ -19,7 +19,7 @@ impl Default for FrameAssemblerConfig {
         let max_wait_ms = load_usize_or_default("media", "frame_max_wait_ms", 100) as u64;
         let max_frames = load_usize_or_default("media", "max_frames_buffered", 5);
         let max_gap = load_u16_or_default("media", "max_seq_gap", 100);
-        
+
         Self {
             max_wait_time: Duration::from_millis(max_wait_ms),
             max_frames_buffered: max_frames,
@@ -299,7 +299,8 @@ impl RtpFrameAssembler {
         // descartar todos los frames con timestamp menor (ya son obsoletos)
         let logger = Logger::new("ASSEMBLER", "media_call.log");
         let frames_before = self.frames.len();
-        self.frames.retain(|f| !is_timestamp_before(f.timestamp, completed_ts));
+        self.frames
+            .retain(|f| !is_timestamp_before(f.timestamp, completed_ts));
         let discarded = frames_before - self.frames.len();
         if discarded > 0 {
             logger.info(&format!(

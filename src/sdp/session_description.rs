@@ -1,4 +1,5 @@
 use crate::ice_stun::credentials::IceCredentials;
+use crate::logger::logger::SimpleLogger;
 use crate::sdp::errors::ErrorSDP;
 use crate::sdp::media_attribute::MediaAttribute;
 use crate::sdp::media_description::MediaDescription;
@@ -7,7 +8,6 @@ use crate::sdp::utils::{
     generar_sesion_respuesta, validar_media_compatible, validar_numero_medios,
 };
 use crate::sdp::utils::{parsear_linea, parsear_linea_origen, parsear_medio};
-use crate::logger::logger::SimpleLogger;
 
 #[derive(Debug, PartialEq)]
 pub struct SessionDescription {

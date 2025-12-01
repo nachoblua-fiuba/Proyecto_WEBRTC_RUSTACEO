@@ -37,18 +37,19 @@ impl DecodeFrame for H264Decoder {
             return Ok(None);
         }
 
-        match self
-            .decoder
-            .decode(frame.data())
-            .map_err(|e| MediaError::DecodingError(format!("fallo decodificacion H.264: {:?}", e)))?
-        {
+        match self.decoder.decode(frame.data()).map_err(|e| {
+            MediaError::DecodingError(format!("fallo decodificacion H.264: {:?}", e))
+        })? {
             Some(decoded_yuv) => {
                 let (w, h) = decoded_yuv.dimensions();
                 let mut rgb_data = vec![0; decoded_yuv.rgb8_len()];
                 decoded_yuv.write_rgb8(&mut rgb_data);
 
                 let frame = FrameRgb8::new(rgb_data, w, h).map_err(|e| {
-                    MediaError::DecodingError(format!("frame RGB8 invalido despues de decodificar: {:?}", e))
+                    MediaError::DecodingError(format!(
+                        "frame RGB8 invalido despues de decodificar: {:?}",
+                        e
+                    ))
                 })?;
                 Ok(Some(frame))
             }

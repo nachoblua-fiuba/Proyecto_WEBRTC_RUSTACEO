@@ -10,6 +10,7 @@ use crate::signaling_server::errors::ServerError;
 use crate::signaling_server::event_c::Event;
 use crate::signaling_server::server_state::ServerState;
 
+use crate::config::utils::load_int;
 use crate::logger::logger::SimpleLogger;
 use crate::protocol::message::Message;
 use crate::protocol::responses::build_ack;
@@ -18,23 +19,21 @@ use rustls::{ServerConfig, ServerConnection};
 use std::sync::mpsc;
 use std::sync::mpsc::Receiver;
 use std::sync::mpsc::Sender;
-use std::time::Duration;
-use crate::config::utils::load_int;
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 pub fn start_connection_monitor(
     state: Arc<RwLock<ServerState>>,
-    check_interval_secs: u64
+    check_interval_secs: u64,
 ) -> (JoinHandle<()>, Sender<()>) {
     let (shutdown_tx, shutdown_rx) = mpsc::channel();
-    
+
     let handle = thread::spawn(move || {
         let logger = SimpleLogger::new("CONNECTION_MONITOR", "server.log");
         logger.info("Monitor de conexiones iniciado");
         loop {
             match shutdown_rx.recv_timeout(Duration::from_secs(check_interval_secs)) {
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Ok(_) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                     logger.info("Monitor de conexiones detenido");
                     break;
@@ -61,11 +60,10 @@ pub fn start_connection_monitor(
                     }
                 }
             }
-        };
+        }
     });
     (handle, shutdown_tx)
 }
-
 
 fn receive_channel_with_timeout(stream: &mut TlsStream, rx: &Receiver<Message>, timeout: u64) {
     let logger = SimpleLogger::new("CHANNEL_RECEIVER", "server.log");
@@ -225,9 +223,7 @@ pub fn message_loop(
 ) {
     let timeout = match load_int("signaling", "timeout") {
         Ok(v) => v,
-        Err(_) => {
-            return
-        }
+        Err(_) => return,
     };
     logger.info("Configurando stream como no bloqueante");
     let _ = stream.set_nonblocking();

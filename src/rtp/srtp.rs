@@ -1,7 +1,7 @@
 use openssl::hash::MessageDigest;
 use openssl::pkey::PKey;
 use openssl::sign::Signer;
-use openssl::symm::{encrypt, Cipher};
+use openssl::symm::{Cipher, encrypt};
 
 use crate::logger::logger::Logger;
 
@@ -157,7 +157,10 @@ impl SrtpContext {
         // verificar replay
         if !self.check_replay(packet_index) {
             let logger = Logger::new("SRTP", "rtp.log");
-            logger.error(&format!("ataque de replay detectado, packet_index={}", packet_index));
+            logger.error(&format!(
+                "ataque de replay detectado, packet_index={}",
+                packet_index
+            ));
             return Err(SrtpError::ReplayDetected);
         }
 

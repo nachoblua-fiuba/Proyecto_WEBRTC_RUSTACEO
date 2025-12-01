@@ -1,17 +1,16 @@
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::sync::mpsc::{self, Sender, RecvTimeoutError};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
 
 const DEFAULT_LOG_DIR: &str = "logs";
 const DEFAULT_FLUSH_INTERVAL_SECS: u64 = 2;
 const DEFAULT_FLUSH_AFTER_MESSAGES: usize = 50;
 
-/// configuracion del logger 
+/// configuracion del logger
 #[derive(Clone)]
 pub struct LoggerConfig {
     pub log_dir: String,
@@ -33,17 +32,17 @@ impl LoggerConfig {
     /// carga la configuracion desde el modulo config si esta disponible
     pub fn from_app_config() -> Self {
         use crate::config::init::config;
-        
+
         let cfg = match config() {
             Ok(c) => c,
             Err(_) => return Self::default(),
         };
-        
+
         let log_dir = match cfg.get("logging", "log_dir") {
             Some(s) => s.to_string(),
             None => DEFAULT_LOG_DIR.to_string(),
         };
-        
+
         let flush_interval_secs = match cfg.get("logging", "flush_interval_secs") {
             Some(s) => match s.parse() {
                 Ok(val) => val,
@@ -51,7 +50,7 @@ impl LoggerConfig {
             },
             None => DEFAULT_FLUSH_INTERVAL_SECS,
         };
-        
+
         let flush_after_messages = match cfg.get("logging", "flush_after_messages") {
             Some(s) => match s.parse() {
                 Ok(val) => val,
@@ -59,7 +58,7 @@ impl LoggerConfig {
             },
             None => DEFAULT_FLUSH_AFTER_MESSAGES,
         };
-        
+
         Self {
             log_dir,
             flush_interval_secs,
@@ -112,7 +111,7 @@ struct LoggerBackend {
 }
 
 impl LoggerBackend {
-    /// crea directorio de logs 
+    /// crea directorio de logs
     fn new(min_level: LogLevel, config: LoggerConfig) -> Self {
         let _ = std::fs::create_dir_all(&config.log_dir);
         Self {
@@ -178,7 +177,7 @@ impl LoggerBackend {
     /// loop principal del backend con flush periodico
     fn run(mut self, rx: mpsc::Receiver<BackendCommand>) {
         let timeout = Duration::from_secs(self.config.flush_interval_secs);
-        
+
         loop {
             match rx.recv_timeout(timeout) {
                 Ok(BackendCommand::Log(msg)) => {
@@ -204,7 +203,6 @@ impl LoggerBackend {
     }
 }
 
-
 /// handle global del logger
 struct LoggerHandle {
     sender: Sender<BackendCommand>,
@@ -226,7 +224,7 @@ pub fn init_logger_with_config(min_level: LogLevel, config: LoggerConfig) {
     };
 
     if guard.is_some() {
-        return; 
+        return;
     }
 
     let (tx, rx) = mpsc::channel();
@@ -288,7 +286,6 @@ fn get_sender() -> Option<Sender<BackendCommand>> {
     guard.as_ref().map(|h| h.sender.clone())
 }
 
-
 /// logger que envia mensajes al backend a traves de un canal.
 #[derive(Clone)]
 pub struct Logger {
@@ -324,7 +321,7 @@ impl Logger {
     fn send_log(&self, level: LogLevel, message: &str) {
         let sender = match &self.sender {
             Some(s) => s,
-            None => return, 
+            None => return,
         };
 
         let timestamp_ms = match SystemTime::now().duration_since(UNIX_EPOCH) {
@@ -371,7 +368,6 @@ impl Logger {
         Ok(())
     }
 }
-
 
 /// alias para compatibilidad con codigo existente
 pub type SimpleLogger = Logger;

@@ -13,7 +13,6 @@ use std::time::Duration;
 
 /// Devuelve la IP principal de salida IPv4 del sistema
 fn primary_ipv4() -> Option<String> {
-
     let bind_str = load_string("ice", "ipv4_bind").ok()?;
     let connect_str = load_string("ice", "ipv4_connect").ok()?;
 
@@ -29,7 +28,6 @@ fn primary_ipv4() -> Option<String> {
     }
     None
 }
-
 
 fn primary_ipv6() -> Option<String> {
     // Cargar valores del .conf

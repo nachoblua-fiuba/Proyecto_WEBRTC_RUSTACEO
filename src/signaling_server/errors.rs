@@ -2,8 +2,8 @@ use crate::signaling_server::tls_config::TlsConfigError;
 use crate::user_storage::errors::FileError;
 use std::fmt;
 use std::io;
+use std::sync::PoisonError;
 use std::sync::mpsc;
-use std::sync::{PoisonError};
 
 #[derive(Debug)]
 pub enum ServerError {

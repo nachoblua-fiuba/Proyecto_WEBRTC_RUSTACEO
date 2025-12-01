@@ -113,7 +113,11 @@ pub fn initiate_call(peer: &mut Peer, callee_id: u64) -> Result<Option<CallSetup
 }
 
 /// Aceptar llamada
-pub fn accept_call(peer: &mut Peer, caller_id: u64, users: Vec<UserInfo>) -> Result<Option<CallSetup>, String> {
+pub fn accept_call(
+    peer: &mut Peer,
+    caller_id: u64,
+    users: Vec<UserInfo>,
+) -> Result<Option<CallSetup>, String> {
     let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
     let caller = users.iter().find(|u| u.id == caller_id);
     match caller {
@@ -123,7 +127,8 @@ pub fn accept_call(peer: &mut Peer, caller_id: u64, users: Vec<UserInfo>) -> Res
                 format!("Error joining call: {:?}", e)
             })?;
 
-            let (rtp_transport, rtcp_transport) = setup_secure_transports(transports, false, &logger)?;
+            let (rtp_transport, rtcp_transport) =
+                setup_secure_transports(transports, false, &logger)?;
 
             let (ssrc_sender, ssrc_receiver) = get_ssrcs(peer)?;
 
@@ -138,10 +143,13 @@ pub fn accept_call(peer: &mut Peer, caller_id: u64, users: Vec<UserInfo>) -> Res
             Ok(Some(setup))
         }
         Some(_caller) => {
-            logger.info(&format!("[Logic] Usuario de ID={} no esta conectado", caller_id));
+            logger.info(&format!(
+                "[Logic] Usuario de ID={} no esta conectado",
+                caller_id
+            ));
             Ok(None)
         }
-        None => {Ok(None)}
+        None => Ok(None),
     }
 }
 
@@ -154,7 +162,10 @@ pub fn reject_call(peer: &mut Peer, caller_id: u64, users: Vec<UserInfo>) -> Res
             logger.info(&format!("[Logic] Llamada de ID={} rechazada", caller_id));
         }
         Some(_caller) => {
-            logger.info(&format!("[Logic] Usuario de ID={} no esta conectado", caller_id));
+            logger.info(&format!(
+                "[Logic] Usuario de ID={} no esta conectado",
+                caller_id
+            ));
         }
         None => {}
     }
@@ -169,8 +180,6 @@ pub fn send_timeout(peer: &mut Peer, caller_id: u64) -> Result<(), String> {
 
     Ok(())
 }
-
-
 
 pub fn wait_for_incoming_call(peer: &mut Peer) -> Result<(u64, String), PeerError> {
     let (caller_id, caller_name) = peer.wait_for_incoming_call()?;

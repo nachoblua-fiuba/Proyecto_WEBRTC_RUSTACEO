@@ -1,10 +1,10 @@
+use crate::config::utils::load_int;
 use crate::protocol::message::Message;
 use crate::signaling_server::errors::ServerError;
 use crate::signaling_server::server_entities::{User, UserState};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
-use crate::config::utils::load_int;
 
 pub struct ServerState {
     users: HashMap<u64, User>,
@@ -70,7 +70,7 @@ impl ServerState {
         self.users.values()
     }
 
-    pub fn get_id(&self) -> impl Iterator<Item = &u64>{
+    pub fn get_id(&self) -> impl Iterator<Item = &u64> {
         self.users.keys()
     }
 

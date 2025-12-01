@@ -13,7 +13,7 @@ use crate::peer::utils::{
 use crate::protocol::message::Message;
 use crate::protocol::senders::{
     build_answer_message, build_bye_message, build_call_message, build_reply_message,
-    build_users_message, build_timeout_message,
+    build_timeout_message, build_users_message,
 };
 use crate::sdp::SessionDescription;
 use crate::sdp::ssrc::Ssrc;
@@ -90,7 +90,7 @@ impl Peer {
 
     pub fn is_user_connected(&mut self, target_id: u64) -> Result<bool, PeerError> {
         let users = self.get_event()?;
-        
+
         match users.get(&target_id) {
             Some((_, status)) => Ok(status == "connected"),
             None => Ok(false),
@@ -175,9 +175,11 @@ impl Peer {
         &mut self,
         agent: &mut IceAgent,
     ) -> Result<Option<Vec<IceTransport>>, PeerError> {
-        let user_id = self.user_id
+        let user_id = self
+            .user_id
             .ok_or_else(|| PeerError::SignalingError("No hay sesión iniciada".into()))?;
-        let target_id = self.current_target
+        let target_id = self
+            .current_target
             .ok_or_else(|| PeerError::SignalingError("No hay target_id guardado".into()))?;
         self.logger.debug("Esperando reply");
         let event = match self.wait_for_reply_with_timeout(target_id)? {
@@ -186,22 +188,30 @@ impl Peer {
         };
         if event.get_type() != "event" {
             return Err(PeerError::SignalingError(format!(
-                "Esperaba evento, recibido: {}", event.get_type())));
+                "Esperaba evento, recibido: {}",
+                event.get_type()
+            )));
         }
-        let command = event.get("command")
+        let command = event
+            .get("command")
             .ok_or_else(|| PeerError::SignalingError("Evento sin comando".into()))?;
         if command != "reply" {
             return Err(PeerError::SignalingError(format!(
-                "Esperaba reply, recibido: {}", command)));
+                "Esperaba reply, recibido: {}",
+                command
+            )));
         }
-        let transports = self.process_reply_and_establish_connection(
-            event, user_id, target_id, agent)?;
+        let transports =
+            self.process_reply_and_establish_connection(event, user_id, target_id, agent)?;
         self.logger.info("Llamada establecida");
         Ok(Some(transports))
     }
 
     /// Espera un evento reply con timeout configurable
-    fn wait_for_reply_with_timeout(&mut self, target_id: u64) -> Result<Option<Message>, PeerError> {
+    fn wait_for_reply_with_timeout(
+        &mut self,
+        target_id: u64,
+    ) -> Result<Option<Message>, PeerError> {
         let timer_caller = match load_int("peer", "timer_caller") {
             Ok(timer_callee) => timer_callee,
             Err(_) => 30,
@@ -220,8 +230,7 @@ impl Peer {
 
             match self.try_receive_event() {
                 Ok(Some(msg)) => {
-                    if msg.get_type() == "event" 
-                        && msg.get("command") == Some(&"reply".to_string())
+                    if msg.get_type() == "event" && msg.get("command") == Some(&"reply".to_string())
                     {
                         break msg;
                     }
@@ -249,21 +258,28 @@ impl Peer {
         target_id: u64,
         agent: &mut IceAgent,
     ) -> Result<Vec<IceTransport>, PeerError> {
-        let sdp_text = event.get("sdp")
+        let sdp_text = event
+            .get("sdp")
             .ok_or_else(|| PeerError::SignalingError("Reply sin SDP".into()))?;
         if sdp_text.is_empty() {
             self.logger.warn("Llamada rechazada");
-            return Err(PeerError::SignalingError("SDP vacío - llamada rechazada".into()));
+            return Err(PeerError::SignalingError(
+                "SDP vacío - llamada rechazada".into(),
+            ));
         }
         let sdp_unescaped = sdp_text.replace("\\n", "\n");
         let remote_sdp = SessionDescription::parsear_cadena(&sdp_unescaped)?;
-        let local_sdp_ref = self.local_sdp.as_ref()
+        let local_sdp_ref = self
+            .local_sdp
+            .as_ref()
             .ok_or_else(|| PeerError::SignalingError("No hay SDP local".into()))?;
         let answer = local_sdp_ref.generate_answer(&remote_sdp)?;
         self.remote_sdp = Some(remote_sdp);
         self.local_sdp = Some(answer);
         self.send_answer_and_wait_ack(user_id, target_id)?;
-        let remote_sdp_ref = self.remote_sdp.as_ref()
+        let remote_sdp_ref = self
+            .remote_sdp
+            .as_ref()
             .ok_or_else(|| PeerError::SignalingError("No hay SDP remoto para ICE".into()))?;
         let transports = complete_ice_connection_with_sdp(agent, remote_sdp_ref)?;
         Ok(transports)
@@ -271,7 +287,9 @@ impl Peer {
 
     /// Envía el answer y espera confirmación del servidor
     fn send_answer_and_wait_ack(&mut self, user_id: u64, target_id: u64) -> Result<(), PeerError> {
-        let answer_text = self.local_sdp.as_ref()
+        let answer_text = self
+            .local_sdp
+            .as_ref()
             .ok_or_else(|| PeerError::SignalingError("No hay SDP local para enviar answer".into()))?
             .to_str();
         let escaped_sdp = answer_text.replace('\n', "\\n");
@@ -281,12 +299,16 @@ impl Peer {
         let ack = self.receive_event()?;
         if ack.get_type() != "ack" {
             return Err(PeerError::SignalingError(format!(
-                "Esperaba ack después de answer, recibido: {}", ack.get_type())));
+                "Esperaba ack después de answer, recibido: {}",
+                ack.get_type()
+            )));
         }
         if ack.get("status") != Some(&"ok".to_string()) {
             self.logger.error("Answer rechazado");
             return Err(PeerError::SignalingError(format!(
-                "Servidor rechazó answer: {:?}", ack.get("reason"))));
+                "Servidor rechazó answer: {:?}",
+                ack.get("reason")
+            )));
         }
         Ok(())
     }
@@ -301,9 +323,11 @@ impl Peer {
 
     /// Se une a una videollamada como callee
     pub fn join_videocall(&mut self, caller_id: u64) -> Result<Vec<IceTransport>, PeerError> {
-        let user_id = self.user_id
+        let user_id = self
+            .user_id
             .ok_or_else(|| PeerError::SignalingError("No hay sesión iniciada".into()))?;
-        self.logger.info(&format!("Aceptando llamada de {}", caller_id));
+        self.logger
+            .info(&format!("Aceptando llamada de {}", caller_id));
         let mut agent = create_ice_agent(false, 2)?;
         let offer = generate_offer_with_identity(&agent, &self.identity)?;
         let offer_text = offer.to_str();
@@ -315,7 +339,9 @@ impl Peer {
         self.wait_for_reply_ack()?;
         let remote_sdp = self.wait_for_answer_event()?;
         self.remote_sdp = Some(remote_sdp);
-        let remote_sdp_ref = self.remote_sdp.as_ref()
+        let remote_sdp_ref = self
+            .remote_sdp
+            .as_ref()
             .ok_or_else(|| PeerError::SignalingError("No hay SDP remoto para ICE".into()))?;
         let transports = complete_ice_connection_with_sdp(&mut agent, remote_sdp_ref)?;
         self.logger.info("Llamada establecida");
@@ -358,10 +384,12 @@ impl Peer {
             if event.get_type() != "event" {
                 continue;
             }
-            let command = event.get("command")
+            let command = event
+                .get("command")
                 .ok_or_else(|| PeerError::SignalingError("Evento sin comando".into()))?;
             if command == "answer" {
-                let sdp_text = event.get("sdp")
+                let sdp_text = event
+                    .get("sdp")
                     .ok_or_else(|| PeerError::SignalingError("Answer sin SDP".into()))?;
                 let sdp_unescaped = sdp_text.replace("\\n", "\n");
                 let remote_sdp = SessionDescription::parsear_cadena(&sdp_unescaped)?;
@@ -373,8 +401,7 @@ impl Peer {
     }
 
     pub fn send_timeout(&mut self, caller_id: u64) -> Result<(), PeerError> {
-        self.logger
-            .info(&format!("Tiempo de espera finalizado"));
+        self.logger.info(&format!("Tiempo de espera finalizado"));
         let user_id = self
             .user_id
             .ok_or_else(|| PeerError::SignalingError("No hay sesión iniciada".into()))?;

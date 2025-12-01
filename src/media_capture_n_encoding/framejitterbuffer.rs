@@ -22,7 +22,7 @@ impl FrameJitterBuffer {
     pub fn new(initial_delay: Duration) -> Self {
         let max_capacity = load_usize_or_default("media", "jitter_buffer_capacity", 10);
         let min_frames = load_usize_or_default("media", "jitter_min_frames", 2);
-        
+
         let logger = Logger::new("JITTER-BUFFER", "media_call.log");
         logger.info(&format!("Init: initial_delay={:?}", initial_delay));
         Self {

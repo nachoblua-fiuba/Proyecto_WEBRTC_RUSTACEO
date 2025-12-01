@@ -97,7 +97,13 @@ pub fn process_timeout(
     let target_username = get_username_locked(state, target_id)?;
     let mut state_w = match state.write() {
         Ok(lock) => lock,
-        Err(_) => return Err(build_base_ack(msg_type, "error", "Failed to acquire write lock"))
+        Err(_) => {
+            return Err(build_base_ack(
+                msg_type,
+                "error",
+                "Failed to acquire write lock",
+            ));
+        }
     };
     if let Some(user) = state_w.get_user(target_id) {
         if user.is_diconnected() {
@@ -108,7 +114,7 @@ pub fn process_timeout(
         if user.is_busy() {
             state_w.mark_user_available(my_id);
             state_w.mark_user_available(target_id);
-            true  
+            true
         } else {
             false
         }
@@ -117,7 +123,9 @@ pub fn process_timeout(
     };
     drop(state_w);
     if notify {
-        let _ = notify_target_user(state, target_id, msg_type, || build_incoming_reply("", &target_username))?;
+        let _ = notify_target_user(state, target_id, msg_type, || {
+            build_incoming_reply("", &target_username)
+        })?;
     }
     Ok(())
 }

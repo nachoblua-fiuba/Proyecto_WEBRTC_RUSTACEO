@@ -1,18 +1,18 @@
 use crate::config::utils::load_int;
 use crate::logger::SimpleLogger;
-use crate::ui::interface::{ChatApp, AppState};
 use crate::ui::call_logic;
+use crate::ui::interface::{AppState, ChatApp};
 use crate::ui::ui_logic;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub fn handle_call_timeout(app: &mut ChatApp){
+pub fn handle_call_timeout(app: &mut ChatApp) {
     if let Some(init_time) = app.call_recieved_time {
         let logger = SimpleLogger::new("UI_CALL_TIMEOUT", "videocall.log");
         let timer_callee = match load_int("peer", "timer_callee") {
             Ok(timer_callee) => timer_callee,
-            Err(_) => {28}
+            Err(_) => 28,
         };
         if init_time.elapsed() > Duration::from_secs(timer_callee) {
             logger.info("se acabo el tiempo, rechazando llamada");
@@ -29,7 +29,7 @@ pub fn handle_call_timeout(app: &mut ChatApp){
     }
 }
 
-pub fn setup_call(app: &mut ChatApp){
+pub fn setup_call(app: &mut ChatApp) {
     if let Some(receiver) = &app.call_setup_receiver {
         match receiver.try_recv() {
             Ok(Ok(Some(setup))) => {
@@ -55,10 +55,9 @@ pub fn setup_call(app: &mut ChatApp){
     }
 }
 
-fn handle_no_call(app: &mut ChatApp){
+fn handle_no_call(app: &mut ChatApp) {
     let logger = SimpleLogger::new("UI_CALL_NO_TRANSPORT", "videocall.log");
-    logger
-        .error("Llamada no establecida - peer remoto rechazó o no hay transports");
+    logger.error("Llamada no establecida - peer remoto rechazó o no hay transports");
 
     if let Some(peer) = &app.peer {
         let peer_clone = Arc::clone(peer);
@@ -72,7 +71,7 @@ fn handle_no_call(app: &mut ChatApp){
     app.call_setup_receiver = None;
 }
 
-pub fn receive_call(app: &mut ChatApp){
+pub fn receive_call(app: &mut ChatApp) {
     if let Some(receiver) = &app.incoming_call_receiver {
         match receiver.try_recv() {
             Ok((caller_id, caller_name)) => {
@@ -88,7 +87,7 @@ pub fn receive_call(app: &mut ChatApp){
     }
 }
 
-pub fn handle_frame_update(app: &mut ChatApp, ctx: &egui::Context){
+pub fn handle_frame_update(app: &mut ChatApp, ctx: &egui::Context) {
     if app.state == AppState::InCall {
         if let Some(setup) = app.call_setup.take() {
             ui_logic::update_video_frames(app, ctx, &setup);
@@ -97,7 +96,7 @@ pub fn handle_frame_update(app: &mut ChatApp, ctx: &egui::Context){
     }
 }
 
-pub fn refresh_users(app: &mut ChatApp){
+pub fn refresh_users(app: &mut ChatApp) {
     if (app.state == AppState::UserList || app.state == AppState::IncomingCall)
         && app.last_user_refresh.elapsed() > Duration::from_secs(2)
     {

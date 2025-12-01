@@ -11,8 +11,9 @@ use crate::signaling_server::utils_event::{
     send_to_target, validate_login, verify_users_connected,
 };
 
-use crate::signaling_server::process_events::{process_answer, process_register, 
-    process_reply, process_timeout};
+use crate::signaling_server::process_events::{
+    process_answer, process_register, process_reply, process_timeout,
+};
 
 use crate::signaling_server::rollback::{rollback_answer, rollback_call, rollback_reply_states};
 
@@ -232,7 +233,6 @@ impl Event {
     }
 
     pub fn execute_timeout(&self, state: &Arc<RwLock<ServerState>>) -> Message {
-
         let message = self.message();
         let msg_type = message.get_type();
         let target_id_opt = message.get("target_id").and_then(|v| v.parse::<u64>().ok());

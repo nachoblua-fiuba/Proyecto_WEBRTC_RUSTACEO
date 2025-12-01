@@ -1,9 +1,8 @@
-use super::rtcp::{get_ntp_timestamp, ReportBlock, Rtcp, SenderInfo};
+use super::rtcp::{ReportBlock, Rtcp, SenderInfo, get_ntp_timestamp};
 use crate::config::utils::load_u32_or_default;
 use crate::logger::logger::Logger;
 use std::sync::mpsc::Sender;
 use std::time::Instant;
-
 
 /// snapshot de estadisticas para monitoreo/logging
 #[derive(Debug, Clone)]
@@ -289,7 +288,7 @@ pub struct RtcpStatsTracker {
 impl RtcpStatsTracker {
     pub fn new(local_ssrc: u32, remote_ssrc: u32, stats_sender: Option<Sender<RtcpStats>>) -> Self {
         let video_clock_rate = load_u32_or_default("rtp", "video_clock_rate", 90000);
-        
+
         Self {
             local_ssrc,
             remote_ssrc,

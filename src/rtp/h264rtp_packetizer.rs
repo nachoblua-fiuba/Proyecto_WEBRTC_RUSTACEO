@@ -18,7 +18,7 @@ pub struct H264RtpPacketizer {
 impl H264RtpPacketizer {
     pub fn new(mtu: usize, payload_type: u8) -> Self {
         let aggregation_threshold = load_usize_or_default("rtp", "aggregation_threshold", 500);
-        
+
         Self {
             mtu,
             payload_type,

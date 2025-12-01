@@ -49,7 +49,7 @@ pub fn validate_login_locked(
     if state.server_full() {
         return Err("The server capacity is full.");
     }
-    
+
     Ok(user.get_id())
 }
 

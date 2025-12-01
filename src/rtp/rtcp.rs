@@ -31,11 +31,11 @@ impl std::fmt::Display for RtcpError {
         match self {
             RtcpError::BufferCorto => {
                 logger.error("buffer demasiado corto para paquete RTCP valido");
-                write!(f, "Buffer demasiado corto para paquete RTCP válido") 
+                write!(f, "Buffer demasiado corto para paquete RTCP válido")
             }
             RtcpError::TipoIncorrecto => {
                 logger.error("tipo de paquete RTCP no soportado");
-                write!(f, "Tipo de paquete RTCP no soportado") 
+                write!(f, "Tipo de paquete RTCP no soportado")
             }
         }
     }
@@ -329,7 +329,10 @@ impl Rtcp {
     }
 
     /// parsea un Sender Report (PT=200)
-    fn parsear_sr(buffer: &[u8], count: u8) -> Result<(Option<SenderInfo>, Vec<ReportBlock>), RtcpError> {
+    fn parsear_sr(
+        buffer: &[u8],
+        count: u8,
+    ) -> Result<(Option<SenderInfo>, Vec<ReportBlock>), RtcpError> {
         if buffer.len() < 28 {
             return Err(RtcpError::BufferCorto);
         }
@@ -374,7 +377,9 @@ impl Rtcp {
     /// parsea un paquete PLI (PT=206)
     fn parsear_pli(buffer: &[u8], count: u8) -> Option<u32> {
         if count == 1 && buffer.len() >= 12 {
-            Some(u32::from_be_bytes([buffer[8], buffer[9], buffer[10], buffer[11]]))
+            Some(u32::from_be_bytes([
+                buffer[8], buffer[9], buffer[10], buffer[11],
+            ]))
         } else {
             None
         }

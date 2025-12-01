@@ -187,7 +187,10 @@ fn handle_incoming_messages(
     let mut components_done: HashSet<u8> = HashSet::new();
     let num_components = checklists.len();
 
-    logger.info(&format!("Esperando nominaciones para {} componentes", num_components));
+    logger.info(&format!(
+        "Esperando nominaciones para {} componentes",
+        num_components
+    ));
 
     while components_done.len() < num_components {
         let msg = match rx.recv() {
@@ -201,7 +204,11 @@ fn handle_incoming_messages(
             }
         };
 
-        logger.debug(&format!("Mensaje recibido de {} con use_candidate={}", msg.src(), msg.use_candidate()));
+        logger.debug(&format!(
+            "Mensaje recibido de {} con use_candidate={}",
+            msg.src(),
+            msg.use_candidate()
+        ));
 
         for (&component_id, checklist) in checklists.iter_mut() {
             if components_done.contains(&component_id) {
@@ -213,7 +220,10 @@ fn handle_incoming_messages(
                 .iter_mut()
                 .find(|p| p.matches_incoming(msg.socket_local(), msg.src(), Some(msg.priority())))
             {
-                logger.info(&format!("Encontrado par coincidente para componente {}", component_id));
+                logger.info(&format!(
+                    "Encontrado par coincidente para componente {}",
+                    component_id
+                ));
 
                 if let Err(e) = nominate_pair(pair, transports, msg.src(), logger) {
                     pair.mark_failed();
@@ -250,7 +260,8 @@ fn nominate_pair(
     })?;
 
     // Crear transport con Arc<UdpSocket>
-    let transport_logger = logger.create_child(&format!("ICE_TRANSPORT_{:?}", pair.local().component()));
+    let transport_logger =
+        logger.create_child(&format!("ICE_TRANSPORT_{:?}", pair.local().component()));
     let transport = IceTransport::new(
         Arc::clone(sock),
         pair.local().component(),
@@ -322,7 +333,10 @@ fn handle_requests(
         let (priority, use_candidate) = parsed;
 
         if use_candidate {
-            logger.info(&format!("use-candidate recibido de {} con prioridad {}", src, priority));
+            logger.info(&format!(
+                "use-candidate recibido de {} con prioridad {}",
+                src, priority
+            ));
             let msg = IncomingMsg::new(local_addr, src, priority, use_candidate);
             if tx.send(msg).is_err() {
                 logger.error("Error enviando mensaje al canal");

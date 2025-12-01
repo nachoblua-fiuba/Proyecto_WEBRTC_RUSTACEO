@@ -1,13 +1,13 @@
 use roomrtc::config::init::init_config;
-use roomrtc::ui::ChatApp;
-use std::env;
 use roomrtc::logger::logger::SimpleLogger;
 use roomrtc::logger::{init_logger_default, shutdown_logger};
+use roomrtc::ui::ChatApp;
+use std::env;
 
 fn main() -> Result<(), eframe::Error> {
     // inicializar logger asincrono
     init_logger_default();
-    
+
     let _ = SimpleLogger::clean_logs();
     let logger = SimpleLogger::new("ChatApp_Main", "auth.log");
     // 1) Leer argumentos de CLI

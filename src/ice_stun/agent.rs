@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::net::ToSocketAddrs;
 
+use crate::config::utils::{load_int, load_string};
 use crate::ice_stun::candidate::Candidate;
 use crate::ice_stun::checklist::CheckList;
 use crate::ice_stun::checks::run_all_connectivity_checks;
@@ -16,7 +17,6 @@ use crate::ice_stun::utils::{generate_pwd, generate_ufrag};
 use crate::ice_stun::utils_gatherer::create_host_candidates_from_raw;
 use crate::logger::logger::SimpleLogger;
 use std::sync::Arc;
-use crate::config::utils::{load_string, load_int};
 
 pub struct IceAgent {
     controlling: bool,

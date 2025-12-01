@@ -1,7 +1,7 @@
 use openssl::hash::MessageDigest;
 use openssl::pkey::PKey;
 use openssl::sign::Signer;
-use openssl::symm::{encrypt, Cipher};
+use openssl::symm::{Cipher, encrypt};
 
 use super::srtp::SrtpError;
 use crate::logger::logger::Logger;
@@ -110,7 +110,10 @@ impl SrtcpContext {
 
         if !openssl::memcmp::eq(&computed_auth_tag[0..10], received_auth_tag) {
             let logger = Logger::new("SRTCP", "rtp.log");
-            logger.error(&format!("autenticacion fallida para paquete RTCP index={}", index_offset));
+            logger.error(&format!(
+                "autenticacion fallida para paquete RTCP index={}",
+                index_offset
+            ));
             return Err(SrtpError::AuthenticationFailed);
         }
 
@@ -127,7 +130,10 @@ impl SrtcpContext {
         // chequear replay
         if !self.check_replay(srtcp_index) {
             let logger = Logger::new("SRTCP", "rtp.log");
-            logger.error(&format!("ataque de replay detectado en RTCP, index={}", srtcp_index));
+            logger.error(&format!(
+                "ataque de replay detectado en RTCP, index={}",
+                srtcp_index
+            ));
             return Err(SrtpError::ReplayDetected);
         }
 
@@ -162,7 +168,6 @@ impl SrtcpContext {
 
         Ok(rtcp_packet)
     }
-
 
     fn derive_session_keys(&mut self, ssrc: u32) {
         // labels diferentes a SRTP (0x03, 0x04, 0x05 vs 0x00, 0x01, 0x02)

@@ -2,7 +2,7 @@ use super::encodedframergb8::{EncodeFrame, EncodedFrame, H264Encoder};
 use super::framergb8::{FrameRgb8, GenerateFrameRgb8};
 use super::{decodedframeiterator, opencvsource};
 
-use crate::config::utils::{load_u32_or_default, load_u8_or_default, load_usize_or_default};
+use crate::config::utils::{load_u8_or_default, load_u32_or_default, load_usize_or_default};
 use crate::ice_stun::IceTransport;
 use crate::logger::logger::Logger;
 use crate::media_capture_n_encoding::frameassembly::{FrameAssemblerConfig, RtpFrameAssembler};
@@ -230,7 +230,8 @@ impl BidirectionalMediaPipeline {
         )?;
 
         let target_fps = load_u32_or_default("media", "target_fps", 60);
-        let initial_buffer_delay_ms = load_usize_or_default("media", "initial_buffer_delay_ms", 100) as u64;
+        let initial_buffer_delay_ms =
+            load_usize_or_default("media", "initial_buffer_delay_ms", 100) as u64;
 
         let jitter_handle = Self::spawn_jitter_display_thread(
             decoded_rx,
@@ -348,7 +349,9 @@ impl BidirectionalMediaPipeline {
                     )
                 });
             })
-            .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de receiving".to_string()))
+            .map_err(|_| {
+                MediaError::SpawnError("fallo al spawnear thread de receiving".to_string())
+            })
     }
 
     fn spawn_decoding_thread(
@@ -389,7 +392,9 @@ impl BidirectionalMediaPipeline {
                     )
                 });
             })
-            .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de jitter/display".to_string()))
+            .map_err(|_| {
+                MediaError::SpawnError("fallo al spawnear thread de jitter/display".to_string())
+            })
     }
 
     fn spawn_rtcp_thread(
@@ -425,9 +430,11 @@ impl BidirectionalMediaPipeline {
                     )
                 });
             })
-            .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de RTCP handler".to_string()))
+            .map_err(|_| {
+                MediaError::SpawnError("fallo al spawnear thread de RTCP handler".to_string())
+            })
     }
-    
+
     fn capture_loop(
         buffer: Arc<RwLock<Option<FrameRgb8>>>,
         feed_local: Option<SyncSender<FrameRgb8>>,
@@ -647,21 +654,14 @@ impl BidirectionalMediaPipeline {
     }
 
     /// parsear header RTP y trackear paquete recibido para las stats RTCP
-    fn track_received_packet(
-        rtp_packet: &[u8],
-        stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
-    ) {
+    fn track_received_packet(rtp_packet: &[u8], stats_tracker: &Arc<Mutex<RtcpStatsTracker>>) {
         if rtp_packet.len() < 12 {
             return;
         }
 
         let seq = u16::from_be_bytes([rtp_packet[2], rtp_packet[3]]);
-        let timestamp = u32::from_be_bytes([
-            rtp_packet[4],
-            rtp_packet[5],
-            rtp_packet[6],
-            rtp_packet[7],
-        ]);
+        let timestamp =
+            u32::from_be_bytes([rtp_packet[4], rtp_packet[5], rtp_packet[6], rtp_packet[7]]);
 
         if let Ok(mut tracker) = stats_tracker.lock() {
             tracker.record_received_packet(seq, timestamp);
@@ -678,7 +678,8 @@ impl BidirectionalMediaPipeline {
         let mut decoder = decodedframeiterator::H264Decoder::new()
             .map_err(|_| MediaError::DecodingError("no se pudo crear el decoder".to_string()))?;
 
-        let decode_errors_before_decoder_reset = load_usize_or_default("media", "decode_errors_before_decoder_reset", 3);
+        let decode_errors_before_decoder_reset =
+            load_usize_or_default("media", "decode_errors_before_decoder_reset", 3);
         let logger = Logger::new("BIDIR-DECODING", "media_call.log");
         let mut error_count = 0;
 
@@ -778,9 +779,11 @@ impl BidirectionalMediaPipeline {
         let logger = Logger::new("BIDIR-RTCP", "media_call.log");
         logger.info("handler RTCP iniciado para SR/RR bidireccional");
 
-        let rtcp_read_timeout_ms = load_usize_or_default("rtcp", "rtcp_read_timeout_ms", 100) as u64;
+        let rtcp_read_timeout_ms =
+            load_usize_or_default("rtcp", "rtcp_read_timeout_ms", 100) as u64;
         let sr_interval_secs = load_usize_or_default("rtcp", "sr_interval_secs", 5) as u64;
-        let stats_report_interval_secs = load_usize_or_default("rtcp", "stats_report_interval_secs", 10) as u64;
+        let stats_report_interval_secs =
+            load_usize_or_default("rtcp", "stats_report_interval_secs", 10) as u64;
 
         recv_socket
             .set_read_timeout(Some(Duration::from_millis(rtcp_read_timeout_ms)))
@@ -924,7 +927,7 @@ impl BidirectionalMediaPipeline {
         }
     }
 
-    /// loguear reporte de estadisticas 
+    /// loguear reporte de estadisticas
     fn log_stats_report(stats_tracker: &Arc<Mutex<RtcpStatsTracker>>) {
         if let Ok(tracker) = stats_tracker.lock() {
             let stats = tracker.snapshot_and_report();
@@ -951,16 +954,14 @@ impl BidirectionalMediaPipeline {
                 };
 
                 match Rtcp::desde_bytes(&rtcp_bytes) {
-                    Ok(rtcp) => {
-                        Self::handle_rtcp_packet(
-                            &rtcp,
-                            src_addr,
-                            stats_tracker,
-                            pli_tx,
-                            local_ssrc,
-                            shutdown_lock,
-                        )
-                    }
+                    Ok(rtcp) => Self::handle_rtcp_packet(
+                        &rtcp,
+                        src_addr,
+                        stats_tracker,
+                        pli_tx,
+                        local_ssrc,
+                        shutdown_lock,
+                    ),
                     Err(e) => {
                         let logger = Logger::new("BIDIR-RTCP", "media_call.log");
                         logger.error(&format!("fallo al parsear RTCP: {}", e));
@@ -1047,7 +1048,6 @@ impl BidirectionalMediaPipeline {
         Self::trigger_shutdown(&shutdown_lock);
     }
 }
-
 
 pub fn create_bidirectional_pipeline(
     rtp_send_transport: IceTransport,

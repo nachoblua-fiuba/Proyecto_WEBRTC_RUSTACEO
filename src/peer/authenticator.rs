@@ -31,10 +31,10 @@ impl TlsAuthClient {
         let server_name = Self::create_server_name(&logger)?;
         let tls_conn = Self::create_tls_connection(tls_config, server_name, &logger)?;
         let tls_stream = StreamOwned::new(tls_conn, stream);
-        
+
         let buffered_stream = BufReader::new(tls_stream);
         logger.info("Conexión TLS establecida");
-        
+
         Ok(Self {
             stream: buffered_stream,
             logger,
@@ -50,7 +50,10 @@ impl TlsAuthClient {
         })
     }
 
-    fn load_tls_config(ca_cert_path: &str, logger: &SimpleLogger) -> Result<Arc<rustls::ClientConfig>, PeerError> {
+    fn load_tls_config(
+        ca_cert_path: &str,
+        logger: &SimpleLogger,
+    ) -> Result<Arc<rustls::ClientConfig>, PeerError> {
         tls_config::load_tls_config(ca_cert_path).map_err(|e| {
             logger.error(&format!("Error cargando TLS: {}", e));
             PeerError::ConnectionError(format!("Error cargando configuración TLS: {e}"))
@@ -160,20 +163,14 @@ impl TlsAuthClient {
         let mut line = String::new();
 
         match self.stream.read_line(&mut line) {
-            Ok(0) => {
-                Err(PeerError::ConnectionError("closed".into()))
-            }
+            Ok(0) => Err(PeerError::ConnectionError("closed".into())),
             Ok(_) => {
                 let msg = Message::new(&line)?;
                 let event = self.process_event(&msg)?;
                 Ok(Some(event))
             }
-            Err(ref e) if e.kind() == ErrorKind::WouldBlock => {
-                Ok(None)
-            }
-            Err(e) => {
-                Err(PeerError::ConnectionError(format!("read error: {}", e)))
-            }
+            Err(ref e) if e.kind() == ErrorKind::WouldBlock => Ok(None),
+            Err(e) => Err(PeerError::ConnectionError(format!("read error: {}", e))),
         }
     }
 
@@ -260,9 +257,7 @@ impl TlsAuthClient {
                 self.logger.info("Registro exitoso");
                 Ok(())
             }
-            Some(status) => {
-                Self::handle_register_error(&response, status, &self.logger)
-            }
+            Some(status) => Self::handle_register_error(&response, status, &self.logger),
             None => {
                 self.logger.error("Register sin status");
                 Err(PeerError::SignalingError(
@@ -273,9 +268,9 @@ impl TlsAuthClient {
     }
 
     fn handle_register_error(
-        response: &Message, 
-        status: &str, 
-        logger: &SimpleLogger
+        response: &Message,
+        status: &str,
+        logger: &SimpleLogger,
     ) -> Result<(), PeerError> {
         let reason = match response.get("reason") {
             Some(r) => r.clone(),
@@ -320,9 +315,9 @@ impl TlsAuthClient {
     }
 
     fn handle_login_error(
-        response: &Message, 
-        status: &str, 
-        logger: &SimpleLogger
+        response: &Message,
+        status: &str,
+        logger: &SimpleLogger,
     ) -> Result<u64, PeerError> {
         let reason = match response.get("reason") {
             Some(r) => r.clone(),
@@ -334,4 +329,4 @@ impl TlsAuthClient {
             status, reason
         )))
     }
-} 
+}

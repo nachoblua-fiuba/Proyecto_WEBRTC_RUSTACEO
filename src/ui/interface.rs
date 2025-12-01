@@ -55,7 +55,7 @@ pub struct ChatApp {
 
 impl Default for ChatApp {
     fn default() -> Self {
-        fn load_server() -> String{
+        fn load_server() -> String {
             match load_string("ui", "server_ip") {
                 Ok(ip) => ip,
                 Err(_) => "192.168.1.50".to_string(),
@@ -94,7 +94,7 @@ impl eframe::App for ChatApp {
         update_logic::receive_call(self);
         update_logic::handle_frame_update(self, ctx);
         update_logic::refresh_users(self);
-        
+
         ctx.request_repaint();
 
         egui::CentralPanel::default().show(ctx, |ui| match self.state {
@@ -129,27 +129,27 @@ impl ChatApp {
         });
     }
 
-    fn credentials_input(&mut self, ui: &mut egui::Ui){
-            ui.label("Usuario:");
-            ui.text_edit_singleline(&mut self.username);
-            ui.add_space(10.0);
-            ui.label("Contraseña:");
-            ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
+    fn credentials_input(&mut self, ui: &mut egui::Ui) {
+        ui.label("Usuario:");
+        ui.text_edit_singleline(&mut self.username);
+        ui.add_space(10.0);
+        ui.label("Contraseña:");
+        ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
     }
 
-    fn return_messages(&mut self, ui: &mut egui::Ui){
+    fn return_messages(&mut self, ui: &mut egui::Ui) {
         if let Some(error) = &self.error_message {
             ui.colored_label(egui::Color32::RED, error);
             ui.add_space(10.0);
         }
 
-        if let Some(success) = &self.success_message{
+        if let Some(success) = &self.success_message {
             ui.colored_label(egui::Color32::GREEN, success);
             ui.add_space(10.0);
         }
     }
 
-    fn buttons(&mut self, ui: &mut egui::Ui){
+    fn buttons(&mut self, ui: &mut egui::Ui) {
         if self.show_register {
             if ui.button("Registrar").clicked() {
                 ui_logic::handle_register(self);
@@ -197,7 +197,7 @@ impl ChatApp {
         });
     }
 
-    fn user_list_scroll_area(&mut self, ui: &mut egui::Ui){
+    fn user_list_scroll_area(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             for user in &self.users.clone() {
                 ui.group(|ui| {
@@ -209,18 +209,15 @@ impl ChatApp {
                             ui.label(format!("Estado: {}", user.status));
                         });
 
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                let enabled = user.status == "connected";
-                                if ui
-                                    .add_enabled(enabled, egui::Button::new("Llamar"))
-                                    .clicked()
-                                {
-                                    ui_logic::initiate_call(self, user.id);
-                                }
-                            },
-                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let enabled = user.status == "connected";
+                            if ui
+                                .add_enabled(enabled, egui::Button::new("Llamar"))
+                                .clicked()
+                            {
+                                ui_logic::initiate_call(self, user.id);
+                            }
+                        });
                     });
                 });
                 ui.add_space(5.0);
@@ -278,21 +275,21 @@ impl ChatApp {
         }
     }
 
-    fn sent_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats){
+    fn sent_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats) {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Sent").strong());
             ui.label(format!("Packets: {}", stats.packets_sent));
         });
     }
 
-    fn received_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats){
+    fn received_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats) {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Recieved").strong());
             ui.label(format!("Packets: {}", stats.packets_received));
         });
     }
-    
-    fn quality_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats){
+
+    fn quality_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats) {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Quality").strong());
             ui.label(format!("Lost: {}", stats.packets_lost));
@@ -304,7 +301,7 @@ impl ChatApp {
     }
 
     fn show_call_screen(&mut self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical().show(ui, |ui|{
+        egui::ScrollArea::vertical().show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 self.show_stats_panel(ui);
 
@@ -323,7 +320,7 @@ impl ChatApp {
         });
     }
 
-    fn remote_video(&mut self, ui: &mut egui::Ui){
+    fn remote_video(&mut self, ui: &mut egui::Ui) {
         ui.group(|ui| {
             ui.set_max_size(egui::vec2(750.0, 400.0));
             if let Some(texture) = &self.remote_texture {
@@ -338,7 +335,7 @@ impl ChatApp {
         });
     }
 
-    fn local_video(&mut self, ui: &mut egui::Ui){
+    fn local_video(&mut self, ui: &mut egui::Ui) {
         ui.group(|ui| {
             ui.set_max_size(egui::vec2(300.0, 200.0));
             if let Some(texture) = &self.local_texture {

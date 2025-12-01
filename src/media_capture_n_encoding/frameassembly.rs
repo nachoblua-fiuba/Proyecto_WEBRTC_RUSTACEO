@@ -46,6 +46,10 @@ struct FrameInProgress {
     last_seq: Option<u16>,
     started_at: Instant,
     fu_buffer: Option<FuFragmentBuffer>,
+    /// true si recibimos un paquete FU-A con Start bit = 1
+    has_fu_start: bool,
+    /// true si el frame contiene paquetes FU-A
+    has_fu_packets: bool,
 }
 
 /// buffer para reensamblado de Fragmentation Unit (FU-A)
@@ -64,6 +68,8 @@ impl FrameInProgress {
             last_seq: None,
             started_at: Instant::now(),
             fu_buffer: None,
+            has_fu_start: false,
+            has_fu_packets: false,
         }
     }
 
@@ -71,7 +77,14 @@ impl FrameInProgress {
         if let Some(last_seq) = self.last_seq {
             // verificar si tenemos todos los paquetes desde first_seq hasta last_seq
             let expected_count = seq_diff(self.first_seq, last_seq) + 1;
-            self.packets.len() == expected_count as usize
+            if self.packets.len() != expected_count as usize {
+                return false;
+            }
+            // si el frame tiene paquetes FU-A, debe tener el paquete con Start bit
+            if self.has_fu_packets && !self.has_fu_start {
+                return false;
+            }
+            true
         } else {
             false
         }
@@ -171,6 +184,23 @@ impl RtpFrameAssembler {
         frame
             .packets
             .insert(packet_info.sequence_number, packet_info.clone());
+
+        // actualizar first_seq si este paquete tiene un numero de secuencia menor
+        if is_seq_before(packet_info.sequence_number, frame.first_seq) {
+            frame.first_seq = packet_info.sequence_number;
+        }
+
+        // verificar si es un paquete FU-A y trackear el Start bit
+        if !packet_info.payload.is_empty() {
+            let nal_type = packet_info.payload[0] & 0x1F;
+            if nal_type == 28 && packet_info.payload.len() >= 2 {
+                frame.has_fu_packets = true;
+                let fu_header = packet_info.payload[1];
+                if (fu_header & 0x80) != 0 {
+                    frame.has_fu_start = true;
+                }
+            }
+        }
 
         // actualizar last_seq si este es un paquete con bit marker
         if packet_info.marker {

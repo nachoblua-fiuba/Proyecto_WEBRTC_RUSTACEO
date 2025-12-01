@@ -240,7 +240,7 @@ impl ChatApp {
         ui.vertical_centered(|ui| {
             ui.add_space(100.0);
 
-            ui.heading("📞 Llamada Entrante");
+            ui.heading("Llamada Entrante");
             ui.add_space(30.0);
 
             if let Some(name) = &self.incoming_caller_name {

@@ -27,13 +27,11 @@ fn receive_channel_with_timeout(stream: &mut TlsStream, rx: &Receiver<Message>, 
     match rx.recv_timeout(Duration::from_millis(timeout)) {
         Ok(msg) => {
             if let Err(e) = send_response_to_client(stream, &msg, &logger) {
-                eprintln!("Error enviando: {}", e);
                 return;
             }
             // Vaciar todos los mensajes que hayan quedado en el canal
             while let Ok(msg) = rx.try_recv() {
                 if let Err(e) = send_response_to_client(stream, &msg, &logger) {
-                    eprintln!("Error enviando: {}", e);
                     return;
                 }
             }

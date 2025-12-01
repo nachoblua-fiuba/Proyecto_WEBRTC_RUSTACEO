@@ -59,3 +59,10 @@ pub fn build_bye_message(my_id: u64) -> Message {
     payload.insert("id".to_string(), my_id.to_string());
     Message::from_parts("bye", payload)
 }
+
+pub fn build_timeout_message(my_id: u64, target_id: u64) -> Message {
+    let mut payload = HashMap::new();
+    payload.insert("id".to_string(), my_id.to_string());
+    payload.insert("target_id".to_string(), target_id.to_string());
+    Message::from_parts("timeout", payload)
+}

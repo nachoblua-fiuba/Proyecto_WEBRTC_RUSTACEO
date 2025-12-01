@@ -12,14 +12,13 @@ use crate::peer::utils::{
 use crate::protocol::message::Message;
 use crate::protocol::senders::{
     build_answer_message, build_bye_message, build_call_message, build_reply_message,
-    build_users_message,
+    build_users_message, build_timeout_message,
 };
 use crate::sdp::SessionDescription;
 use crate::sdp::ssrc::Ssrc;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-/// Peer que maneja videollamadas P2P con autenticación
 pub struct Peer {
     identity: Identity,
     state: PeerState,
@@ -32,7 +31,6 @@ pub struct Peer {
 }
 
 impl Peer {
-    /// Crea un nuevo Peer conectándose al servidor
     pub fn connect(server_ip: &str, server_port: u16, username: &str) -> Result<Self, PeerError> {
         let logger = SimpleLogger::new("Peer", "peer.log");
         logger.info(&format!("Conectando a {}:{}", server_ip, server_port));
@@ -87,6 +85,15 @@ impl Peer {
         let msg = build_users_message(user_id);
         self.send_message(&msg)?;
         Ok(())
+    }
+
+    pub fn is_user_connected(&mut self, target_id: u64) -> Result<bool, PeerError> {
+        let users = self.get_event()?;
+        
+        match users.get(&target_id) {
+            Some((_, status)) => Ok(status == "connected"),
+            None => Ok(false),
+        }
     }
 
     pub fn get_event(&mut self) -> Result<HashMap<u64, (String, String)>, PeerError> {
@@ -181,7 +188,7 @@ impl Peer {
 
         // Esperar evento "reply" con el SDP offer del target
         // ✅ NUEVO: Configurar timeout de 30 segundos
-        let timeout = Duration::from_secs(60);
+        let timeout = Duration::from_secs(25);
         let start_time = Instant::now();
 
         // ✅ NUEVO: Poner el socket en modo no bloqueante
@@ -191,9 +198,10 @@ impl Peer {
         let event = loop {
             // ✅ Verificar si se excedió el timeout
             if start_time.elapsed() > timeout {
-                return Err(PeerError::SignalingError(
-                    "Timeout esperando respuesta del peer remoto".into(),
-                ));
+                println!("Time out esperando respuesta");
+                self.auth_client.set_blocking()?;
+                let _ = self.send_timeout(target_id);
+                return Ok(None);
             }
 
             // ✅ Intentar recibir evento sin bloquear
@@ -413,6 +421,17 @@ impl Peer {
 
         self.logger.info("Llamada establecida");
         Ok(transports)
+    }
+
+    pub fn send_timeout(&mut self, caller_id: u64) -> Result<(), PeerError> {
+        self.logger
+            .info(&format!("Tiempo de espera finalizado"));
+        let user_id = self
+            .user_id
+            .ok_or_else(|| PeerError::SignalingError("No hay sesión iniciada".into()))?;
+        let msg = build_timeout_message(user_id, caller_id);
+        let _response = self.send_and_receive(&msg)?;
+        Ok(())
     }
 
     pub fn reject_call(&mut self, caller_id: u64) -> Result<(), PeerError> {

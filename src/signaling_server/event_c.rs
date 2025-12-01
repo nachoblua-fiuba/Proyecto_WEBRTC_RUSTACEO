@@ -11,7 +11,8 @@ use crate::signaling_server::utils_event::{
     send_to_target, validate_login, verify_users_connected,
 };
 
-use crate::signaling_server::process_events::{process_answer, process_register, process_reply};
+use crate::signaling_server::process_events::{process_answer, process_register, 
+    process_reply, process_timeout};
 
 use crate::signaling_server::rollback::{rollback_answer, rollback_call, rollback_reply_states};
 
@@ -77,6 +78,7 @@ impl Event {
             "reply" => self.execute_reply(state),
             "answer" => self.execute_answer(state),
             "bye" => self.execute_bye(state),
+            "timeout" => self.execute_timeout(state),
             _ => self.execute_error(state),
         }
     }
@@ -228,6 +230,25 @@ impl Event {
         };
         guard.mark_user_available(user_id);
         build_bye_response("ok", "")
+    }
+
+    pub fn execute_timeout(&self, state: &Arc<RwLock<ServerState>>) -> Message {
+
+        let message = self.message();
+        let msg_type = message.get_type();
+        let target_id_opt = message.get("target_id").and_then(|v| v.parse::<u64>().ok());
+        let target_id = match target_id_opt {
+            Some(id) => id,
+            None => return build_base_ack(msg_type, "error", "Missing or invalid target_id"),
+        };
+        let my_id_id = match self.client_id() {
+            Some(id) => id,
+            None => return build_base_ack(msg_type, "error", "Missing user id"),
+        };
+        if let Err(err_msg) = process_timeout(state, my_id_id, target_id, msg_type) {
+            return err_msg;
+        };
+        build_base_ack("timeout", "ok", "")
     }
 
     pub fn execute_error(&self, _state: &Arc<RwLock<ServerState>>) -> Message {

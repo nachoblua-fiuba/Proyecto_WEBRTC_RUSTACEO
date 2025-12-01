@@ -14,10 +14,61 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 // ========== configuracion del logger ==========
 
-/// intervalo de flush automatico (en segundos)
-const FLUSH_INTERVAL_SECS: u64 = 2;
-/// cantidad de mensajes antes de flush automatico
-const FLUSH_AFTER_MESSAGES: usize = 50;
+/// valores por defecto si no hay config cargada
+const DEFAULT_LOG_DIR: &str = "logs";
+const DEFAULT_FLUSH_INTERVAL_SECS: u64 = 2;
+const DEFAULT_FLUSH_AFTER_MESSAGES: usize = 50;
+
+/// configuracion del logger (cargada desde archivo de config)
+#[derive(Clone)]
+pub struct LoggerConfig {
+    pub log_dir: String,
+    pub flush_interval_secs: u64,
+    pub flush_after_messages: usize,
+}
+
+impl Default for LoggerConfig {
+    fn default() -> Self {
+        Self {
+            log_dir: DEFAULT_LOG_DIR.to_string(),
+            flush_interval_secs: DEFAULT_FLUSH_INTERVAL_SECS,
+            flush_after_messages: DEFAULT_FLUSH_AFTER_MESSAGES,
+        }
+    }
+}
+
+impl LoggerConfig {
+    /// carga la configuracion desde el modulo config si esta disponible
+    pub fn from_app_config() -> Self {
+        use crate::config::init::config;
+        
+        let cfg = match config() {
+            Ok(c) => c,
+            Err(_) => return Self::default(),
+        };
+        
+        let log_dir = cfg
+            .get("logging", "log_dir")
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| DEFAULT_LOG_DIR.to_string());
+        
+        let flush_interval_secs = cfg
+            .get("logging", "flush_interval_secs")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(DEFAULT_FLUSH_INTERVAL_SECS);
+        
+        let flush_after_messages = cfg
+            .get("logging", "flush_after_messages")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(DEFAULT_FLUSH_AFTER_MESSAGES);
+        
+        Self {
+            log_dir,
+            flush_interval_secs,
+            flush_after_messages,
+        }
+    }
+}
 
 // ========== nivel de log ==========
 
@@ -63,23 +114,25 @@ struct LoggerBackend {
     min_level: LogLevel,
     messages_since_flush: usize,
     last_flush: Instant,
+    config: LoggerConfig,
 }
 
 impl LoggerBackend {
-    fn new(min_level: LogLevel) -> Self {
+    fn new(min_level: LogLevel, config: LoggerConfig) -> Self {
         // crear directorio de logs si no existe
-        let _ = std::fs::create_dir_all("logs");
+        let _ = std::fs::create_dir_all(&config.log_dir);
         Self {
             files: HashMap::new(),
             min_level,
             messages_since_flush: 0,
             last_flush: Instant::now(),
+            config,
         }
     }
 
     fn get_or_create_file(&mut self, file_name: &str) -> Option<&mut File> {
         if !self.files.contains_key(file_name) {
-            let path = format!("logs/{}", file_name);
+            let path = format!("{}/{}", self.config.log_dir, file_name);
             match OpenOptions::new().create(true).append(true).open(&path) {
                 Ok(file) => {
                     self.files.insert(file_name.to_string(), file);
@@ -113,8 +166,8 @@ impl LoggerBackend {
 
     /// verifica si es necesario hacer flush y lo hace si corresponde
     fn maybe_flush(&mut self) {
-        let should_flush = self.messages_since_flush >= FLUSH_AFTER_MESSAGES
-            || self.last_flush.elapsed() >= Duration::from_secs(FLUSH_INTERVAL_SECS);
+        let should_flush = self.messages_since_flush >= self.config.flush_after_messages
+            || self.last_flush.elapsed() >= Duration::from_secs(self.config.flush_interval_secs);
 
         if should_flush && self.messages_since_flush > 0 {
             self.flush_all();
@@ -131,7 +184,7 @@ impl LoggerBackend {
 
     /// loop principal del backend con flush periodico
     fn run(mut self, rx: mpsc::Receiver<BackendCommand>) {
-        let timeout = Duration::from_secs(FLUSH_INTERVAL_SECS);
+        let timeout = Duration::from_secs(self.config.flush_interval_secs);
         
         loop {
             match rx.recv_timeout(timeout) {
@@ -173,9 +226,10 @@ fn get_global_handle() -> &'static Arc<Mutex<Option<LoggerHandle>>> {
     LOGGER_HANDLE.get_or_init(|| Arc::new(Mutex::new(None)))
 }
 
-/// inicializa el logger global. debe llamarse una vez al inicio del programa.
+/// inicializa el logger global con configuracion personalizada.
+/// debe llamarse una vez al inicio del programa, despues de init_config().
 /// si ya esta inicializado, no hace nada.
-pub fn init_logger(min_level: LogLevel) {
+pub fn init_logger_with_config(min_level: LogLevel, config: LoggerConfig) {
     let handle = get_global_handle();
     let mut guard = handle.lock().unwrap();
 
@@ -184,7 +238,7 @@ pub fn init_logger(min_level: LogLevel) {
     }
 
     let (tx, rx) = mpsc::channel();
-    let backend = LoggerBackend::new(min_level);
+    let backend = LoggerBackend::new(min_level, config);
 
     let thread = thread::Builder::new()
         .name("logger".to_string())
@@ -199,7 +253,15 @@ pub fn init_logger(min_level: LogLevel) {
     });
 }
 
-/// inicializa el logger con nivel Info por defecto
+/// inicializa el logger global. debe llamarse una vez al inicio del programa.
+/// si ya esta inicializado, no hace nada.
+/// intenta cargar configuracion desde app config, usa defaults si no hay.
+pub fn init_logger(min_level: LogLevel) {
+    let config = LoggerConfig::from_app_config();
+    init_logger_with_config(min_level, config);
+}
+
+/// inicializa el logger con nivel Info y configuracion desde app config
 pub fn init_logger_default() {
     init_logger(LogLevel::Info);
 }
@@ -305,9 +367,10 @@ impl Logger {
         self.send_log(LogLevel::Error, message);
     }
 
-    /// limpia el directorio de logs
+    /// limpia el directorio de logs (usa la ruta de config si esta disponible)
     pub fn clean_logs() -> std::io::Result<()> {
-        let log_dir = "logs";
+        let config = LoggerConfig::from_app_config();
+        let log_dir = &config.log_dir;
         if std::fs::metadata(log_dir).is_ok() {
             std::fs::remove_dir_all(log_dir)?;
         }

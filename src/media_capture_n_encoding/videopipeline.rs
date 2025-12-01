@@ -211,7 +211,6 @@ impl BidirectionalMediaPipeline {
             remote_rtp_addr,
             srtp_send,
             Arc::clone(&stats_tracker),
-            rtcp_msg_tx.clone(),
             Arc::clone(&shutdown_lock),
         )?;
 
@@ -220,7 +219,6 @@ impl BidirectionalMediaPipeline {
             assembled_tx,
             srtp_recv,
             Arc::clone(&stats_tracker),
-            rtcp_msg_tx.clone(),
             Arc::clone(&shutdown_lock),
         )?;
 
@@ -272,10 +270,13 @@ impl BidirectionalMediaPipeline {
         feed_local: Option<SyncSender<FrameRgb8>>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<thread::JoinHandle<()>, MediaError> {
+        let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
         thread::Builder::new()
             .name("bidir-capture".to_string())
             .spawn(move || {
-                let _ = Self::capture_loop(buffer, feed_local, shutdown_lock);
+                Self::run_with_error_logging("CAPTURE", shutdown_for_wrapper, || {
+                    Self::capture_loop(buffer, feed_local, shutdown_lock)
+                });
             })
             .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de captura".to_string()))
     }
@@ -287,10 +288,13 @@ impl BidirectionalMediaPipeline {
         pli_rx: Receiver<()>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<thread::JoinHandle<()>, MediaError> {
+        let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
         thread::Builder::new()
             .name("bidir-encoding".to_string())
             .spawn(move || {
-                let _ = Self::encoding_loop(buffer, encoded_tx, ready_rx, pli_rx, shutdown_lock);
+                Self::run_with_error_logging("ENCODING", shutdown_for_wrapper, || {
+                    Self::encoding_loop(buffer, encoded_tx, ready_rx, pli_rx, shutdown_lock)
+                });
             })
             .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de encoding".to_string()))
     }
@@ -302,22 +306,23 @@ impl BidirectionalMediaPipeline {
         remote_addr: SocketAddr,
         srtp_send: SrtpContext,
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
-        rtcp_msg_tx: Sender<RtcpMessage>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<thread::JoinHandle<()>, MediaError> {
+        let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
         thread::Builder::new()
             .name("bidir-sending".to_string())
             .spawn(move || {
-                let _ = Self::srtp_sending_loop(
-                    encoded_rx,
-                    ready_tx,
-                    socket,
-                    remote_addr,
-                    srtp_send,
-                    stats_tracker,
-                    rtcp_msg_tx,
-                    shutdown_lock,
-                );
+                Self::run_with_error_logging("SENDING", shutdown_for_wrapper, || {
+                    Self::srtp_sending_loop(
+                        encoded_rx,
+                        ready_tx,
+                        socket,
+                        remote_addr,
+                        srtp_send,
+                        stats_tracker,
+                        shutdown_lock,
+                    )
+                });
             })
             .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de sending".to_string()))
     }
@@ -327,20 +332,21 @@ impl BidirectionalMediaPipeline {
         assembled_tx: SyncSender<(EncodedFrame, u32)>,
         srtp_recv: SrtpContext,
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
-        rtcp_msg_tx: Sender<RtcpMessage>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<thread::JoinHandle<()>, MediaError> {
+        let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
         thread::Builder::new()
             .name("bidir-receiving".to_string())
             .spawn(move || {
-                let _ = Self::srtp_receiving_loop(
-                    socket,
-                    assembled_tx,
-                    srtp_recv,
-                    stats_tracker,
-                    rtcp_msg_tx,
-                    shutdown_lock,
-                );
+                Self::run_with_error_logging("RECEIVING", shutdown_for_wrapper, || {
+                    Self::srtp_receiving_loop(
+                        socket,
+                        assembled_tx,
+                        srtp_recv,
+                        stats_tracker,
+                        shutdown_lock,
+                    )
+                });
             })
             .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de receiving".to_string()))
     }
@@ -351,10 +357,13 @@ impl BidirectionalMediaPipeline {
         rtcp_msg_tx: Sender<RtcpMessage>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<thread::JoinHandle<()>, MediaError> {
+        let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
         thread::Builder::new()
             .name("bidir-decoding".to_string())
             .spawn(move || {
-                let _ = Self::decoding_loop(assembled_rx, decoded_tx, rtcp_msg_tx, shutdown_lock);
+                Self::run_with_error_logging("DECODING", shutdown_for_wrapper, || {
+                    Self::decoding_loop(assembled_rx, decoded_tx, rtcp_msg_tx, shutdown_lock)
+                });
             })
             .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de decoding".to_string()))
     }
@@ -366,16 +375,19 @@ impl BidirectionalMediaPipeline {
         target_fps: u32,
         initial_buffer_delay_ms: u64,
     ) -> Result<thread::JoinHandle<()>, MediaError> {
+        let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
         thread::Builder::new()
             .name("bidir-jitter-display".to_string())
             .spawn(move || {
-                let _ = Self::jitter_display_loop(
-                    decoded_rx,
-                    feed_remote,
-                    shutdown_lock,
-                    target_fps,
-                    initial_buffer_delay_ms,
-                );
+                Self::run_with_error_logging("JITTER-DISPLAY", shutdown_for_wrapper, || {
+                    Self::jitter_display_loop(
+                        decoded_rx,
+                        feed_remote,
+                        shutdown_lock,
+                        target_fps,
+                        initial_buffer_delay_ms,
+                    )
+                });
             })
             .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de jitter/display".to_string()))
     }
@@ -393,22 +405,25 @@ impl BidirectionalMediaPipeline {
         pli_tx: Sender<()>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<thread::JoinHandle<()>, MediaError> {
+        let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
         thread::Builder::new()
             .name("bidir-rtcp".to_string())
             .spawn(move || {
-                let _ = Self::rtcp_handler_loop(
-                    send_socket,
-                    recv_socket,
-                    remote_addr,
-                    local_ssrc,
-                    remote_ssrc,
-                    srtcp_send,
-                    srtcp_recv,
-                    stats_tracker,
-                    rtcp_msg_rx,
-                    pli_tx,
-                    shutdown_lock,
-                );
+                Self::run_with_error_logging("RTCP", shutdown_for_wrapper, || {
+                    Self::rtcp_handler_loop(
+                        send_socket,
+                        recv_socket,
+                        remote_addr,
+                        local_ssrc,
+                        remote_ssrc,
+                        srtcp_send,
+                        srtcp_recv,
+                        stats_tracker,
+                        rtcp_msg_rx,
+                        pli_tx,
+                        shutdown_lock,
+                    )
+                });
             })
             .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de RTCP handler".to_string()))
     }
@@ -482,13 +497,13 @@ impl BidirectionalMediaPipeline {
             };
 
             if sender.send(encoded).is_err() {
-                break Err(MediaError::ChannelError(
-                    "fallo al enviar frame codificado".to_string(),
-                ));
+                logger.info("canal de envio cerrado, terminando");
+                break Ok(());
             }
 
             if receiver.recv().is_err() {
-                break Err(MediaError::ChannelError("loop de envio cerrado".to_string()));
+                logger.info("canal de ready cerrado, terminando");
+                break Ok(());
             }
         }
     }
@@ -500,7 +515,6 @@ impl BidirectionalMediaPipeline {
         receiver_addr: SocketAddr,
         mut srtp_send: SrtpContext,
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
-        _rtcp_msg_tx: Sender<RtcpMessage>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
         let mtu = load_usize_or_default("rtp", "mtu", 1400);
@@ -517,9 +531,13 @@ impl BidirectionalMediaPipeline {
                 break Ok(());
             }
 
-            let encoded_frame = receiver.recv().map_err(|_| {
-                MediaError::ChannelError("fallo al recibir frame codificado".to_string())
-            })?;
+            let encoded_frame = match receiver.recv() {
+                Ok(frame) => frame,
+                Err(_) => {
+                    logger.info("canal de frames cerrado, terminando");
+                    break Ok(());
+                }
+            };
 
             Self::send_rtp_packets(
                 &encoded_frame,
@@ -573,7 +591,6 @@ impl BidirectionalMediaPipeline {
         sender: SyncSender<(EncodedFrame, u32)>,
         mut srtp_recv: SrtpContext,
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
-        rtcp_msg_tx: Sender<RtcpMessage>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
         let max_wait_ms = load_usize_or_default("media", "frame_max_wait_ms", 150) as u64;
@@ -608,13 +625,12 @@ impl BidirectionalMediaPipeline {
                         Err(_) => continue,
                     };
 
-                    Self::track_received_packet(&rtp_packet, &stats_tracker, &rtcp_msg_tx);
+                    Self::track_received_packet(&rtp_packet, &stats_tracker);
 
                     if let Some((frame, ts)) = assembler.add_packet(&rtp_packet) {
                         if sender.send((frame, ts)).is_err() {
-                            break Err(MediaError::ChannelError(
-                                "canal decoder cerrado".to_string(),
-                            ));
+                            logger.info("canal decoder cerrado, terminando");
+                            break Ok(());
                         }
                     }
                 }
@@ -634,7 +650,6 @@ impl BidirectionalMediaPipeline {
     fn track_received_packet(
         rtp_packet: &[u8],
         stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
-        rtcp_msg_tx: &Sender<RtcpMessage>,
     ) {
         if rtp_packet.len() < 12 {
             return;
@@ -673,9 +688,13 @@ impl BidirectionalMediaPipeline {
                 break Ok(());
             }
 
-            let (encoded_frame, _timestamp) = receiver.recv().map_err(|_| {
-                MediaError::ChannelError("canal assembler->decoder cerrado".to_string())
-            })?;
+            let (encoded_frame, _timestamp) = match receiver.recv() {
+                Ok(data) => data,
+                Err(_) => {
+                    logger.info("canal assembler->decoder cerrado, terminando");
+                    break Ok(());
+                }
+            };
 
             match decoder.decode(&encoded_frame) {
                 Ok(Some(frame)) => {
@@ -733,9 +752,8 @@ impl BidirectionalMediaPipeline {
             if let Some(frame) = buffer.pop() {
                 // enviar a display
                 if display_tx.send(frame).is_err() {
-                    break Err(MediaError::ChannelError(
-                        "canal de display cerrado".to_string(),
-                    ));
+                    logger.info("canal de display cerrado, terminando");
+                    break Ok(());
                 }
             }
 
@@ -1007,6 +1025,23 @@ impl BidirectionalMediaPipeline {
         if let Ok(mut lock) = shutdown_lock.write() {
             *lock = true;
         }
+    }
+
+    /// wrapper para ejecutar loops con logging de errores
+    fn run_with_error_logging<F>(thread_name: &str, shutdown_lock: Arc<RwLock<bool>>, loop_fn: F)
+    where
+        F: FnOnce() -> Result<(), MediaError>,
+    {
+        let logger = Logger::new(&format!("BIDIR-{}", thread_name), "media_call.log");
+        match loop_fn() {
+            Ok(()) => {
+                logger.info("thread terminada correctamente");
+            }
+            Err(e) => {
+                logger.error(&format!("thread terminada con error: {:?}", e));
+            }
+        }
+        Self::trigger_shutdown(&shutdown_lock);
     }
 }
 

@@ -3,7 +3,6 @@ use crate::peer::errors::PeerError;
 use crate::peer::tls_config;
 use crate::protocol::message::Message;
 use crate::protocol::senders::build_register_login_message;
-use crate::signaling_server::tls_stream;
 use rustls::{ClientConnection, StreamOwned};
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -262,12 +261,7 @@ impl TlsAuthClient {
                 Ok(())
             }
             Some(status) => {
-                let reason = response.get("reason").cloned().unwrap_or_default();
-                self.logger.error(&format!("Registro fallido: {}", reason));
-                Err(PeerError::SignalingError(format!(
-                    "Register {}: {}",
-                    status, reason
-                )))
+                Self::handle_register_error(&response, status, &self.logger)
             }
             None => {
                 self.logger.error("Register sin status");
@@ -276,6 +270,22 @@ impl TlsAuthClient {
                 ))
             }
         }
+    }
+
+    fn handle_register_error(
+        response: &Message, 
+        status: &str, 
+        logger: &SimpleLogger
+    ) -> Result<(), PeerError> {
+        let reason = match response.get("reason") {
+            Some(r) => r.clone(),
+            None => "Sin motivo especificado".to_string(),
+        };
+        logger.error(&format!("Registro fallido: {}", reason));
+        Err(PeerError::SignalingError(format!(
+            "Register {}: {}",
+            status, reason
+        )))
     }
 
     pub fn login(&mut self, username: &str, password: &str) -> Result<u64, PeerError> {
@@ -294,12 +304,7 @@ impl TlsAuthClient {
             .ok_or_else(|| PeerError::SignalingError("Login sin campo status".into()))?;
 
         if status != "ok" {
-            let reason = response.get("reason").cloned().unwrap_or_default();
-            self.logger.error(&format!("Login fallido: {}", reason));
-            return Err(PeerError::SignalingError(format!(
-                "Login {}: {}",
-                status, reason
-            )));
+            return Self::handle_login_error(&response, status, &self.logger);
         }
 
         let id_str = response
@@ -313,4 +318,20 @@ impl TlsAuthClient {
         self.logger.info(&format!("Login exitoso, ID: {}", id));
         Ok(id)
     }
-}
+
+    fn handle_login_error(
+        response: &Message, 
+        status: &str, 
+        logger: &SimpleLogger
+    ) -> Result<u64, PeerError> {
+        let reason = match response.get("reason") {
+            Some(r) => r.clone(),
+            None => "Sin motivo especificado".to_string(),
+        };
+        logger.error(&format!("Login fallido: {}", reason));
+        Err(PeerError::SignalingError(format!(
+            "Login {}: {}",
+            status, reason
+        )))
+    }
+} 

@@ -1,4 +1,5 @@
 use super::rtcp::{get_ntp_timestamp, ReportBlock, Rtcp, SenderInfo};
+use crate::logger::logger::Logger;
 use std::sync::mpsc::Sender;
 use std::time::Instant;
 
@@ -313,10 +314,11 @@ impl RtcpStatsTracker {
             self.receiver_stats.record_sr(sender_info.ntp_timestamp);
             self.remote_sender_info = Some(sender_info.clone());
 
-            println!(
-                "[RTCP] SR recibido de {:08X}: {} paquetes, {} octetos",
+            let logger = Logger::new("RTCP", "rtp.log");
+            logger.info(&format!(
+                "SR recibido de {:08X}: {} paquetes, {} octetos",
                 sr.ssrc_emisor, sender_info.packet_count, sender_info.octet_count
-            );
+            ));
         }
 
         // verificar si SR contiene bloque RR sobre nuestro stream (para RTT)
@@ -333,12 +335,13 @@ impl RtcpStatsTracker {
             if rb.ssrc == self.local_ssrc {
                 self.calculate_rtt_from_report(rb);
 
-                println!(
-                    "[RTCP] RR recibido sobre nuestro stream: perdidos={} ({:.1}%), jitter={}",
+                let logger = Logger::new("RTCP", "rtp.log");
+                logger.info(&format!(
+                    "RR recibido sobre nuestro stream: perdidos={} ({:.1}%), jitter={}",
                     rb.cumulative_lost,
                     (rb.fraction_lost as f32 / 256.0) * 100.0,
                     rb.jitter
-                );
+                ));
             }
         }
     }
@@ -363,7 +366,8 @@ impl RtcpStatsTracker {
         // verificacion de sanidad (RTT deberia ser positivo y razonable)
         if rtt_ms > 0.0 && rtt_ms < 10000.0 {
             self.last_rtt_ms = Some(rtt_ms);
-            println!("[RTCP] RTT calculado: {:.2}ms", rtt_ms);
+            let logger = Logger::new("RTCP", "rtp.log");
+            logger.info(&format!("RTT calculado: {:.2}ms", rtt_ms));
         }
     }
 

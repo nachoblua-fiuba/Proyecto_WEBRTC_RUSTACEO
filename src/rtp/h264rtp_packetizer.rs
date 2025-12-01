@@ -1,4 +1,5 @@
 use super::rtp::RtpHeader;
+use crate::logger::logger::Logger;
 
 // re-export para backwards compatibility
 pub use super::rtp::parse_rtp_packet;
@@ -36,10 +37,11 @@ impl H264RtpPacketizer {
                 }
             })
             .collect();
-        println!(
-            "[PACKETIZER] H264RtpPacketizer: encontró {} NAL units",
+        let logger = Logger::new("PACKETIZER", "rtp.log");
+        logger.info(&format!(
+            "H264RtpPacketizer: encontró {} NAL units",
             nal_units.len()
-        );
+        ));
 
         if nal_units.is_empty() {
             return packets;

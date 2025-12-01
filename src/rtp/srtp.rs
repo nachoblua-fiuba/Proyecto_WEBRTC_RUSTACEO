@@ -1,7 +1,9 @@
 use openssl::hash::MessageDigest;
 use openssl::pkey::PKey;
 use openssl::sign::Signer;
-use openssl::symm::{Cipher, encrypt};
+use openssl::symm::{encrypt, Cipher};
+
+use crate::logger::logger::Logger;
 
 /// Errores SRTP
 #[derive(Debug, Clone, PartialEq)]
@@ -95,7 +97,11 @@ impl SrtpContext {
             Some(&iv),
             payload,
         )
-        .map_err(|_| SrtpError::EncryptionFailed)?;
+        .map_err(|e| {
+            let logger = Logger::new("SRTP", "rtp.log");
+            logger.error(&format!("fallo en cifrado AES-CTR: {:?}", e));
+            SrtpError::EncryptionFailed
+        })?;
 
         // construir parte autenticada: header + encrypted_payload
         let mut srtp_packet = Vec::with_capacity(header.len() + encrypted_payload.len() + 10);
@@ -143,11 +149,15 @@ impl SrtpContext {
         let computed_auth_tag = self.compute_auth_tag(packet_without_tag, roc)?;
 
         if !openssl::memcmp::eq(&computed_auth_tag[0..10], received_auth_tag) {
+            let logger = Logger::new("SRTP", "rtp.log");
+            logger.error(&format!("autenticacion fallida para paquete seq={}", seq));
             return Err(SrtpError::AuthenticationFailed);
         }
 
         // verificar replay
         if !self.check_replay(packet_index) {
+            let logger = Logger::new("SRTP", "rtp.log");
+            logger.error(&format!("ataque de replay detectado, packet_index={}", packet_index));
             return Err(SrtpError::ReplayDetected);
         }
 
@@ -161,7 +171,11 @@ impl SrtpContext {
             Some(&iv),
             encrypted_payload,
         )
-        .map_err(|_| SrtpError::DecryptionFailed)?;
+        .map_err(|e| {
+            let logger = Logger::new("SRTP", "rtp.log");
+            logger.error(&format!("fallo en descifrado AES-CTR: {:?}", e));
+            SrtpError::DecryptionFailed
+        })?;
 
         // actualizar estado
         self.roc = roc;

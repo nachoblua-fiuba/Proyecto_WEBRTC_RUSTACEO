@@ -4,6 +4,7 @@ use openssl::sign::Signer;
 use openssl::symm::{encrypt, Cipher};
 
 use super::srtp::SrtpError;
+use crate::logger::logger::Logger;
 
 /// contexto SRTCP para cifrar/descifrar paquetes RTCP
 pub struct SrtcpContext {
@@ -66,7 +67,11 @@ impl SrtcpContext {
             Some(&iv),
             payload,
         )
-        .map_err(|_| SrtpError::EncryptionFailed)?;
+        .map_err(|e| {
+            let logger = Logger::new("SRTCP", "rtp.log");
+            logger.error(&format!("fallo en cifrado AES-CTR: {:?}", e));
+            SrtpError::EncryptionFailed
+        })?;
 
         // construir paquete SRTCP
         let mut srtcp_packet = Vec::new();
@@ -104,6 +109,8 @@ impl SrtcpContext {
         let computed_auth_tag = self.compute_auth_tag(packet_without_tag)?;
 
         if !openssl::memcmp::eq(&computed_auth_tag[0..10], received_auth_tag) {
+            let logger = Logger::new("SRTCP", "rtp.log");
+            logger.error(&format!("autenticacion fallida para paquete RTCP index={}", index_offset));
             return Err(SrtpError::AuthenticationFailed);
         }
 
@@ -119,6 +126,8 @@ impl SrtcpContext {
 
         // chequear replay
         if !self.check_replay(srtcp_index) {
+            let logger = Logger::new("SRTCP", "rtp.log");
+            logger.error(&format!("ataque de replay detectado en RTCP, index={}", srtcp_index));
             return Err(SrtpError::ReplayDetected);
         }
 
@@ -137,7 +146,11 @@ impl SrtcpContext {
             Some(&iv),
             encrypted_payload,
         )
-        .map_err(|_| SrtpError::DecryptionFailed)?;
+        .map_err(|e| {
+            let logger = Logger::new("SRTCP", "rtp.log");
+            logger.error(&format!("fallo en descifrado AES-CTR: {:?}", e));
+            SrtpError::DecryptionFailed
+        })?;
 
         // actualizar replay window
         self.update_replay_window(srtcp_index);

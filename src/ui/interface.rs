@@ -1,3 +1,4 @@
+use crate::config::utils::load_string;
 use crate::peer::peer::Peer;
 use crate::rtp::rtcp_stats::RtcpStats;
 use crate::ui::call_logic::{CallSetup, UserInfo};
@@ -54,9 +55,15 @@ pub struct ChatApp {
 
 impl Default for ChatApp {
     fn default() -> Self {
+        fn load_server() -> String{
+            match load_string("ui", "server_ip") {
+                Ok(ip) => ip,
+                Err(_) => "192.168.1.50".to_string(),
+            }
+        }
         Self {
             state: AppState::Login,
-            server_ip: "192.168.1.50".to_string(),
+            server_ip: load_server(),
             server_port: 9000,
             username: "Mateo".to_string(), //String::new(),
             password: "1234".to_string(),  //String::new(),

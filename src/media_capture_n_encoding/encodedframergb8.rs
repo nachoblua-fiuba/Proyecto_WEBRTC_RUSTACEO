@@ -52,7 +52,7 @@ impl H264Encoder {
 
     pub fn force_intra_frame(&mut self) {
         self.encoder.force_intra_frame();
-        println!("The encoder was forced to produce a new keyframe");
+        println!("el encoder fue forzado a producir un nuevo keyframe");
     }
 }
 

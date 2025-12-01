@@ -4,7 +4,7 @@ pub trait GenerateFrameRgb8 {
     fn next_frame(&mut self) -> Result<FrameRgb8, Self::Error>;
 }
 
-// frame-specific errors
+// errores especificos de frame
 #[derive(Debug)]
 pub enum FrameError {
     IncompatibleSizes { expected: usize, got: usize },
@@ -24,7 +24,6 @@ impl<E> From<FrameError> for CaptureError<E> {
 
 #[derive(Clone)]
 pub struct FrameRgb8 {
-    //fijarse mas adelante el tema de los sealed trait pattern para hacer que solamente sea generic sobre un conjunto de tipos....
     data: Vec<u8>,
     width: usize,
     height: usize,
@@ -77,7 +76,7 @@ impl FrameRgb8 {
         use opencv::{core, highgui, imgproc, prelude::*};
         let (w, h) = self.dimensions();
 
-        // Create Mat with RGB data
+        // crear Mat con datos RGB
         let mut mat_rgb = core::Mat::new_rows_cols_with_default(
             h as i32,
             w as i32,

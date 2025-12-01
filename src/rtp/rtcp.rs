@@ -2,17 +2,17 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::logger::SimpleLogger;
 
-/// Errores paquetes RTCP
+/// errores paquetes RTCP
 #[derive(Debug, Clone, PartialEq)]
 pub enum RtcpError {
     BufferCorto,
     TipoIncorrecto,
 }
 
-/// Get current NTP timestamp (64-bit: 32 bits seconds + 32 bits fraction)
+/// obtener timestamp NTP actual (64-bit: 32 bits segundos + 32 bits fraccion)
 pub fn get_ntp_timestamp() -> u64 {
-    // NTP epoch is 1900-01-01, Unix epoch is 1970-01-01
-    // Difference is 2208988800 seconds
+    // NTP epoch es 1900-01-01, Unix epoch es 1970-01-01
+    // diferencia es 2208988800 segundos
     const NTP_UNIX_OFFSET: u64 = 2208988800;
 
     let now = SystemTime::now()
@@ -43,7 +43,7 @@ impl std::fmt::Display for RtcpError {
 
 impl std::error::Error for RtcpError {}
 
-/// Tipos de paquetes RTCP soportados
+/// tipos de paquetes RTCP soportados
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RtcpPacketType {
     Sr = 200,   // Sender Report
@@ -52,13 +52,13 @@ pub enum RtcpPacketType {
     Psfb = 206, // Payload-Specific Feedback (usado para PLI)
 }
 
-/// Información del emisor (Sender Info) en SR
+/// informacion del emisor (Sender Info) en SR
 #[derive(Debug, Clone, PartialEq)]
 pub struct SenderInfo {
-    pub ntp_timestamp: u64, // Timestamp NTP (32 bits segundos + 32 bits fracción)
-    pub rtp_timestamp: u32, // Timestamp RTP
-    pub packet_count: u32,  // Número de paquetes enviados
-    pub octet_count: u32,   // Número de octetos enviados
+    pub ntp_timestamp: u64, // timestamp NTP (32 bits segundos + 32 bits fraccion)
+    pub rtp_timestamp: u32, // timestamp RTP
+    pub packet_count: u32,  // numero de paquetes enviados
+    pub octet_count: u32,   // numero de octetos enviados
 }
 
 impl SenderInfo {
@@ -88,16 +88,16 @@ impl SenderInfo {
     }
 }
 
-/// Bloque de reporte (usado en SR y RR)
+/// bloque de reporte (usado en SR y RR)
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReportBlock {
     pub ssrc: u32,            // SSRC de la fuente
-    pub fraction_lost: u8,    // Fracción de paquetes perdidos
-    pub cumulative_lost: u32, // Número acumulado de paquetes perdidos (24 bits)
-    pub highest_seq: u32,     // Número de secuencia más alto recibido
-    pub jitter: u32,          // Jitter estimado
-    pub lsr: u32,             // Último SR timestamp
-    pub dlsr: u32,            // Delay desde el último SR
+    pub fraction_lost: u8,    // fraccion de paquetes perdidos
+    pub cumulative_lost: u32, // numero acumulado de paquetes perdidos (24 bits)
+    pub highest_seq: u32,     // numero de secuencia mas alto recibido
+    pub jitter: u32,          // jitter estimado
+    pub lsr: u32,             // ultimo SR timestamp
+    pub dlsr: u32,            // delay desde el ultimo SR
 }
 
 impl ReportBlock {
@@ -140,32 +140,32 @@ impl ReportBlock {
     }
 }
 
-/// Representa un paquete RTCP
+/// representa un paquete RTCP
 #[derive(Debug)]
 pub struct Rtcp {
     pub version: u8,
     pub padding: bool,
-    pub count: u8,        // Número de bloques de reporte o SSRC (según tipo)
+    pub count: u8,        // numero de bloques de reporte o SSRC (segun tipo)
     pub tipo_paquete: u8, // 200, 201, 203, 206
     pub length: u16,
     pub ssrc_emisor: u32,
 
-    // Campos específicos según tipo de paquete
-    pub sender_info: Option<SenderInfo>, // Solo para SR
-    pub report_blocks: Vec<ReportBlock>, // Para SR y RR
-    pub razon: Option<String>,           // Solo para BYE
-    pub ssrc_media: Option<u32>,         // Solo para PLI
+    // campos especificos segun tipo de paquete
+    pub sender_info: Option<SenderInfo>, // solo para SR
+    pub report_blocks: Vec<ReportBlock>, // para SR y RR
+    pub razon: Option<String>,           // solo para BYE
+    pub ssrc_media: Option<u32>,         // solo para PLI
 }
 
 impl Rtcp {
-    /// Crea un nuevo paquete Sender Report (PT=200)
+    /// crea un nuevo paquete Sender Report (PT=200)
     pub fn nuevo_sr(
         ssrc_emisor: u32,
         sender_info: SenderInfo,
         report_blocks: Vec<ReportBlock>,
     ) -> Self {
         let count = report_blocks.len() as u8;
-        // Header (4) + SSRC (4) + Sender Info (20) + Report Blocks (24 * count)
+        // header (4) + SSRC (4) + Sender Info (20) + Report Blocks (24 * count)
         let total_bytes = 4 + 4 + 20 + (24 * report_blocks.len());
         let length = (total_bytes / 4 - 1) as u16;
 
@@ -183,10 +183,10 @@ impl Rtcp {
         }
     }
 
-    /// Crea un nuevo paquete Receiver Report (PT=201)
+    /// crea un nuevo paquete Receiver Report (PT=201)
     pub fn nuevo_rr(ssrc_emisor: u32, report_blocks: Vec<ReportBlock>) -> Self {
         let count = report_blocks.len() as u8;
-        // Header (4) + SSRC (4) + Report Blocks (24 * count)
+        // header (4) + SSRC (4) + Report Blocks (24 * count)
         let total_bytes = 4 + 4 + (24 * report_blocks.len());
         let length = (total_bytes / 4 - 1) as u16;
 
@@ -204,7 +204,7 @@ impl Rtcp {
         }
     }
 
-    /// Crea un nuevo paquete BYE (PT=203)
+    /// crea un nuevo paquete BYE (PT=203)
     pub fn nuevo_bye(ssrc_emisor: u32, razon_msg: Option<String>) -> Self {
         let mut total_bytes: u16 = 8;
         let razon_msg_bytes: Vec<u8> = razon_msg
@@ -234,7 +234,7 @@ impl Rtcp {
         }
     }
 
-    /// Crea un nuevo paquete PLI (PT=206)
+    /// crea un nuevo paquete PLI (PT=206)
     pub fn nuevo_pli(ssrc_emisor: u32, ssrc_media: u32) -> Self {
         Rtcp {
             version: 2,
@@ -250,7 +250,7 @@ impl Rtcp {
         }
     }
 
-    /// Serializa el header común RTCP
+    /// serializa el header comun RTCP
     fn serializar_header(&self, buffer: &mut Vec<u8>) {
         let byte0: u8 = (self.version << 6) | ((self.padding as u8) << 5) | (self.count & 0x1F);
         buffer.push(byte0);
@@ -260,7 +260,7 @@ impl Rtcp {
         buffer.extend_from_slice(&self.ssrc_emisor.to_be_bytes());
     }
 
-    /// Serializa el payload de un Sender Report
+    /// serializa el payload de un Sender Report
     fn serializar_sr(&self, buffer: &mut Vec<u8>) {
         if let Some(si) = &self.sender_info {
             buffer.extend_from_slice(&si.a_bytes());
@@ -268,35 +268,35 @@ impl Rtcp {
         self.serializar_report_blocks(buffer);
     }
 
-    /// Serializa los bloques de reporte
+    /// serializa los bloques de reporte
     fn serializar_report_blocks(&self, buffer: &mut Vec<u8>) {
         for rb in &self.report_blocks {
             buffer.extend_from_slice(&rb.a_bytes());
         }
     }
 
-    /// Serializa el payload de un BYE
+    /// serializa el payload de un BYE
     fn serializar_bye(&self, buffer: &mut Vec<u8>) {
         if let Some(razon) = &self.razon {
             let bytes_razon = razon.as_bytes();
             buffer.push(bytes_razon.len() as u8);
             buffer.extend_from_slice(bytes_razon);
 
-            // Padding to 32-bit boundary
+            // padding a limite de 32 bits
             while buffer.len() % 4 != 0 {
                 buffer.push(0);
             }
         }
     }
 
-    /// Serializa el payload de un PLI
+    /// serializa el payload de un PLI
     fn serializar_pli(&self, buffer: &mut Vec<u8>) {
         if let Some(ssrc_media) = self.ssrc_media {
             buffer.extend_from_slice(&ssrc_media.to_be_bytes());
         }
     }
 
-    /// Serializa el paquete en un buffer de bytes
+    /// serializa el paquete en un buffer de bytes
     pub fn a_bytes(&self) -> Vec<u8> {
         let mut buffer = Vec::new();
         self.serializar_header(&mut buffer);
@@ -312,7 +312,7 @@ impl Rtcp {
         buffer
     }
 
-    /// Parsea el header común RTCP
+    /// parsea el header comun RTCP
     fn parsear_header(buffer: &[u8]) -> Result<(u8, bool, u8, u8, u16, u32), RtcpError> {
         if buffer.len() < 8 {
             return Err(RtcpError::BufferCorto);
@@ -328,7 +328,7 @@ impl Rtcp {
         Ok((version, padding, count, tipo_paquete, length, ssrc_emisor))
     }
 
-    /// Parsea un Sender Report (PT=200)
+    /// parsea un Sender Report (PT=200)
     fn parsear_sr(buffer: &[u8], count: u8) -> Result<(Option<SenderInfo>, Vec<ReportBlock>), RtcpError> {
         if buffer.len() < 28 {
             return Err(RtcpError::BufferCorto);
@@ -340,7 +340,7 @@ impl Rtcp {
         Ok((sender_info, report_blocks))
     }
 
-    /// Parsea los bloques de reporte desde un offset dado
+    /// parsea los bloques de reporte desde un offset dado
     fn parsear_report_blocks(buffer: &[u8], count: u8) -> Result<Vec<ReportBlock>, RtcpError> {
         let mut report_blocks = Vec::new();
         let mut offset = 0;
@@ -356,7 +356,7 @@ impl Rtcp {
         Ok(report_blocks)
     }
 
-    /// Parsea un paquete BYE (PT=203)
+    /// parsea un paquete BYE (PT=203)
     fn parsear_bye(buffer: &[u8]) -> Option<String> {
         if buffer.len() <= 8 {
             return None;
@@ -371,7 +371,7 @@ impl Rtcp {
         }
     }
 
-    /// Parsea un paquete PLI (PT=206)
+    /// parsea un paquete PLI (PT=206)
     fn parsear_pli(buffer: &[u8], count: u8) -> Option<u32> {
         if count == 1 && buffer.len() >= 12 {
             Some(u32::from_be_bytes([buffer[8], buffer[9], buffer[10], buffer[11]]))
@@ -380,7 +380,7 @@ impl Rtcp {
         }
     }
 
-    /// Deserializa un paquete RTCP desde un buffer de bytes
+    /// deserializa un paquete RTCP desde un buffer de bytes
     pub fn desde_bytes(buffer: &[u8]) -> Result<Self, RtcpError> {
         let (version, padding, count, tipo_paquete, length, ssrc_emisor) =
             Self::parsear_header(buffer)?;
@@ -424,22 +424,22 @@ impl Rtcp {
         })
     }
 
-    /// Verifica si es un paquete SR
+    /// verifica si es un paquete SR
     pub fn es_sr(&self) -> bool {
         self.tipo_paquete == 200
     }
 
-    /// Verifica si es un paquete RR
+    /// verifica si es un paquete RR
     pub fn es_rr(&self) -> bool {
         self.tipo_paquete == 201
     }
 
-    /// Verifica si es un paquete BYE
+    /// verifica si es un paquete BYE
     pub fn es_bye(&self) -> bool {
         self.tipo_paquete == 203
     }
 
-    /// Verifica si es un paquete PLI
+    /// verifica si es un paquete PLI
     pub fn es_pli(&self) -> bool {
         self.tipo_paquete == 206 && self.count == 1
     }
@@ -448,8 +448,6 @@ impl Rtcp {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // ========== Tests SR ==========
 
     #[test]
     fn test_rtcp_nuevo_sr_sin_reports() {
@@ -515,8 +513,6 @@ mod tests {
         assert!(rtcp_deserializado.sender_info.is_some());
     }
 
-    // ========== Tests RR ==========
-
     #[test]
     fn test_rtcp_nuevo_rr_sin_reports() {
         let rtcp = Rtcp::nuevo_rr(0x12345678, vec![]);
@@ -574,8 +570,6 @@ mod tests {
         );
     }
 
-    // ========== Tests BYE ==========
-
     #[test]
     fn test_rtcp_nuevo_bye_sin_razon() {
         let rtcp = Rtcp::nuevo_bye(0x12345678, None);
@@ -601,8 +595,6 @@ mod tests {
         assert_eq!(rtcp.razon, razon);
         assert!(rtcp.es_bye());
     }
-
-    // ========== Tests PLI ==========
 
     #[test]
     fn test_rtcp_nuevo_pli() {

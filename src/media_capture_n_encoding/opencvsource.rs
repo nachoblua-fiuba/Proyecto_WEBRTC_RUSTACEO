@@ -9,10 +9,15 @@ use crate::media_capture_n_encoding::framergb8::{CaptureError, FrameRgb8, Genera
 
 #[derive(Debug)]
 pub enum OpencvError {
+    /// error de la libreria OpenCV
     OpenCvError(opencv::Error),
+    /// la camara no se pudo abrir
     CameraNotOpened,
+    /// fallo al leer el frame
     FailedToReadFrame,
+    /// fallo la conversion de formato
     ConversionFailed,
+    /// la matriz no es continua en memoria
     NonContinuousMatrix,
 }
 

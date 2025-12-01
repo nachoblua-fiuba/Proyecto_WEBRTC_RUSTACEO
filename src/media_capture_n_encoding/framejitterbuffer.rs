@@ -9,7 +9,7 @@ pub struct FrameJitterBuffer {
     buffering_start: Option<Instant>,
     initial_delay: Duration,
 
-    // Stats
+    // stats
     total_pushes: u64,
     total_pops: u64,
     total_drops: u64,
@@ -35,21 +35,21 @@ impl FrameJitterBuffer {
     pub fn push(&mut self, frame: FrameRgb8) {
         self.total_pushes += 1;
 
-        // start buffering
+        // iniciar buffering
         if self.buffering_start.is_none() {
             self.buffering_start = Some(Instant::now());
             println!(
-                "[JITTER-BUFFER] Buffering started, waiting {:?}",
+                "[JITTER-BUFFER] buffering iniciado, esperando {:?}",
                 self.initial_delay
             );
         }
 
-        // drop oldest if full
+        // descartar el mas viejo si esta lleno
         if self.buffer.len() >= Self::MAX_BUFFER_CAPACITY {
             self.buffer.pop_front();
             self.total_drops += 1;
             println!(
-                "⚠️ [JITTER-BUFFER] Overflow, dropped oldest (drop #{})",
+                "[JITTER-BUFFER] overflow, descartado el mas viejo (descarte #{})",
                 self.total_drops
             );
         }
@@ -57,9 +57,9 @@ impl FrameJitterBuffer {
         self.buffer.push_back(frame);
     }
 
-    /// pop the next frame if ready
+    /// obtener el proximo frame si esta listo
     pub fn pop(&mut self) -> Option<FrameRgb8> {
-        // in buffering phase?
+        // en fase de buffering?
         if self.buffering {
             if let Some(start) = self.buffering_start {
                 let elapsed = start.elapsed();
@@ -69,7 +69,7 @@ impl FrameJitterBuffer {
                 if have_enough && delay_passed {
                     self.buffering = false;
                     println!(
-                        "[JITTER-BUFFER] Buffering complete: {} frames, {:?} elapsed",
+                        "[JITTER-BUFFER] buffering completo: {} frames, {:?} transcurridos",
                         self.buffer.len(),
                         elapsed
                     );
@@ -81,13 +81,13 @@ impl FrameJitterBuffer {
             }
         }
 
-        // pop  frame
+        // obtener frame
         if let Some(frame) = self.buffer.pop_front() {
             self.total_pops += 1;
 
-            // underrun ?
+            // underrun?
             if self.buffer.is_empty() {
-                println!("[JITTER-BUFFER] ⚠️ Underrun, re-buffering");
+                println!("[JITTER-BUFFER] underrun, re-buffering");
                 self.buffering = true;
                 self.buffering_start = None;
             }
@@ -98,7 +98,7 @@ impl FrameJitterBuffer {
         None
     }
 
-    /// buffer stats: (pushes, pops, drops, current_size)
+    /// stats del buffer: (pushes, pops, drops, tamano_actual)
     pub fn get_stats(&self) -> (u64, u64, u64, usize) {
         (
             self.total_pushes,
@@ -108,7 +108,7 @@ impl FrameJitterBuffer {
         )
     }
 
-    /// current number of frames in buffer
+    /// cantidad actual de frames en el buffer
     pub fn len(&self) -> usize {
         self.buffer.len()
     }

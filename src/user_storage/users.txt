@@ -6,3 +6,5 @@
 6,Lucas,1234
 7,Nachote,1234
 8,Nachito,1234
+9,Diego,1234
+10,Stella,1234

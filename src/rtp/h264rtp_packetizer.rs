@@ -1,6 +1,6 @@
 use super::rtp::RtpHeader;
 
-// Re-export para backwards compatibility
+// re-export para backwards compatibility
 pub use super::rtp::parse_rtp_packet;
 
 /// H.264 RTP Packetizer
@@ -58,7 +58,7 @@ impl H264RtpPacketizer {
                 {
                     pending_aggregation.push(nal_unit);
 
-                    // Checkear si el aggregation buffer se está llenando
+                    // Checkear si el aggregation buffer se esta llenando
                     let total_size: usize = pending_aggregation
                         .iter()
                         .map(|n| n.len() + 2) // +2 para size field
@@ -73,7 +73,7 @@ impl H264RtpPacketizer {
                         ));
                     }
                 } else {
-                    // Flushear cualquier agregación pendiente
+                    // flushear cualquier agregacion pendiente
                     if !pending_aggregation.is_empty() {
                         packets.extend(self.flush_aggregation(
                             &mut pending_aggregation,
@@ -81,7 +81,7 @@ impl H264RtpPacketizer {
                             false,
                         ));
                     }
-                    // single NAL unit
+                    // unidad NAL individual
                     packets.push(self.create_single_nal_packet(
                         nal_unit,
                         timestamp,
@@ -89,7 +89,7 @@ impl H264RtpPacketizer {
                     ));
                 }
             } else {
-                // Necesita fragmentación
+                // necesita fragmentacion
                 if !pending_aggregation.is_empty() {
                     packets.extend(self.flush_aggregation(
                         &mut pending_aggregation,
@@ -144,7 +144,7 @@ impl H264RtpPacketizer {
     ) -> Vec<Vec<u8>> {
         let mut packets = Vec::new();
 
-        // NAL unit header, primer byte
+        // header de unidad NAL, primer byte
         let nal_header = nal_unit[0];
         let nal_type = nal_header & 0x1F;
         let nri = (nal_header >> 5) & 0x03;
@@ -152,10 +152,10 @@ impl H264RtpPacketizer {
         // FU indicator: F(1), NRI(2), Type=28(5)
         let fu_indicator = (nri << 5) | 28;
 
-        // Calcular tamaño del payload
+        // calcular tamano del payload
         let payload_size = self.mtu - 2;
 
-        // fragmentar NAL unit
+        // fragmentar unidad NAL
         let nal_payload = &nal_unit[1..];
         let fragments: Vec<&[u8]> = nal_payload.chunks(payload_size).collect();
 
@@ -202,13 +202,13 @@ impl H264RtpPacketizer {
             return Vec::new();
         }
 
-        // Si solamente contiene un NAL unit, enviarlo como paquete single
+        // si solamente contiene una unidad NAL, enviarla como paquete single
         if pending.len() == 1 {
             let nal = pending.remove(0);
             return vec![self.create_single_nal_packet(nal, timestamp, is_last)];
         }
 
-        // Crear paquete STAP-A
+        // crear paquete STAP-A
         let max_nri = pending
             .iter()
             .map(|n| (n[0] >> 5) & 0x03)
@@ -217,7 +217,7 @@ impl H264RtpPacketizer {
 
         let stap_header = (max_nri << 5) | 24;
 
-        // Tamano total
+        // tamano total
         let payload_size: usize = 1 + pending.iter().map(|n| 2 + n.len()).sum::<usize>();
 
         let header = RtpHeader {
@@ -238,7 +238,7 @@ impl H264RtpPacketizer {
         packet.extend_from_slice(&header_bytes);
         packet.push(stap_header);
 
-        // Agregar a cada NAL unit un prefijo de tamaño de 2 bytes
+        // agregar a cada unidad NAL un prefijo de tamano de 2 bytes
         for nal in pending.iter() {
             let size = nal.len() as u16;
             packet.extend_from_slice(&size.to_be_bytes());
@@ -251,8 +251,8 @@ impl H264RtpPacketizer {
     }
 }
 
-/// Depacketizar un payload RTP de H.264, manejando paquetes de agregacion STAP-A.
-/// Devuelve una lista de unidades NAL extraídas del payload.
+/// depacketizar un payload RTP de H.264, manejando paquetes de agregacion STAP-A.
+/// devuelve una lista de unidades NAL extraidas del payload.
 pub fn depacketize_rtp_payload(payload: &[u8]) -> Vec<Vec<u8>> {
     if payload.is_empty() {
         return Vec::new();
@@ -261,10 +261,10 @@ pub fn depacketize_rtp_payload(payload: &[u8]) -> Vec<Vec<u8>> {
     let nal_type = payload[0] & 0x1F;
 
     match nal_type {
-        // Single NAL unit (types 1-23)
+        // unidad NAL individual (tipos 1-23)
         1..=23 => vec![payload.to_vec()],
 
-        // STAP-A (type 24) - agregar multiple NAL units
+        // STAP-A (tipo 24) - agregar multiples unidades NAL
         24 => {
             let mut nals = Vec::new();
             let mut offset = 1;

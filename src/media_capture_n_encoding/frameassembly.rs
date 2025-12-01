@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use super::encodedframergb8::EncodedFrame;
 use crate::rtp;
 
-/// Config para el RTP frame assembler
+/// configuracion para el RTP frame assembler
 #[derive(Clone)]
 pub struct FrameAssemblerConfig {
     pub max_wait_time: Duration,
@@ -22,7 +22,7 @@ impl Default for FrameAssemblerConfig {
     }
 }
 
-///single RTP packet with metadata
+/// paquete RTP individual con metadata
 #[derive(Clone)]
 struct RtpPacketInfo {
     sequence_number: u16,
@@ -32,7 +32,7 @@ struct RtpPacketInfo {
     received_at: Instant,
 }
 
-/// a frame being assembled
+/// un frame en proceso de ensamblado
 struct FrameInProgress {
     timestamp: u32,
     packets: BTreeMap<u16, RtpPacketInfo>,
@@ -42,7 +42,7 @@ struct FrameInProgress {
     fu_buffer: Option<FuFragmentBuffer>,
 }
 
-/// Buffer for Fragmentation Unit (FU-A) reassembly
+/// buffer para reensamblado de Fragmentation Unit (FU-A)
 struct FuFragmentBuffer {
     data: Vec<u8>,
     first_seq: u16,
@@ -63,7 +63,7 @@ impl FrameInProgress {
 
     fn is_complete(&self) -> bool {
         if let Some(last_seq) = self.last_seq {
-            // Check if we have all packets from first_seq to last_seq
+            // verificar si tenemos todos los paquetes desde first_seq hasta last_seq
             let expected_count = seq_diff(self.first_seq, last_seq) + 1;
             self.packets.len() == expected_count as usize
         } else {
@@ -93,7 +93,7 @@ impl FrameInProgress {
     }
 }
 
-/// frame assembler structure
+/// estructura del ensamblador de frames
 pub struct RtpFrameAssembler {
     config: FrameAssemblerConfig,
     frames: VecDeque<FrameInProgress>,
@@ -125,8 +125,8 @@ impl RtpFrameAssembler {
         Self::new(FrameAssemblerConfig::default())
     }
 
-    /// Add an RTP packet to the assembler
-    /// Some(EncodedFrame) if a frame was completed
+    /// agregar un paquete RTP al ensamblador
+    /// Some(EncodedFrame) si se completo un frame
     pub fn add_packet(&mut self, rtp_packet: &[u8]) -> Option<(EncodedFrame, u32)> {
         self.stats.packets_received += 1;
 
@@ -143,7 +143,7 @@ impl RtpFrameAssembler {
         if self.is_packet_too_late(&packet_info) {
             self.stats.packets_too_late += 1;
             println!(
-                "[ASSEMBLER] Packet seq={} is too late, discarding",
+                "[ASSEMBLER] paquete seq={} llego muy tarde, descartando",
                 packet_info.sequence_number
             );
             return None;
@@ -155,33 +155,33 @@ impl RtpFrameAssembler {
             }
         }
 
-        // Find or create the frame for this timestamp
+        // encontrar o crear el frame para este timestamp
         let frame_idx =
             self.find_or_create_frame(packet_info.timestamp, packet_info.sequence_number);
 
-        // Add packet to the frame
+        // agregar paquete al frame
         let frame = &mut self.frames[frame_idx];
         frame
             .packets
             .insert(packet_info.sequence_number, packet_info.clone());
 
-        // Update last_seq if this is a marker packet
+        // actualizar last_seq si este es un paquete con bit marker
         if packet_info.marker {
             frame.last_seq = Some(packet_info.sequence_number);
         }
 
         self.last_processed_seq = Some(packet_info.sequence_number);
 
-        // Clean up old frames
+        // limpiar frames viejos
         self.cleanup_old_frames();
 
-        // Check if any frames are ready
+        // verificar si hay frames listos
         self.try_extract_completed_frame()
     }
 
-    /// Check if a packet arrived too late to be useful
+    /// verificar si un paquete llego demasiado tarde como para ser util
     fn is_packet_too_late(&self, packet: &RtpPacketInfo) -> bool {
-        // If we already have a complete frame with a later timestamp, this packet is too late
+        // si ya tenemos un frame completo con un timestamp posterior, este paquete llego tarde
         for frame in &self.frames {
             if frame.timestamp < packet.timestamp && frame.is_complete() {
                 return true;
@@ -190,21 +190,21 @@ impl RtpFrameAssembler {
         false
     }
 
-    /// Find existing frame or create new one
+    /// encontrar frame existente o crear uno nuevo
     fn find_or_create_frame(&mut self, timestamp: u32, seq: u16) -> usize {
-        // Try to find existing frame with this timestamp
+        // intentar encontrar frame existente con este timestamp
         for (idx, frame) in self.frames.iter().enumerate() {
             if frame.timestamp == timestamp {
                 return idx;
             }
         }
 
-        // Create new frame
+        // crear nuevo frame
         if self.frames.len() >= self.config.max_frames_buffered {
-            // Remove oldest incomplete frame
+            // remover el frame incompleto mas viejo
             if let Some(pos) = self.frames.iter().position(|f| !f.is_complete()) {
                 println!(
-                    "[ASSEMBLER] Buffer full, removing incomplete frame at timestamp {}",
+                    "[ASSEMBLER] buffer lleno, removiendo frame incompleto en timestamp {}",
                     self.frames[pos].timestamp
                 );
                 self.frames.remove(pos);
@@ -216,12 +216,12 @@ impl RtpFrameAssembler {
         self.frames.len() - 1
     }
 
-    /// Clean up expired or problematic frames
+    /// limpiar frames expirados o problematicos
     fn cleanup_old_frames(&mut self) {
         self.frames.retain(|frame| {
             if frame.is_expired(self.config.max_wait_time) {
                 println!(
-                    "[ASSEMBLER] Frame timeout (ts={}, waited {:?})",
+                    "[ASSEMBLER] frame timeout (ts={}, espera {:?})",
                     frame.timestamp,
                     frame.started_at.elapsed()
                 );
@@ -231,7 +231,7 @@ impl RtpFrameAssembler {
 
             if frame.has_significant_gaps(self.config.max_seq_gap) {
                 println!(
-                    "[ASSEMBLER] Frame has significant gaps (ts={}), discarding",
+                    "[ASSEMBLER] frame tiene gaps significativos (ts={}), descartando",
                     frame.timestamp
                 );
                 self.stats.frames_discarded_gaps += 1;
@@ -242,16 +242,16 @@ impl RtpFrameAssembler {
         });
     }
 
-    /// Try to extract a completed frame
+    /// intentar extraer un frame completado
     fn try_extract_completed_frame(&mut self) -> Option<(EncodedFrame, u32)> {
-        // Look for the oldest complete frame
+        // buscar el frame completo mas viejo
         let complete_idx = self.frames.iter().position(|f| f.is_complete())?;
 
         let frame = self.frames.remove(complete_idx)?;
         self.stats.frames_completed += 1;
 
         println!(
-            "[ASSEMBLER] ✓ Assembled complete frame (ts={}, {} packets, {:?} latency)",
+            "[ASSEMBLER] frame completo ensamblado (ts={}, {} paquetes, {:?} latencia)",
             frame.timestamp,
             frame.packets.len(),
             frame.started_at.elapsed()
@@ -262,27 +262,27 @@ impl RtpFrameAssembler {
         Some((self.assemble_frame(frame), copy_timestamp))
     }
 
-    /// Assemble the final frame from packets
+    /// ensamblar el frame final a partir de los paquetes
     fn assemble_frame(&self, frame: FrameInProgress) -> EncodedFrame {
         let mut frame_nals: Vec<Vec<u8>> = Vec::new();
         let mut fu_buffer: Vec<u8> = Vec::new();
 
-        // Process packets in sequence order
+        // procesar paquetes en orden de secuencia
         for (_seq, packet) in frame.packets {
             let nal_type = packet.payload[0] & 0x1F;
 
             match nal_type {
                 1..=23 => {
-                    // Single NAL unit
+                    // unidad NAL individual
                     frame_nals.push(packet.payload);
                 }
                 24 => {
-                    // STAP-A (aggregation)
+                    // STAP-A (agregacion)
                     let nals = rtp::h264rtp_packetizer::depacketize_rtp_payload(&packet.payload);
                     frame_nals.extend(nals);
                 }
                 28 => {
-                    // FU-A (fragmentation)
+                    // FU-A (fragmentacion)
                     let fu_header = packet.payload[1];
                     let start = (fu_header & 0x80) != 0;
                     let end = (fu_header & 0x40) != 0;
@@ -305,12 +305,12 @@ impl RtpFrameAssembler {
                     }
                 }
                 _ => {
-                    eprintln!("[ASSEMBLER] Unknown NAL type: {}", nal_type);
+                    eprintln!("[ASSEMBLER] tipo NAL desconocido: {}", nal_type);
                 }
             }
         }
 
-        // Combine all NALs with start codes
+        // combinar todos los NALs con start codes
         let mut frame_data = Vec::new();
         for nal in &frame_nals {
             frame_data.extend_from_slice(&[0x00, 0x00, 0x01]);
@@ -332,7 +332,7 @@ impl RtpFrameAssembler {
     }
 }
 
-// Helper functions for sequence number arithmetic
+// funciones auxiliares para aritmetica de numeros de secuencia
 fn seq_diff(seq1: u16, seq2: u16) -> u16 {
     seq2.wrapping_sub(seq1)
 }

@@ -1,23 +1,23 @@
-/// RTP header size in bytes
+/// tamano del header RTP en bytes
 pub const RTP_HEADER_SIZE: usize = 12;
 
 #[derive(Debug, Clone)]
 pub struct RtpHeader {
-    /// RTP version (always 2)
+    /// version RTP (siempre 2)
     pub version: u8,
-    /// Padding flag
+    /// flag de padding
     pub padding: bool,
-    /// Extension flag
+    /// flag de extension
     pub extension: bool,
-    /// Marker bit (frame boundary for video)
+    /// bit marcador (limite de frame para video)
     pub marker: bool,
-    /// Payload type
+    /// tipo de payload
     pub payload_type: u8,
-    /// Sequence number (wraps around)
+    /// numero de secuencia (hace wrap around)
     pub sequence_number: u16,
-    /// Timestamp
+    /// timestamp
     pub timestamp: u32,
-    /// Synchronization source identifier
+    /// identificador de fuente de sincronizacion
     pub ssrc: u32,
 }
 
@@ -44,26 +44,26 @@ impl RtpHeader {
     pub fn to_bytes(&self) -> [u8; RTP_HEADER_SIZE] {
         let mut header = [0u8; RTP_HEADER_SIZE];
 
-        // Byte 0: V(2), P(1), X(1), CC(4)
+        // byte 0: V(2), P(1), X(1), CC(4)
         header[0] =
             (self.version << 6) | ((self.padding as u8) << 5) | ((self.extension as u8) << 4);
 
-        // Byte 1: M(1), PT(7)
+        // byte 1: M(1), PT(7)
         header[1] = ((self.marker as u8) << 7) | (self.payload_type & 0x7F);
 
-        // Bytes 2-3: sequence number
+        // bytes 2-3: numero de secuencia
         header[2..4].copy_from_slice(&self.sequence_number.to_be_bytes());
 
-        // Bytes 4-7: Timestamp
+        // bytes 4-7: timestamp
         header[4..8].copy_from_slice(&self.timestamp.to_be_bytes());
 
-        // Bytes 8-11: SSRC
+        // bytes 8-11: SSRC
         header[8..12].copy_from_slice(&self.ssrc.to_be_bytes());
 
         header
     }
 
-    /// Parseo un RTP header a partir de bytes
+    /// parseo un header RTP a partir de bytes
     pub fn from_bytes(data: &[u8]) -> Option<Self> {
         if data.len() < RTP_HEADER_SIZE {
             return None;
@@ -89,21 +89,21 @@ impl RtpHeader {
 
 #[derive(Debug, Clone)]
 pub struct RtpPacketInfo {
-    /// Sequence number
+    /// numero de secuencia
     pub sequence_number: u16,
-    /// Timestamp
+    /// timestamp
     pub timestamp: u32,
-    /// Marker bit
+    /// bit marcador
     pub marker: bool,
-    /// Payload type
+    /// tipo de payload
     pub payload_type: u8,
     /// SSRC
     pub ssrc: u32,
-    /// Payload data (sin RTP header)
+    /// datos del payload (sin header RTP)
     pub payload: Vec<u8>,
 }
 
-/// Parsea un paquete RTP completo (header + payload)
+/// parsea un paquete RTP completo (header + payload)
 pub fn parse_rtp_packet(data: &[u8]) -> Option<RtpPacketInfo> {
     if data.len() < RTP_HEADER_SIZE {
         return None;

@@ -117,7 +117,7 @@ pub fn accept_call(peer: &mut Peer, caller_id: u64, users: Vec<UserInfo>) -> Res
     let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
     let caller = users.iter().find(|u| u.id == caller_id);
     match caller {
-        Some(caller) if (caller.status == "connected" || caller.status == "busy" ) => {
+        Some(caller) if (caller.status == "connected" || caller.status == "busy") => {
             let transports = peer.join_videocall(caller_id).map_err(|e| {
                 logger.error(&format!("Error uniéndose a llamada: {:?}", e));
                 format!("Error joining call: {:?}", e)
@@ -149,7 +149,7 @@ pub fn reject_call(peer: &mut Peer, caller_id: u64, users: Vec<UserInfo>) -> Res
     let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
     let caller = users.iter().find(|u| u.id == caller_id);
     match caller {
-        Some(caller) if caller.status == "busy" => {
+        Some(caller) if (caller.status == "connected" || caller.status == "busy") => {
             println!("{:?}", caller.status);
             let _ = peer.reject_call(caller_id);
             logger.info(&format!("[Logic] Llamada de ID={} rechazada", caller_id));

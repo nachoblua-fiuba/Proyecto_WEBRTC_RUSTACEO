@@ -1,76 +1,326 @@
-use std::fs::OpenOptions;
+//! logger asincrono que usa un thread dedicado y canales para escritura no bloqueante.
+//!
+//! el logger principal (LoggerBackend) corre en su propio thread y recibe mensajes
+//! a traves de un canal mpsc. los clientes usan Logger que es un handle liviano
+//! y clonable que solo envia mensajes al backend.
+
+use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
 use std::io::Write;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::{self, JoinHandle};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[derive(Clone)]
-pub struct SimpleLogger {
-    component: String,
-    log_file: String, // Nuevo campo para el archivo de log
+// ========== nivel de log ==========
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LogLevel {
+    Debug = 0,
+    Info = 1,
+    Warn = 2,
+    Error = 3,
 }
 
-impl SimpleLogger {
-    // Constructor que acepta componente y archivo
-    pub fn new(component: &str, log_file: &str) -> Self {
-        // Crear directorio de logs si no existe
+impl LogLevel {
+    fn as_str(&self) -> &'static str {
+        match self {
+            LogLevel::Debug => "DEBUG",
+            LogLevel::Info => "INFO",
+            LogLevel::Warn => "WARN",
+            LogLevel::Error => "ERROR",
+        }
+    }
+}
+
+// ========== mensaje interno ==========
+
+struct LogMessage {
+    level: LogLevel,
+    component: String,
+    message: String,
+    file_name: String,
+    timestamp_ms: u128,
+}
+
+enum BackendCommand {
+    Log(LogMessage),
+    Flush,
+    Shutdown,
+}
+
+// ========== backend del logger (corre en su propio thread) ==========
+
+struct LoggerBackend {
+    files: HashMap<String, File>,
+    min_level: LogLevel,
+}
+
+impl LoggerBackend {
+    fn new(min_level: LogLevel) -> Self {
+        // crear directorio de logs si no existe
         let _ = std::fs::create_dir_all("logs");
         Self {
-            component: component.to_string(),
-            log_file: log_file.to_string(),
+            files: HashMap::new(),
+            min_level,
         }
     }
 
-    // Constructor por defecto que usa "app.log" (para compatibilidad)
-    pub fn new_default(component: &str) -> Self {
-        Self::new(component, "app.log")
+    fn get_or_create_file(&mut self, file_name: &str) -> Option<&mut File> {
+        if !self.files.contains_key(file_name) {
+            let path = format!("logs/{}", file_name);
+            match OpenOptions::new().create(true).append(true).open(&path) {
+                Ok(file) => {
+                    self.files.insert(file_name.to_string(), file);
+                }
+                Err(_) => return None,
+            }
+        }
+        self.files.get_mut(file_name)
     }
 
-    fn write_log(&self, level: &str, message: &str) {
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis();
+    fn handle_message(&mut self, msg: LogMessage) {
+        // filtrar por nivel minimo
+        if msg.level < self.min_level {
+            return;
+        }
 
         let log_line = format!(
             "{} [{}] [{}] {}\n",
-            timestamp, level, self.component, message
+            msg.timestamp_ms,
+            msg.level.as_str(),
+            msg.component,
+            msg.message
         );
 
-        // Usar el archivo específico en lugar de "app.log"
-        let log_path = format!("logs/{}", self.log_file);
-        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&log_path) {
+        if let Some(file) = self.get_or_create_file(&msg.file_name) {
             let _ = file.write_all(log_line.as_bytes());
         }
     }
 
-    // Métodos simples de uso
-    pub fn info(&self, message: &str) {
-        self.write_log("INFO", message);
+    fn flush_all(&mut self) {
+        for file in self.files.values_mut() {
+            let _ = file.flush();
+        }
     }
 
-    pub fn error(&self, message: &str) {
-        self.write_log("ERROR", message);
+    /// loop principal del backend
+    fn run(mut self, rx: mpsc::Receiver<BackendCommand>) {
+        loop {
+            match rx.recv() {
+                Ok(BackendCommand::Log(msg)) => self.handle_message(msg),
+                Ok(BackendCommand::Flush) => self.flush_all(),
+                Ok(BackendCommand::Shutdown) => {
+                    self.flush_all();
+                    break;
+                }
+                Err(_) => {
+                    // canal cerrado, salir
+                    self.flush_all();
+                    break;
+                }
+            }
+        }
+    }
+}
+
+// ========== handle global del logger ==========
+
+struct LoggerHandle {
+    sender: Sender<BackendCommand>,
+    _thread: JoinHandle<()>,
+}
+
+static LOGGER_HANDLE: OnceLock<Arc<Mutex<Option<LoggerHandle>>>> = OnceLock::new();
+
+fn get_global_handle() -> &'static Arc<Mutex<Option<LoggerHandle>>> {
+    LOGGER_HANDLE.get_or_init(|| Arc::new(Mutex::new(None)))
+}
+
+/// inicializa el logger global. debe llamarse una vez al inicio del programa.
+/// si ya esta inicializado, no hace nada.
+pub fn init_logger(min_level: LogLevel) {
+    let handle = get_global_handle();
+    let mut guard = handle.lock().unwrap();
+
+    if guard.is_some() {
+        return; // ya inicializado
     }
 
-    pub fn warn(&self, message: &str) {
-        self.write_log("WARN", message);
+    let (tx, rx) = mpsc::channel();
+    let backend = LoggerBackend::new(min_level);
+
+    let thread = thread::Builder::new()
+        .name("logger".to_string())
+        .spawn(move || {
+            backend.run(rx);
+        })
+        .expect("fallo al crear thread del logger");
+
+    *guard = Some(LoggerHandle {
+        sender: tx,
+        _thread: thread,
+    });
+}
+
+/// inicializa el logger con nivel Info por defecto
+pub fn init_logger_default() {
+    init_logger(LogLevel::Info);
+}
+
+/// apaga el logger y espera a que termine de escribir
+pub fn shutdown_logger() {
+    let handle = get_global_handle();
+    let mut guard = handle.lock().unwrap();
+
+    if let Some(h) = guard.take() {
+        let _ = h.sender.send(BackendCommand::Shutdown);
+        let _ = h._thread.join();
+    }
+}
+
+/// fuerza flush de todos los archivos de log
+pub fn flush_logger() {
+    let handle = get_global_handle();
+    if let Ok(guard) = handle.lock() {
+        if let Some(h) = guard.as_ref() {
+            let _ = h.sender.send(BackendCommand::Flush);
+        }
+    }
+}
+
+fn get_sender() -> Option<Sender<BackendCommand>> {
+    let handle = get_global_handle();
+    let guard = handle.lock().ok()?;
+    guard.as_ref().map(|h| h.sender.clone())
+}
+
+// ========== logger (handle para usar en el codigo) ==========
+
+/// logger asincrono que envia mensajes al backend a traves de un canal.
+/// es clonable y muy liviano (solo contiene strings y un sender).
+#[derive(Clone)]
+pub struct Logger {
+    component: String,
+    log_file: String,
+    sender: Option<Sender<BackendCommand>>,
+}
+
+impl Logger {
+    /// crea un nuevo logger para el componente y archivo especificados
+    pub fn new(component: &str, log_file: &str) -> Self {
+        Self {
+            component: component.to_string(),
+            log_file: log_file.to_string(),
+            sender: get_sender(),
+        }
+    }
+
+    /// crea un logger con archivo por defecto "app.log"
+    pub fn new_default(component: &str) -> Self {
+        Self::new(component, "app.log")
+    }
+
+    /// crea un logger hijo con el mismo archivo
+    pub fn create_child(&self, child_component: &str) -> Self {
+        Self {
+            component: child_component.to_string(),
+            log_file: self.log_file.clone(),
+            sender: self.sender.clone(),
+        }
+    }
+
+    fn send_log(&self, level: LogLevel, message: &str) {
+        let sender = match &self.sender {
+            Some(s) => s,
+            None => return, // logger no inicializado, ignorar
+        };
+
+        let timestamp_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+
+        let msg = LogMessage {
+            level,
+            component: self.component.clone(),
+            message: message.to_string(),
+            file_name: self.log_file.clone(),
+            timestamp_ms,
+        };
+
+        // enviar sin bloquear - si el canal esta lleno, perdemos el mensaje
+        let _ = sender.send(BackendCommand::Log(msg));
     }
 
     pub fn debug(&self, message: &str) {
-        self.write_log("DEBUG", message);
+        self.send_log(LogLevel::Debug, message);
     }
 
-    // Método para crear un logger hijo con el mismo archivo
-    pub fn create_child(&self, child_component: &str) -> Self {
-        Self::new(child_component, &self.log_file)
+    pub fn info(&self, message: &str) {
+        self.send_log(LogLevel::Info, message);
     }
 
+    pub fn warn(&self, message: &str) {
+        self.send_log(LogLevel::Warn, message);
+    }
+
+    pub fn error(&self, message: &str) {
+        self.send_log(LogLevel::Error, message);
+    }
+
+    /// limpia el directorio de logs
     pub fn clean_logs() -> std::io::Result<()> {
         let log_dir = "logs";
         if std::fs::metadata(log_dir).is_ok() {
             std::fs::remove_dir_all(log_dir)?;
         }
-        // Crear directorio vacío
         std::fs::create_dir_all(log_dir)?;
         Ok(())
+    }
+}
+
+// ========== alias para compatibilidad ==========
+
+/// alias para compatibilidad con codigo existente
+pub type SimpleLogger = Logger;
+
+// ========== tests ==========
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn test_logger_basic() {
+        init_logger(LogLevel::Debug);
+
+        let logger = Logger::new("test", "test.log");
+        logger.info("mensaje de prueba");
+        logger.debug("mensaje debug");
+        logger.warn("mensaje warning");
+        logger.error("mensaje error");
+
+        // dar tiempo al thread para escribir
+        thread::sleep(Duration::from_millis(100));
+        flush_logger();
+
+        // verificar que el archivo existe
+        assert!(std::fs::metadata("logs/test.log").is_ok());
+    }
+
+    #[test]
+    fn test_logger_child() {
+        init_logger_default();
+
+        let parent = Logger::new("parent", "child_test.log");
+        let child = parent.create_child("parent::child");
+
+        parent.info("mensaje del padre");
+        child.info("mensaje del hijo");
+
+        thread::sleep(Duration::from_millis(100));
+        flush_logger();
     }
 }

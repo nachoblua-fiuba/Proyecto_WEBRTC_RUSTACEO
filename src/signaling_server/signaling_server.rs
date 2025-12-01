@@ -1,5 +1,6 @@
 use crate::config::init::init_config;
 use crate::logger::logger::SimpleLogger;
+use crate::logger::{init_logger_default, shutdown_logger};
 use crate::signaling_server::connecting::accept_loop;
 use crate::signaling_server::errors::ServerError;
 use crate::signaling_server::server_state::ServerState;
@@ -8,6 +9,9 @@ use crate::user_storage::file;
 use std::sync::{Arc, RwLock};
 
 pub fn main() {
+    // inicializar logger asincrono
+    init_logger_default();
+    
     let _ = SimpleLogger::clean_logs();
     let logger = SimpleLogger::new("SIGNALING_SERVER", "server.log");
     logger.info("Iniciando Servidor de Signaling...");
@@ -26,10 +30,12 @@ pub fn main() {
 
     if let Err(e) = run() {
         logger.error(&format!("Error fatal en servidor: {}", e));
+        shutdown_logger();
         std::process::exit(1);
     }
 
     logger.info("Servidor finalizado correctamente");
+    shutdown_logger();
 }
 
 pub fn run() -> Result<(), ServerError> {

@@ -90,7 +90,6 @@ impl Default for ChatApp {
 impl eframe::App for ChatApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         update_logic::handle_call_timeout(self);
-        update_logic::handle_call_timeout(self);
         update_logic::setup_call(self);
         update_logic::receive_call(self);
         update_logic::handle_frame_update(self, ctx);

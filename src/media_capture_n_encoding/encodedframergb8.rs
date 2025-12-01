@@ -1,3 +1,4 @@
+use crate::logger::logger::Logger;
 use crate::media_capture_n_encoding::framergb8::FrameRgb8;
 
 pub struct EncodedFrame {
@@ -52,7 +53,8 @@ impl H264Encoder {
 
     pub fn force_intra_frame(&mut self) {
         self.encoder.force_intra_frame();
-        println!("el encoder fue forzado a producir un nuevo keyframe");
+        let logger = Logger::new("H264Encoder", "media_call.log");
+        logger.info("el encoder fue forzado a producir un nuevo keyframe");
     }
 }
 

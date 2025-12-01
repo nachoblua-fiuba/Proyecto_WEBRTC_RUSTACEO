@@ -3,6 +3,7 @@ use super::framergb8::{FrameRgb8, GenerateFrameRgb8};
 use super::{decodedframeiterator, opencvsource};
 
 use crate::ice_stun::IceTransport;
+use crate::logger::logger::Logger;
 use crate::media_capture_n_encoding::frameassembly::{FrameAssemblerConfig, RtpFrameAssembler};
 use crate::media_capture_n_encoding::framejitterbuffer::FrameJitterBuffer;
 use crate::rtp::h264rtp_packetizer::H264RtpPacketizer;
@@ -72,7 +73,8 @@ impl BidirectionalMediaPipeline {
             ));
         }
 
-        println!("[SRTP-INIT-BIDIR] inicializando SRTP/SRTCP desde DTLS keying material");
+        let logger = Logger::new("SRTP-INIT-BIDIR", "media_call.log");
+        logger.info("inicializando SRTP/SRTCP desde DTLS keying material");
 
         let (send_key, send_salt, recv_key, recv_salt) =
             Self::extract_srtp_keys(dtls_keying_material, i_am_client)?;
@@ -82,7 +84,7 @@ impl BidirectionalMediaPipeline {
         self.srtcp_send = Some(SrtcpContext::new(send_key, send_salt, self.local_ssrc));
         self.srtcp_recv = Some(SrtcpContext::new(recv_key, recv_salt, self.remote_ssrc));
 
-        println!("[SRTP-INIT-BIDIR] SRTP/SRTCP inicializado con exito");
+        logger.info("SRTP/SRTCP inicializado con exito");
         Ok(())
     }
 
@@ -102,7 +104,7 @@ impl BidirectionalMediaPipeline {
             .map_err(|_| MediaError::CryptoError("fallo al extraer client salt".to_string()))?;
         let server_salt: [u8; 14] = keying_material[46..60]
             .try_into()
-            .map_err(|_| MediaError::CryptoError("fallo al extraer server salt".to_string()))?;;
+            .map_err(|_| MediaError::CryptoError("fallo al extraer server salt".to_string()))?;
 
         if i_am_client {
             Ok((client_key, client_salt, server_key, server_salt))
@@ -114,7 +116,8 @@ impl BidirectionalMediaPipeline {
     pub fn shutdown(&self) {
         if let Ok(mut lock) = self.shutdown_lock.write() {
             *lock = true;
-            println!("[SHUTDOWN-BIDIR] shutdown lock activado para todas las threads");
+            let logger = Logger::new("SHUTDOWN-BIDIR", "media_call.log");
+            logger.info("shutdown lock activado para todas las threads");
         }
     }
 
@@ -416,7 +419,8 @@ impl BidirectionalMediaPipeline {
 
         loop {
             if Self::check_shutdown(&shutdown_lock) {
-                println!("[BIDIR-CAPTURE] Shutdown");
+                let logger = Logger::new("BIDIR-CAPTURE", "media_call.log");
+                logger.info("Shutdown");
                 break Ok(());
             }
 
@@ -445,14 +449,15 @@ impl BidirectionalMediaPipeline {
             .map_err(|_| MediaError::EncodingError("no se pudo crear el encoder".to_string()))?;
 
         loop {
+            let logger = Logger::new("BIDIR-ENCODING", "media_call.log");
             if Self::check_shutdown(&shutdown_lock) {
-                println!("[BIDIR-ENCODING] Shutdown");
+                logger.info("Shutdown");
                 break Ok(());
             }
 
             // PLI requests
             if pli_receiver.try_recv().is_ok() {
-                println!("[BIDIR-ENCODING] PLI recibido, forzando keyframe");
+                logger.info("PLI recibido, forzando keyframe");
                 encoder.force_intra_frame();
             }
 
@@ -498,9 +503,10 @@ impl BidirectionalMediaPipeline {
         let mut timestamp: u32 = 0;
         const TIMESTAMP_INCREMENTO: u32 = 3000;
 
+        let logger = Logger::new("BIDIR-SENDING", "media_call.log");
         loop {
             if Self::check_shutdown(&shutdown_lock) {
-                println!("[BIDIR-SENDING] Shutdown");
+                logger.info("Shutdown");
                 break Ok(());
             }
 
@@ -548,7 +554,8 @@ impl BidirectionalMediaPipeline {
                     }
                 }
                 Err(e) => {
-                    eprintln!("[BIDIR-SENDING] fallo al proteger paquete: {:?}", e);
+                    let logger = Logger::new("BIDIR-SENDING", "media_call.log");
+                    logger.error(&format!("fallo al proteger paquete: {:?}", e));
                 }
             }
         }
@@ -574,8 +581,9 @@ impl BidirectionalMediaPipeline {
             .ok();
 
         loop {
+            let logger = Logger::new("BIDIR-RECEIVING", "media_call.log");
             if Self::check_shutdown(&shutdown_lock) {
-                println!("[BIDIR-RECEIVING] shutdown");
+                logger.info("shutdown");
                 break Ok(());
             }
 
@@ -600,7 +608,7 @@ impl BidirectionalMediaPipeline {
                 Err(ref e)
                     if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut =>
                 {
-                    println!("[BIDIR-RECEIVING] socket WouldBlock o TimedOut");
+                    logger.info("socket WouldBlock o TimedOut");
                     Self::trigger_shutdown(&shutdown_lock);
                     break Ok(());
                 }
@@ -643,10 +651,11 @@ impl BidirectionalMediaPipeline {
             .map_err(|_| MediaError::DecodingError("no se pudo crear el decoder".to_string()))?;
 
         let mut error_count = 0;
+        let logger = Logger::new("BIDIR-DECODING", "media_call.log");
 
         loop {
             if Self::check_shutdown(&shutdown_lock) {
-                println!("[BIDIR-DECODING] Shutdown");
+                logger.info("Shutdown");
                 break Ok(());
             }
 
@@ -658,7 +667,7 @@ impl BidirectionalMediaPipeline {
                 Ok(Some(frame)) => {
                     error_count = 0;
                     if sender.try_send(frame).is_err() {
-                        println!("[BIDIR-DECODING] canal a jitter buffer lleno, descartando frame");
+                        logger.info("canal a jitter buffer lleno, descartando frame");
                     }
                 }
                 Ok(None) => {
@@ -687,10 +696,11 @@ impl BidirectionalMediaPipeline {
         let mut buffer = FrameJitterBuffer::new(Duration::from_millis(initial_buffer_delay_ms));
 
         let mut next_display_time = Instant::now();
+        let logger = Logger::new("BIDIR-JITTER-DISPLAY", "media_call.log");
 
         loop {
             if Self::check_shutdown(&shutdown_lock) {
-                println!("[BIDIR-JITTER-DISPLAY] Shutdown");
+                logger.info("Shutdown");
                 break Ok(());
             }
 
@@ -733,7 +743,8 @@ impl BidirectionalMediaPipeline {
         pli_tx: Sender<()>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
-        println!("[BIDIR-RTCP] handler RTCP iniciado para SR/RR bidireccional");
+        let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+        logger.info("handler RTCP iniciado para SR/RR bidireccional");
 
         recv_socket
             .set_read_timeout(Some(Duration::from_millis(100)))
@@ -748,7 +759,7 @@ impl BidirectionalMediaPipeline {
 
         loop {
             if Self::check_shutdown(&shutdown_lock) {
-                println!("[BIDIR-RTCP] shutdown, enviando BYE");
+                logger.info("shutdown, enviando BYE");
                 Self::send_bye(&send_socket, remote_rtcp_addr, local_ssrc, &mut srtcp_send);
                 break Ok(());
             }
@@ -825,7 +836,8 @@ impl BidirectionalMediaPipeline {
         let pli = Rtcp::nuevo_pli(local_ssrc, remote_ssrc);
         if let Ok(srtcp_bytes) = srtcp_send.protect(&pli.a_bytes()) {
             if socket.send_to(&srtcp_bytes, remote_addr).is_ok() {
-                println!("[BIDIR-RTCP] PLI enviado a {:08X}", remote_ssrc);
+                let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+                logger.info(&format!("PLI enviado a {:08X}", remote_ssrc));
             }
         }
     }
@@ -844,14 +856,15 @@ impl BidirectionalMediaPipeline {
             if let Ok(srtcp_bytes) = srtcp_send.protect(&sr.a_bytes()) {
                 if socket.send_to(&srtcp_bytes, remote_addr).is_ok() {
                     if let Some(ref si) = sr.sender_info {
-                        println!(
-                            "[BIDIR-RTCP] SR enviado: {} paquetes enviados, {} octetos | RR: recibidos={}, perdidos={}, jitter={}",
+                        let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+                        logger.info(&format!(
+                            "SR enviado: {} paquetes enviados, {} octetos | RR: recibidos={}, perdidos={}, jitter={}",
                             si.packet_count,
                             si.octet_count,
                             tracker.receiver_stats.packets_received,
                             tracker.receiver_stats.cumulative_lost(),
                             tracker.receiver_stats.jitter as u32
-                        );
+                        ));
                     }
                 }
             }
@@ -875,7 +888,8 @@ impl BidirectionalMediaPipeline {
     fn log_stats_report(stats_tracker: &Arc<Mutex<RtcpStatsTracker>>) {
         if let Ok(tracker) = stats_tracker.lock() {
             let stats = tracker.snapshot_and_report();
-            println!("[BIDIR-RTCP] reporte de estadisticas:\n{}", stats);
+            let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+            logger.info(&format!("reporte de estadisticas:\n{}", stats));
         }
     }
 
@@ -908,7 +922,8 @@ impl BidirectionalMediaPipeline {
                         )
                     }
                     Err(e) => {
-                        eprintln!("[BIDIR-RTCP] fallo al parsear RTCP: {}", e);
+                        let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+                        logger.error(&format!("fallo al parsear RTCP: {}", e));
                         false
                     }
                 }
@@ -917,7 +932,8 @@ impl BidirectionalMediaPipeline {
                 false
             }
             Err(e) => {
-                eprintln!("[BIDIR-RTCP] error de socket: {}", e);
+                let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+                logger.error(&format!("error de socket: {}", e));
                 false
             }
         }
@@ -932,25 +948,26 @@ impl BidirectionalMediaPipeline {
         local_ssrc: u32,
         shutdown_lock: &Arc<RwLock<bool>>,
     ) -> bool {
+        let logger = Logger::new("BIDIR-RTCP", "media_call.log");
         if rtcp.es_sr() {
-            println!("[BIDIR-RTCP] SR recibido de {}", src_addr);
+            logger.info(&format!("SR recibido de {}", src_addr));
             if let Ok(mut tracker) = stats_tracker.lock() {
                 tracker.process_incoming_sr(rtcp);
             }
         } else if rtcp.es_rr() {
-            println!("[BIDIR-RTCP] RR recibido de {}", src_addr);
+            logger.info(&format!("RR recibido de {}", src_addr));
             if let Ok(mut tracker) = stats_tracker.lock() {
                 tracker.process_incoming_rr(rtcp);
             }
         } else if rtcp.es_pli() {
             if let Some(ssrc_media) = rtcp.ssrc_media {
                 if ssrc_media == local_ssrc {
-                    println!("[BIDIR-RTCP] PLI recibido para nuestro stream");
+                    logger.info("PLI recibido para nuestro stream");
                     let _ = pli_tx.send(());
                 }
             }
         } else if rtcp.es_bye() {
-            println!("[BIDIR-RTCP] BYE recibido de {}", src_addr);
+            logger.info(&format!("BYE recibido de {}", src_addr));
             Self::trigger_shutdown(shutdown_lock);
             return true;
         }

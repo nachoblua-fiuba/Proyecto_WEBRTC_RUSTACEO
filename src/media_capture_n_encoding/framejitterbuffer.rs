@@ -1,3 +1,4 @@
+use crate::logger::logger::Logger;
 use crate::media_capture_n_encoding::framergb8::FrameRgb8;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -19,7 +20,8 @@ impl FrameJitterBuffer {
     const MAX_BUFFER_CAPACITY: usize = 10;
 
     pub fn new(initial_delay: Duration) -> Self {
-        println!("[JITTER-BUFFER] Init: initial_delay={:?}", initial_delay);
+        let logger = Logger::new("JITTER-BUFFER", "media_call.log");
+        logger.info(&format!("Init: initial_delay={:?}", initial_delay));
         Self {
             buffer: VecDeque::with_capacity(Self::MAX_BUFFER_CAPACITY),
             min_frames: 2,
@@ -34,24 +36,25 @@ impl FrameJitterBuffer {
 
     pub fn push(&mut self, frame: FrameRgb8) {
         self.total_pushes += 1;
+        let logger = Logger::new("JITTER-BUFFER", "media_call.log");
 
         // iniciar buffering
         if self.buffering_start.is_none() {
             self.buffering_start = Some(Instant::now());
-            println!(
-                "[JITTER-BUFFER] buffering iniciado, esperando {:?}",
+            logger.info(&format!(
+                "buffering iniciado, esperando {:?}",
                 self.initial_delay
-            );
+            ));
         }
 
         // descartar el mas viejo si esta lleno
         if self.buffer.len() >= Self::MAX_BUFFER_CAPACITY {
             self.buffer.pop_front();
             self.total_drops += 1;
-            println!(
-                "[JITTER-BUFFER] overflow, descartado el mas viejo (descarte #{})",
+            logger.info(&format!(
+                "overflow, descartado el mas viejo (descarte #{})",
                 self.total_drops
-            );
+            ));
         }
 
         self.buffer.push_back(frame);
@@ -59,6 +62,7 @@ impl FrameJitterBuffer {
 
     /// obtener el proximo frame si esta listo
     pub fn pop(&mut self) -> Option<FrameRgb8> {
+        let logger = Logger::new("JITTER-BUFFER", "media_call.log");
         // en fase de buffering?
         if self.buffering {
             if let Some(start) = self.buffering_start {
@@ -68,11 +72,11 @@ impl FrameJitterBuffer {
 
                 if have_enough && delay_passed {
                     self.buffering = false;
-                    println!(
-                        "[JITTER-BUFFER] buffering completo: {} frames, {:?} transcurridos",
+                    logger.info(&format!(
+                        "buffering completo: {} frames, {:?} transcurridos",
                         self.buffer.len(),
                         elapsed
-                    );
+                    ));
                 } else {
                     return None;
                 }
@@ -87,7 +91,7 @@ impl FrameJitterBuffer {
 
             // underrun?
             if self.buffer.is_empty() {
-                println!("[JITTER-BUFFER] underrun, re-buffering");
+                logger.info("underrun, re-buffering");
                 self.buffering = true;
                 self.buffering_start = None;
             }

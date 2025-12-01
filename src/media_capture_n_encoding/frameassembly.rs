@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use super::encodedframergb8::EncodedFrame;
+use crate::logger::logger::Logger;
 use crate::rtp;
 
 /// configuracion para el RTP frame assembler
@@ -142,10 +143,11 @@ impl RtpFrameAssembler {
 
         if self.is_packet_too_late(&packet_info) {
             self.stats.packets_too_late += 1;
-            println!(
-                "[ASSEMBLER] paquete seq={} llego muy tarde, descartando",
+            let logger = Logger::new("ASSEMBLER", "media_call.log");
+            logger.info(&format!(
+                "paquete seq={} llego muy tarde, descartando",
                 packet_info.sequence_number
-            );
+            ));
             return None;
         }
 
@@ -203,10 +205,11 @@ impl RtpFrameAssembler {
         if self.frames.len() >= self.config.max_frames_buffered {
             // remover el frame incompleto mas viejo
             if let Some(pos) = self.frames.iter().position(|f| !f.is_complete()) {
-                println!(
-                    "[ASSEMBLER] buffer lleno, removiendo frame incompleto en timestamp {}",
+                let logger = Logger::new("ASSEMBLER", "media_call.log");
+                logger.info(&format!(
+                    "buffer lleno, removiendo frame incompleto en timestamp {}",
                     self.frames[pos].timestamp
-                );
+                ));
                 self.frames.remove(pos);
                 self.stats.frames_discarded_gaps += 1;
             }
@@ -218,22 +221,23 @@ impl RtpFrameAssembler {
 
     /// limpiar frames expirados o problematicos
     fn cleanup_old_frames(&mut self) {
+        let logger = Logger::new("ASSEMBLER", "media_call.log");
         self.frames.retain(|frame| {
             if frame.is_expired(self.config.max_wait_time) {
-                println!(
-                    "[ASSEMBLER] frame timeout (ts={}, espera {:?})",
+                logger.info(&format!(
+                    "frame timeout (ts={}, espera {:?})",
                     frame.timestamp,
                     frame.started_at.elapsed()
-                );
+                ));
                 self.stats.frames_discarded_timeout += 1;
                 return false;
             }
 
             if frame.has_significant_gaps(self.config.max_seq_gap) {
-                println!(
-                    "[ASSEMBLER] frame tiene gaps significativos (ts={}), descartando",
+                logger.info(&format!(
+                    "frame tiene gaps significativos (ts={}), descartando",
                     frame.timestamp
-                );
+                ));
                 self.stats.frames_discarded_gaps += 1;
                 return false;
             }
@@ -250,12 +254,13 @@ impl RtpFrameAssembler {
         let frame = self.frames.remove(complete_idx)?;
         self.stats.frames_completed += 1;
 
-        println!(
-            "[ASSEMBLER] frame completo ensamblado (ts={}, {} paquetes, {:?} latencia)",
+        let logger = Logger::new("ASSEMBLER", "media_call.log");
+        logger.info(&format!(
+            "frame completo ensamblado (ts={}, {} paquetes, {:?} latencia)",
             frame.timestamp,
             frame.packets.len(),
             frame.started_at.elapsed()
-        );
+        ));
 
         let copy_timestamp = frame.timestamp;
 
@@ -305,7 +310,8 @@ impl RtpFrameAssembler {
                     }
                 }
                 _ => {
-                    eprintln!("[ASSEMBLER] tipo NAL desconocido: {}", nal_type);
+                    let logger = Logger::new("ASSEMBLER", "media_call.log");
+                    logger.error(&format!("tipo NAL desconocido: {}", nal_type));
                 }
             }
         }

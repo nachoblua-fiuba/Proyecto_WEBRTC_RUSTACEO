@@ -283,13 +283,32 @@ impl RtpFrameAssembler {
 
     /// intentar extraer un frame completado
     fn try_extract_completed_frame(&mut self) -> Option<(EncodedFrame, u32)> {
-        // buscar el frame completo mas viejo
-        let complete_idx = self.frames.iter().position(|f| f.is_complete())?;
+        // buscar el frame completo con el timestamp mas bajo
+        let complete_idx = self
+            .frames
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.is_complete())
+            .min_by_key(|(_, f)| f.timestamp)
+            .map(|(idx, _)| idx)?;
 
         let frame = self.frames.remove(complete_idx)?;
+        let completed_ts = frame.timestamp;
         self.stats.frames_completed += 1;
 
+        // descartar todos los frames con timestamp menor (ya son obsoletos)
         let logger = Logger::new("ASSEMBLER", "media_call.log");
+        let frames_before = self.frames.len();
+        self.frames.retain(|f| !is_timestamp_before(f.timestamp, completed_ts));
+        let discarded = frames_before - self.frames.len();
+        if discarded > 0 {
+            logger.info(&format!(
+                "descartados {} frames obsoletos (ts < {})",
+                discarded, completed_ts
+            ));
+            self.stats.frames_discarded_gaps += discarded as u64;
+        }
+
         logger.info(&format!(
             "frame completo ensamblado (ts={}, {} paquetes, {:?} latencia)",
             frame.timestamp,
@@ -297,9 +316,7 @@ impl RtpFrameAssembler {
             frame.started_at.elapsed()
         ));
 
-        let copy_timestamp = frame.timestamp;
-
-        Some((self.assemble_frame(frame), copy_timestamp))
+        Some((self.assemble_frame(frame), completed_ts))
     }
 
     /// ensamblar el frame final a partir de los paquetes
@@ -384,6 +401,12 @@ fn seq_diff(seq1: u16, seq2: u16) -> u16 {
 fn is_seq_before(seq1: u16, seq2: u16) -> bool {
     let diff = seq_diff(seq1, seq2);
     diff > 0 && diff < 32768
+}
+
+/// compara timestamps RTP con manejo de wraparound (32 bits)
+fn is_timestamp_before(ts1: u32, ts2: u32) -> bool {
+    let diff = ts2.wrapping_sub(ts1);
+    diff > 0 && diff < 0x80000000
 }
 
 #[cfg(test)]

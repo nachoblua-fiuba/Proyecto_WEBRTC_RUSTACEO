@@ -467,8 +467,8 @@ impl BidirectionalMediaPipeline {
         let mut encoder = H264Encoder::new()
             .map_err(|_| MediaError::EncodingError("no se pudo crear el encoder".to_string()))?;
 
+        let logger = Logger::new("BIDIR-ENCODING", "media_call.log");
         loop {
-            let logger = Logger::new("BIDIR-ENCODING", "media_call.log");
             if Self::check_shutdown(&shutdown_lock) {
                 logger.info("Shutdown");
                 break Ok(());
@@ -610,14 +610,14 @@ impl BidirectionalMediaPipeline {
             .set_read_timeout(Some(Duration::from_millis(socket_timeout)))
             .ok();
 
+        let logger = Logger::new("BIDIR-RECEIVING", "media_call.log");
+        let mut buf = vec![0u8; recv_buffer_size];
+
         loop {
-            let logger = Logger::new("BIDIR-RECEIVING", "media_call.log");
             if Self::check_shutdown(&shutdown_lock) {
                 logger.info("shutdown");
                 break Ok(());
             }
-
-            let mut buf = vec![0u8; recv_buffer_size];
             match socket.recv_from(&mut buf) {
                 Ok((size, _)) => {
                     let rtp_packet = match srtp_recv.unprotect(&buf[..size]) {
@@ -638,7 +638,6 @@ impl BidirectionalMediaPipeline {
                     if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut =>
                 {
                     logger.info("socket WouldBlock o TimedOut");
-                    Self::trigger_shutdown(&shutdown_lock);
                     break Ok(());
                 }
                 Err(_) => continue,
@@ -679,8 +678,8 @@ impl BidirectionalMediaPipeline {
             .map_err(|_| MediaError::DecodingError("no se pudo crear el decoder".to_string()))?;
 
         let decode_errors_before_pli = load_usize_or_default("media", "decode_errors_before_pli", 3);
-        let mut error_count = 0;
         let logger = Logger::new("BIDIR-DECODING", "media_call.log");
+        let mut error_count = 0;
 
         loop {
             if Self::check_shutdown(&shutdown_lock) {
@@ -728,8 +727,8 @@ impl BidirectionalMediaPipeline {
         let frame_interval = Duration::from_secs_f64(1.0 / target_fps as f64);
         let mut buffer = FrameJitterBuffer::new(Duration::from_millis(initial_buffer_delay_ms));
 
-        let mut next_display_time = Instant::now();
         let logger = Logger::new("BIDIR-JITTER-DISPLAY", "media_call.log");
+        let mut next_display_time = Instant::now();
 
         loop {
             if Self::check_shutdown(&shutdown_lock) {
@@ -793,6 +792,9 @@ impl BidirectionalMediaPipeline {
         let mut current_timestamp: u32 = 0;
         let mut pending_pli = false;
 
+        let rtcp_buffer_size = load_usize_or_default("rtcp", "rtcp_recv_buffer_size", 1500);
+        let mut rtcp_buffer = vec![0u8; rtcp_buffer_size];
+
         loop {
             if Self::check_shutdown(&shutdown_lock) {
                 logger.info("shutdown, enviando BYE");
@@ -841,6 +843,7 @@ impl BidirectionalMediaPipeline {
                 &pli_tx,
                 local_ssrc,
                 &shutdown_lock,
+                &mut rtcp_buffer,
             ) {
                 break Ok(());
             }
@@ -937,10 +940,9 @@ impl BidirectionalMediaPipeline {
         pli_tx: &Sender<()>,
         local_ssrc: u32,
         shutdown_lock: &Arc<RwLock<bool>>,
+        buf: &mut [u8],
     ) -> bool {
-        let rtcp_buffer_size = load_usize_or_default("rtcp", "rtcp_recv_buffer_size", 1500);
-        let mut buf = vec![0u8; rtcp_buffer_size];
-        match recv_socket.recv_from(&mut buf) {
+        match recv_socket.recv_from(buf) {
             Ok((size, src_addr)) => {
                 let rtcp_bytes = match srtcp_recv.unprotect(&buf[..size]) {
                     Ok(b) => b,

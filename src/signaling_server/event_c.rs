@@ -91,7 +91,6 @@ impl Event {
         };
 
         let result = process_register(state, username, password, msg_type);
-        println!("process_register result: {:?}", result);
         match result {
             Ok(_user_id) => build_register_response(),
             Err(err_msg) => err_msg,

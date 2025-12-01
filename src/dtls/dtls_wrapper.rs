@@ -96,7 +96,6 @@ impl DtlsTransport {
 
     /// Conecta como cliente DTLS
     fn connect_as_client(&self, channel: UdpChannel) -> Result<DtlsStream<UdpChannel>, DtlsError> {
-        println!("[DTLS-Client] Cargando certificados...");
 
         let root_ca_bytes = include_bytes!("../certificates/root-ca.der");
         let root_ca = Certificate::from_der(root_ca_bytes).map_err(|e| {

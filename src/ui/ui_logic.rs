@@ -115,7 +115,6 @@ pub fn initiate_call(app: &mut ChatApp, callee_id: u64) {
         thread::spawn(move || {
             let mut peer_lock = peer_clone.lock().unwrap();
             let result = call_logic::initiate_call(&mut *peer_lock, callee_id);
-            println!("ENTRA");
             let _ = tx.send(result);
         });
 

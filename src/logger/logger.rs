@@ -1,9 +1,3 @@
-//! logger asincrono que usa un thread dedicado y canales para escritura no bloqueante.
-//!
-//! el logger principal (LoggerBackend) corre en su propio thread y recibe mensajes
-//! a traves de un canal mpsc. los clientes usan Logger que es un handle liviano
-//! y clonable que solo envia mensajes al backend.
-
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -12,14 +6,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-// ========== configuracion del logger ==========
 
-/// valores por defecto si no hay config cargada
 const DEFAULT_LOG_DIR: &str = "logs";
 const DEFAULT_FLUSH_INTERVAL_SECS: u64 = 2;
 const DEFAULT_FLUSH_AFTER_MESSAGES: usize = 50;
 
-/// configuracion del logger (cargada desde archivo de config)
+/// configuracion del logger 
 #[derive(Clone)]
 pub struct LoggerConfig {
     pub log_dir: String,
@@ -47,20 +39,26 @@ impl LoggerConfig {
             Err(_) => return Self::default(),
         };
         
-        let log_dir = cfg
-            .get("logging", "log_dir")
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| DEFAULT_LOG_DIR.to_string());
+        let log_dir = match cfg.get("logging", "log_dir") {
+            Some(s) => s.to_string(),
+            None => DEFAULT_LOG_DIR.to_string(),
+        };
         
-        let flush_interval_secs = cfg
-            .get("logging", "flush_interval_secs")
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(DEFAULT_FLUSH_INTERVAL_SECS);
+        let flush_interval_secs = match cfg.get("logging", "flush_interval_secs") {
+            Some(s) => match s.parse() {
+                Ok(val) => val,
+                Err(_) => DEFAULT_FLUSH_INTERVAL_SECS,
+            },
+            None => DEFAULT_FLUSH_INTERVAL_SECS,
+        };
         
-        let flush_after_messages = cfg
-            .get("logging", "flush_after_messages")
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(DEFAULT_FLUSH_AFTER_MESSAGES);
+        let flush_after_messages = match cfg.get("logging", "flush_after_messages") {
+            Some(s) => match s.parse() {
+                Ok(val) => val,
+                Err(_) => DEFAULT_FLUSH_AFTER_MESSAGES,
+            },
+            None => DEFAULT_FLUSH_AFTER_MESSAGES,
+        };
         
         Self {
             log_dir,
@@ -69,9 +67,7 @@ impl LoggerConfig {
         }
     }
 }
-
-// ========== nivel de log ==========
-
+/// niveles de log
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LogLevel {
     Debug = 0,
@@ -91,8 +87,7 @@ impl LogLevel {
     }
 }
 
-// ========== mensaje interno ==========
-
+// mensaje de log
 struct LogMessage {
     level: LogLevel,
     component: String,
@@ -107,8 +102,7 @@ enum BackendCommand {
     Shutdown,
 }
 
-// ========== backend del logger (corre en su propio thread) ==========
-
+/// struct backend de logger
 struct LoggerBackend {
     files: HashMap<String, File>,
     min_level: LogLevel,
@@ -118,8 +112,8 @@ struct LoggerBackend {
 }
 
 impl LoggerBackend {
+    /// crea directorio de logs 
     fn new(min_level: LogLevel, config: LoggerConfig) -> Self {
-        // crear directorio de logs si no existe
         let _ = std::fs::create_dir_all(&config.log_dir);
         Self {
             files: HashMap::new(),
@@ -142,9 +136,8 @@ impl LoggerBackend {
         }
         self.files.get_mut(file_name)
     }
-
+    /// maneja un mensaje de log entrante
     fn handle_message(&mut self, msg: LogMessage) {
-        // filtrar por nivel minimo
         if msg.level < self.min_level {
             return;
         }
@@ -198,13 +191,11 @@ impl LoggerBackend {
                     break;
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    // timeout sin mensajes, hacer flush si hay algo pendiente
                     if self.messages_since_flush > 0 {
                         self.flush_all();
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => {
-                    // canal cerrado, salir
                     self.flush_all();
                     break;
                 }
@@ -213,8 +204,8 @@ impl LoggerBackend {
     }
 }
 
-// ========== handle global del logger ==========
 
+/// handle global del logger
 struct LoggerHandle {
     sender: Sender<BackendCommand>,
     _thread: JoinHandle<()>,
@@ -227,25 +218,28 @@ fn get_global_handle() -> &'static Arc<Mutex<Option<LoggerHandle>>> {
 }
 
 /// inicializa el logger global con configuracion personalizada.
-/// debe llamarse una vez al inicio del programa, despues de init_config().
-/// si ya esta inicializado, no hace nada.
 pub fn init_logger_with_config(min_level: LogLevel, config: LoggerConfig) {
     let handle = get_global_handle();
-    let mut guard = handle.lock().unwrap();
+    let mut guard = match handle.lock() {
+        Ok(g) => g,
+        Err(_) => return,
+    };
 
     if guard.is_some() {
-        return; // ya inicializado
+        return; 
     }
 
     let (tx, rx) = mpsc::channel();
     let backend = LoggerBackend::new(min_level, config);
 
-    let thread = thread::Builder::new()
+    let thread = match thread::Builder::new()
         .name("logger".to_string())
         .spawn(move || {
             backend.run(rx);
-        })
-        .expect("fallo al crear thread del logger");
+        }) {
+        Ok(t) => t,
+        Err(_) => return,
+    };
 
     *guard = Some(LoggerHandle {
         sender: tx,
@@ -254,8 +248,6 @@ pub fn init_logger_with_config(min_level: LogLevel, config: LoggerConfig) {
 }
 
 /// inicializa el logger global. debe llamarse una vez al inicio del programa.
-/// si ya esta inicializado, no hace nada.
-/// intenta cargar configuracion desde app config, usa defaults si no hay.
 pub fn init_logger(min_level: LogLevel) {
     let config = LoggerConfig::from_app_config();
     init_logger_with_config(min_level, config);
@@ -269,7 +261,10 @@ pub fn init_logger_default() {
 /// apaga el logger y espera a que termine de escribir
 pub fn shutdown_logger() {
     let handle = get_global_handle();
-    let mut guard = handle.lock().unwrap();
+    let mut guard = match handle.lock() {
+        Ok(g) => g,
+        Err(_) => return,
+    };
 
     if let Some(h) = guard.take() {
         let _ = h.sender.send(BackendCommand::Shutdown);
@@ -293,10 +288,8 @@ fn get_sender() -> Option<Sender<BackendCommand>> {
     guard.as_ref().map(|h| h.sender.clone())
 }
 
-// ========== logger (handle para usar en el codigo) ==========
 
-/// logger asincrono que envia mensajes al backend a traves de un canal.
-/// es clonable y muy liviano (solo contiene strings y un sender).
+/// logger que envia mensajes al backend a traves de un canal.
 #[derive(Clone)]
 pub struct Logger {
     component: String,
@@ -331,13 +324,13 @@ impl Logger {
     fn send_log(&self, level: LogLevel, message: &str) {
         let sender = match &self.sender {
             Some(s) => s,
-            None => return, // logger no inicializado, ignorar
+            None => return, 
         };
 
-        let timestamp_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis();
+        let timestamp_ms = match SystemTime::now().duration_since(UNIX_EPOCH) {
+            Ok(duration) => duration.as_millis(),
+            Err(_) => 0,
+        };
 
         let msg = LogMessage {
             level,
@@ -379,13 +372,11 @@ impl Logger {
     }
 }
 
-// ========== alias para compatibilidad ==========
 
 /// alias para compatibilidad con codigo existente
 pub type SimpleLogger = Logger;
 
-// ========== tests ==========
-
+// ---------------- TESTS ----------------
 #[cfg(test)]
 mod tests {
     use super::*;

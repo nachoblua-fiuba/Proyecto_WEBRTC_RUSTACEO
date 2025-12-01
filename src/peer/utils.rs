@@ -1,59 +1,40 @@
 use rand::Rng;
 
 use crate::peer::errors::PeerError;
+use crate::peer::identity::Identity;
 use crate::peer::signaling::Signaling;
 use crate::peer::transport::Transport;
-use crate::peer::identity::Identity;
 
 use crate::sdp::media_attribute::MediaAttribute;
 use crate::sdp::{MediaDescription, SessionDescription};
 
-use crate::ice::agent::IceAgent;
-use crate::ice::candidate::Candidate;
-use crate::ice::channel::IceChannel;
-use crate::ice::errors::IceError;
-use crate::ice::ice_transport::IceTransport;
+use crate::ice_stun::agent::IceAgent;
+use crate::ice_stun::candidate::Candidate;
+use crate::ice_stun::errors::IceError;
+use crate::ice_stun::ice_transport::IceTransport;
 
 /// Crea un IceAgent para un peer de videollamada.
-///
-/// # Parámetros
-/// - controlling: true si el peer será host, false si será joiner
-/// - component_count: número de componentes (ej. RTP/RTCP = 2)
-///
-/// # Retorna
-/// - IceAgent inicializado con candidatos locales y checklists
-///
-/// # Notas
-/// - Se encarga de crear IceChannel interno
-/// - No genera aún pares ni ejecuta connectivity checks
+
 pub fn create_ice_agent(controlling: bool, component_count: u8) -> Result<IceAgent, IceError> {
-    let channel = IceChannel::new();
-    let mut agent = IceAgent::new(controlling, component_count, channel);
-    let _local_ids = agent.gather_host_candidates()?;
+    let mut agent = IceAgent::new(controlling, component_count);
+    agent.gather_candidates()?;
     Ok(agent)
 }
 
 /// Agrega los candidatos remotos de un SDP a un IceAgent.
-///
-/// # Parámetros
-/// - agent: IceAgent mutable
-/// - remote_sdp: SessionDescription del peer remoto
-///
-/// # Retorna
-/// - Vector con los IDs de candidatos agregados
 pub fn add_remote_candidates_from_sdp(
     agent: &mut IceAgent,
     remote_sdp: &SessionDescription,
 ) -> Result<Vec<String>, PeerError> {
-    let mut added_ids = Vec::new();
-
+    let added_ids = Vec::new();
+    let credentials = remote_sdp.create_credentials()?;
+    agent.set_remote_credentials(credentials);
     for media in remote_sdp.media_descriptions() {
         for attr in media.atributos() {
             if let Some(candidate_str) = attr.candidate() {
                 let candidate = Candidate::from_sdp(&format!("a={}", candidate_str))
                     .map_err(PeerError::IceError)?;
-                let cand_ref = agent.add_remote_candidate(candidate);
-                added_ids.push(cand_ref.unique_id());
+                agent.add_remote_candidate(candidate);
             }
         }
     }
@@ -77,7 +58,10 @@ fn create_empty_sdp() -> SessionDescription {
 }
 
 /// Crea los medios de la oferta y los agrega al SDP
-fn add_media_to_sdp(mut sdp: SessionDescription, identity: &Identity) -> Result<SessionDescription, PeerError> {
+fn add_media_to_sdp(
+    mut sdp: SessionDescription,
+    identity: &Identity,
+) -> Result<SessionDescription, PeerError> {
     let medias = create_media(identity)?;
     sdp.set_media_descriptions(medias);
     Ok(sdp)
@@ -117,7 +101,7 @@ pub fn generate_offer<T: Transport>(
     let sdp = add_media_to_sdp(sdp, identity)?;
     let sdp = add_ice_to_sdp(sdp, agent);
 
-    let offer_text = sdp.to_string();
+    let offer_text = sdp.to_str();
     signaling.set_local_sdp(sdp);
     Ok(offer_text)
 }
@@ -138,7 +122,6 @@ fn generar_ssrc() -> u32 {
     let mut rng = rand::rng();
     rng.random::<u32>()
 }
-
 
 pub fn create_media(identity: &Identity) -> Result<Vec<MediaDescription>, PeerError> {
     let mut medias = Vec::new();
@@ -169,15 +152,54 @@ pub fn create_media(identity: &Identity) -> Result<Vec<MediaDescription>, PeerEr
 
     let video = MediaDescription::new(
         "video".into(),
-        0,              // puerto 0: ICE luego agregará el real
+        0, // puerto 0: ICE luego agregará el real
         "RTP/AVP".into(),
-        vec![97],       // payload H264
+        vec![97], // payload H264
         video_attrs,
     )?;
     medias.push(video);
 
     Ok(medias)
 }
+
+pub fn generate_offer_with_identity(
+    agent: &IceAgent,
+    identity: &Identity,
+) -> Result<SessionDescription, PeerError> {
+    let session_id = rand::rng().random::<u64>().to_string();
+    let session_version = 0;
+
+    let mut sdp = SessionDescription::nueva_oferta(&session_id, session_version, Vec::new());
+
+    // Crear medias
+    let medias = create_media(identity)?;
+    sdp.set_media_descriptions(medias);
+
+    // Agregar información ICE
+    for medio in sdp.media_descriptions_iter_mut() {
+        let (ufrag, pwd) = agent.get_local_credential();
+        medio.insert_attribute("ice-ufrag", ufrag);
+        medio.insert_attribute("ice-pwd", pwd);
+
+        for candidate in agent.local_candidates_iter() {
+            let line = candidate.to_sdp();
+            medio.append_candidate_line(&line);
+        }
+    }
+
+    Ok(sdp)
+}
+
+/// Completa la conexión ICE usando directamente un SessionDescription
+pub fn complete_ice_connection_with_sdp(
+    agent: &mut IceAgent,
+    remote_sdp: &SessionDescription,
+) -> Result<Vec<IceTransport>, PeerError> {
+    let _added_ids = add_remote_candidates_from_sdp(agent, remote_sdp)?;
+    let transports = run_connectivity_checks(agent)?;
+    Ok(transports)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,8 +211,6 @@ mod tests {
         assert_eq!(sdp.session_version(), 0);
         assert_eq!(sdp.media_descriptions().len(), 0);
     }
-
-
 
     #[test]
     fn test_add_remote_candidates_from_sdp() {
@@ -207,7 +227,7 @@ mod tests {
         .unwrap();
         media.append_candidate_line("candidate:1 1 UDP 2122252543 192.168.1.2 5004 typ host");
 
-        let remote_sdp = crate::sdp::SessionDescription::nueva_oferta("123".into(), 0, vec![media]);
+        let remote_sdp = crate::sdp::SessionDescription::nueva_oferta("123", 0, vec![media]);
 
         let added_ids = add_remote_candidates_from_sdp(&mut agent, &remote_sdp).unwrap();
 

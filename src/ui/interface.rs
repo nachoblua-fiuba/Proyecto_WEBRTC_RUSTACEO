@@ -1,247 +1,352 @@
-use crate::ice::{Component, IceAgent};
-use crate::media_capture_n_encoding::{framergb8::FrameRgb8, videopipeline, videopipeline_ui};
-use crate::peer::errors::PeerError;
-use crate::peer::identity::Identity;
+use crate::config::utils::load_string;
 use crate::peer::peer::Peer;
-use crate::peer::signaling::Signaling;
-use crate::peer::transport::TcpTransport;
+use crate::rtp::rtcp_stats::RtcpStats;
+use crate::ui::call_logic::{CallSetup, UserInfo};
+use crate::ui::ui_logic;
+use crate::ui::update_logic;
 use eframe::egui;
-use std::net::TcpStream;
-use std::sync::mpsc::{self, Receiver};
-use std::thread;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Instant;
 
-#[derive(Default)]
-enum AppState {
+#[derive(Default, PartialEq)]
+pub enum AppState {
     #[default]
-    Home,
+    Login,
+    UserList,
+    IncomingCall,
     InCall,
+    Waiting,
 }
 
 pub struct ChatApp {
-    state: AppState,
-    signaling_ip: String,
-    my_ip: String,
-    frame_receiver: Option<Receiver<FrameRgb8>>,
-    texture: Option<egui::TextureHandle>,
+    // Estado actual
+    pub state: AppState,
+
+    // Login/Register
+    pub server_ip: String,
+    pub server_port: u16,
+    pub username: String,
+    pub password: String,
+    pub error_message: Option<String>,
+    pub success_message: Option<String>,
+    pub show_register: bool,
+
+    pub peer: Option<Arc<Mutex<Peer>>>,
+    pub user_id: Option<u64>,
+
+    pub users: Vec<UserInfo>,
+    pub last_user_refresh: Instant,
+
+    // Llamada entrante
+    pub incoming_caller_id: Option<u64>,
+    pub incoming_caller_name: Option<String>,
+
+    pub incoming_call_receiver: Option<mpsc::Receiver<(u64, String)>>,
+    pub call_setup_receiver: Option<mpsc::Receiver<Result<Option<CallSetup>, String>>>,
+
+    // Llamada activa
+    pub call_setup: Option<CallSetup>,
+    pub remote_texture: Option<egui::TextureHandle>,
+    pub local_texture: Option<egui::TextureHandle>,
+
+    pub latest_stats: Option<RtcpStats>,
+    pub call_recieved_time: Option<Instant>,
 }
 
 impl Default for ChatApp {
     fn default() -> Self {
+        fn load_server() -> String {
+            match load_string("ui", "server_ip") {
+                Ok(ip) => ip,
+                Err(_) => "192.168.1.50".to_string(),
+            }
+        }
         Self {
-            state: AppState::Home,
-            signaling_ip: "192.168.10.91".to_string(),
-            my_ip: "192.168.10.91".to_string(),              
-            frame_receiver: None,
-            texture: None,
+            state: AppState::Login,
+            server_ip: load_server(),
+            server_port: 9000,
+            username: "Mateo".to_string(), //String::new(),
+            password: "1234".to_string(),  //String::new(),
+            error_message: None,
+            success_message: None,
+            show_register: false,
+            peer: None,
+            user_id: None,
+            users: Vec::new(),
+            last_user_refresh: Instant::now(),
+            incoming_caller_id: None,
+            incoming_caller_name: None,
+            incoming_call_receiver: None,
+            call_setup_receiver: None,
+            call_setup: None,
+            remote_texture: None,
+            local_texture: None,
+            latest_stats: None,
+            call_recieved_time: None,
         }
     }
 }
 
 impl eframe::App for ChatApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if let Some(receiver) = &self.frame_receiver {
-            while let Ok(frame) = receiver.try_recv() {
-                let video = frame.render_egui();
-                match &mut self.texture {
-                    Some(texture) => texture.set(video, egui::TextureOptions::default()),
-                    None => {
-                        self.texture =
-                            Some(ctx.load_texture("video", video, egui::TextureOptions::default()))
-                    }
-                }
-            }
-            ctx.request_repaint();
-        }
+        update_logic::handle_call_timeout(self);
+        update_logic::setup_call(self);
+        update_logic::receive_call(self);
+        update_logic::handle_frame_update(self, ctx);
+        update_logic::refresh_users(self);
 
-        egui::CentralPanel::default().show(ctx, |ui| match &self.state {
-            AppState::Home => self.show_home_screen(ui, ctx),
+        ctx.request_repaint();
+
+        egui::CentralPanel::default().show(ctx, |ui| match self.state {
+            AppState::Login => self.show_login_screen(ui),
+            AppState::UserList => self.show_user_list_screen(ui),
+            AppState::IncomingCall => self.show_incoming_call_screen(ui),
             AppState::InCall => self.show_call_screen(ui),
+            AppState::Waiting => self.show_waiting_screen(ui),
         });
     }
 }
 
 impl ChatApp {
+    fn show_login_screen(&mut self, ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(80.0);
 
-    fn start_initial_peer(signaling_ip: String, my_ip: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>) -> Result<(), PeerError>{
-        let addr = format!("{my_ip}:9001");
-        let identity = Identity::new("peer_a", "Peer A", None, Some(&addr));
-        let signaling = Signaling::new();
-        let mut peer: Peer<TcpTransport> = Peer::new(identity, signaling);
-
-        let stream = TcpStream::connect(format!("{signaling_ip}:9000"))
-            .map_err(|_| PeerError::ConnectionError("No se pudo conectar al servidor".into()))?;
-        let transport = TcpTransport::new(stream);
-        peer.connect_server(transport)?;
-
-        let mut agent: IceAgent = peer.start_videocall()?;
-
-        let transports = peer.receive_answer_and_connect(&mut agent)?;
-
-        let (rtp_transport, rtcp_transport) = split_rtp_rtcp(transports)?;
-
-        let ssrc_sender = peer.get_ssrc_sender()[0].id();
-        let ssrc_receiver = peer.get_ssrc_receiver()[0].id();
-
-        {
-            let rtp_send = rtp_transport.clone();
-            let rtcp_send = rtcp_transport.clone();
-            thread::spawn(move || {
-                let _ = videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_sender, ssrc_receiver);
+            ui.heading(if self.show_register {
+                "Registro"
+            } else {
+                "Iniciar Sesión"
             });
-        }
+            ui.add_space(30.0);
 
-        let _ = videopipeline_ui::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_receiver, ssrc_sender, ui_tx);
+            self.credentials_input(ui);
 
-        Ok(())
+            ui.add_space(20.0);
+
+            self.return_messages(ui);
+
+            self.buttons(ui);
+        });
     }
 
-    fn start_joining_peer(signaling_ip: String, my_ip: String, ui_tx: std::sync::mpsc::Sender<FrameRgb8>,) -> Result<(), PeerError>{
-        let addr = format!("{my_ip}:9002");
-        let identity = Identity::new("peer_b", "Peer B", None, Some(&addr));
-        let signaling = Signaling::new();
-        let mut peer: Peer<TcpTransport> = Peer::new(identity, signaling);
-
-        let stream = TcpStream::connect(format!("{signaling_ip}:9000"))
-        .map_err(|_| PeerError::ConnectionError("No se pudo conectar al servidor".into()))?;
-
-        let transport = TcpTransport::new(stream);
-        peer.connect_server(transport)?;
-
-        peer.view_videocalls()?;
-        let calls = peer.receive_calls()?;
-
-        let call_id = &calls[0];
-        peer.choice_videocall(call_id)?;
-        let transports = peer.join_videocall(call_id)?;
-
-        let (rtp_transport, rtcp_transport) = split_rtp_rtcp(transports)?;
-
-        let ssrc_sender = peer.get_ssrc_sender()[0].id();
-        let ssrc_receiver = peer.get_ssrc_receiver()[0].id();
-
-        {
-            let rtp_send = rtp_transport.clone();
-            let rtcp_send = rtcp_transport.clone();
-            thread::spawn(move || {
-                let _ = videopipeline::main_thread_sender(rtp_send, rtcp_send, ssrc_sender, ssrc_receiver);
-            });
-        }
-
-        let _ = videopipeline_ui::main_thread_receiver_with_ui(rtp_transport, rtcp_transport, ssrc_receiver, ssrc_sender, ui_tx);
-
-        Ok(())
+    fn credentials_input(&mut self, ui: &mut egui::Ui) {
+        ui.label("Usuario:");
+        ui.text_edit_singleline(&mut self.username);
+        ui.add_space(10.0);
+        ui.label("Contraseña:");
+        ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
     }
 
-    fn show_home_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-         ui.vertical_centered(|ui| {
-            ui.add_space(40.0);
-            ui.heading("Chat Rustaceo");
-            ui.add_space(15.0);
-
-            ui.label("Introduce la IP del Signaling Server:");
-            ui.text_edit_singleline(&mut self.signaling_ip);
-
+    fn return_messages(&mut self, ui: &mut egui::Ui) {
+        if let Some(error) = &self.error_message {
+            ui.colored_label(egui::Color32::RED, error);
             ui.add_space(10.0);
-            ui.label("Introduce tu IP:");
-            ui.text_edit_singleline(&mut self.my_ip);
+        }
 
-            ui.add_space(15.0);
+        if let Some(success) = &self.success_message {
+            ui.colored_label(egui::Color32::GREEN, success);
+            ui.add_space(10.0);
+        }
+    }
 
+    fn buttons(&mut self, ui: &mut egui::Ui) {
+        if self.show_register {
+            if ui.button("Registrar").clicked() {
+                ui_logic::handle_register(self);
+            }
+            ui.add_space(10.0);
+            if ui.button("Volver a Login").clicked() {
+                self.show_register = false;
+                self.error_message = None;
+                self.success_message = None;
+            }
+        } else {
+            if ui.button("Iniciar Sesión").clicked() {
+                ui_logic::handle_login(self);
+            }
+            ui.add_space(10.0);
+            if ui.button("Crear cuenta nueva").clicked() {
+                self.show_register = true;
+                self.error_message = None;
+                self.success_message = None;
+            }
+        }
+    }
 
-            //Iniciar llamada
-            if ui.button("Iniciar llamada").clicked() {
-                let (tx, rx) = mpsc::channel();
-                self.frame_receiver = Some(rx);
-                self.texture = None;
-                self.state = AppState::InCall;
+    fn show_user_list_screen(&mut self, ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(20.0);
 
-                let signaling_ip = self.signaling_ip.clone();
-                let my_ip = self.my_ip.clone();
+            ui.horizontal(|ui| {
+                ui.heading("Usuarios Conectados");
+                ui.add_space(20.0);
+                if ui.button("Cerrar Sesion").clicked() {
+                    ui_logic::logout(self);
+                }
+            });
 
-                thread::spawn(move || {
-                    if let Err(e) =
-                        ChatApp::start_initial_peer(signaling_ip, my_ip, tx)
-                    {
-                        eprintln!("[UI] Error peer initial: {e}. Try creating a new call");
-                    }
+            ui.add_space(20.0);
+            ui.separator();
+            ui.add_space(10.0);
+
+            if self.users.is_empty() {
+                ui.label("No hay otros usuarios conectados");
+            } else {
+                self.user_list_scroll_area(ui);
+            }
+        });
+    }
+
+    fn user_list_scroll_area(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for user in &self.users.clone() {
+                ui.group(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.set_min_width(600.0);
+
+                        ui.vertical(|ui| {
+                            ui.label(format!("{}", user.name));
+                            ui.label(format!("Estado: {}", user.status));
+                        });
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let enabled = user.status == "connected";
+                            if ui
+                                .add_enabled(enabled, egui::Button::new("Llamar"))
+                                .clicked()
+                            {
+                                ui_logic::initiate_call(self, user.id);
+                            }
+                        });
+                    });
                 });
+                ui.add_space(5.0);
+            }
+        });
+    }
+
+    fn show_waiting_screen(&mut self, ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(220.0);
+            ui.spinner();
+            ui.label("Esperando respuesta...");
+        });
+    }
+
+    fn show_incoming_call_screen(&mut self, ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(100.0);
+
+            ui.heading("Llamada Entrante");
+            ui.add_space(30.0);
+
+            if let Some(name) = &self.incoming_caller_name {
+                ui.label(format!("De: {}", name));
             }
 
-            ui.add_space(8.0);
+            ui.add_space(40.0);
 
-            //Unirse a llamada
-            if ui.button("Unirse a llamada").clicked() {
-                let (tx, rx) = mpsc::channel();
-                self.frame_receiver = Some(rx);
-                self.texture = None;
-                self.state = AppState::InCall;
-
-                let signaling_ip = self.signaling_ip.clone();
-                let my_ip = self.my_ip.clone();
-
-                thread::spawn(move || {
-                    if let Err(e) =
-                        ChatApp::start_joining_peer(signaling_ip, my_ip, tx)
-                    {
-                        eprintln!("[UI] Error peer joiner: {e}. Try joining again");
-                    }
-                });
+            if ui.button("Aceptar").clicked() {
+                ui_logic::accept_incoming_call(self);
             }
 
             ui.add_space(20.0);
-            if ui.button("Salir").clicked() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+
+            if ui.button("Rechazar").clicked() {
+                ui_logic::reject_incoming_call(self);
+            }
+        });
+    }
+
+    fn show_stats_panel(&self, ui: &mut egui::Ui) {
+        if let Some(ref stats) = self.latest_stats {
+            egui::Frame::group(ui.style())
+                .fill(egui::Color32::from_rgb(30, 30, 40))
+                .show(ui, |ui| {
+                    ui.set_width(300.0);
+                    ui.horizontal(|ui| {
+                        self.sent_statistics(ui, stats);
+                        ui.separator();
+                        self.received_statistics(ui, stats);
+                        ui.separator();
+                        self.quality_statistics(ui, stats);
+                    });
+                });
+        }
+    }
+
+    fn sent_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats) {
+        ui.vertical(|ui| {
+            ui.label(egui::RichText::new("Sent").strong());
+            ui.label(format!("Packets: {}", stats.packets_sent));
+        });
+    }
+
+    fn received_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats) {
+        ui.vertical(|ui| {
+            ui.label(egui::RichText::new("Recieved").strong());
+            ui.label(format!("Packets: {}", stats.packets_received));
+        });
+    }
+
+    fn quality_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats) {
+        ui.vertical(|ui| {
+            ui.label(egui::RichText::new("Quality").strong());
+            ui.label(format!("Lost: {}", stats.packets_lost));
+            ui.label(format!("Jitter: {:.2} ms", stats.jitter_ms));
+            if let Some(rtt) = stats.rtt_ms {
+                ui.label(format!("RTT: {:.1} ms", rtt));
             }
         });
     }
 
     fn show_call_screen(&mut self, ui: &mut egui::Ui) {
-        ui.vertical(|ui| {
-            ui.heading("En llamada");
-            ui.add_space(10.0);
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                self.show_stats_panel(ui);
 
-            ui.group(|ui| {
-                ui.set_min_size(egui::vec2(750.0, 400.0));
-                if let Some(texture) = &self.texture {
-                    ui.add(
-                        egui::Image::new(texture)
-                            .fit_to_exact_size(egui::vec2(750.0, 500.0)),
-                    );
-                } else {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(120.0);
-                        ui.spinner();
-                        ui.label("Esperando video...");
-                    });
+                self.remote_video(ui);
+
+                ui.add_space(10.0);
+
+                self.local_video(ui);
+
+                ui.add_space(10.0);
+
+                if ui.button("Colgar").clicked() {
+                    ui_logic::end_call(self);
                 }
             });
+        });
+    }
 
-            ui.add_space(10.0);
-            if ui.button("Terminar").clicked() {
-                self.frame_receiver = None;
-                self.texture = None;
-                self.state = AppState::Home;
+    fn remote_video(&mut self, ui: &mut egui::Ui) {
+        ui.group(|ui| {
+            ui.set_max_size(egui::vec2(750.0, 400.0));
+            if let Some(texture) = &self.remote_texture {
+                ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(750.0, 500.0)));
+            } else {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(220.0);
+                    ui.spinner();
+                    ui.label("Esperando video remoto...");
+                });
             }
         });
     }
-}
 
-
-fn split_rtp_rtcp(transports: Vec<crate::ice::IceTransport>) -> Result<(crate::ice::IceTransport, crate::ice::IceTransport), PeerError> {
-    let mut rtp_transport = None;
-    let mut rtcp_transport = None;
-    for t in transports {
-        if *t.component() == Component::RTP {
-            rtp_transport = Some(t);
-        } else {
-            rtcp_transport = Some(t);
-        }
+    fn local_video(&mut self, ui: &mut egui::Ui) {
+        ui.group(|ui| {
+            ui.set_max_size(egui::vec2(300.0, 200.0));
+            if let Some(texture) = &self.local_texture {
+                ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(300.0, 200.0)));
+            } else {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(80.0);
+                    ui.spinner();
+                    ui.label("Esperando video local...");
+                });
+            }
+        });
     }
-    let rtp = rtp_transport.ok_or_else(|| {
-        PeerError::SignalingError("No vino transport RTP desde el otro peer".into())
-    })?;
-    let rtcp = rtcp_transport.ok_or_else(|| {
-        PeerError::SignalingError("No vino transport RTCP desde el otro peer".into())
-    })?;
-    Ok((rtp, rtcp))
 }

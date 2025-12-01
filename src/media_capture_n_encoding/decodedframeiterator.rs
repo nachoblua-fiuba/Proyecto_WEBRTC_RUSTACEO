@@ -1,16 +1,12 @@
-use openh264::{decoder, formats::YUVSource};
 use crate::media_capture_n_encoding::mediaerror::MediaError;
+use openh264::{decoder, formats::YUVSource};
 
-use crate::media_capture_n_encoding::{
-    encodedframergb8::EncodedFrame,
-    framergb8::FrameRgb8,
-};
+use crate::media_capture_n_encoding::{encodedframergb8::EncodedFrame, framergb8::FrameRgb8};
 
 pub trait DecodeFrame {
     type Error;
     fn decode(&mut self, frame: &EncodedFrame) -> Result<Option<FrameRgb8>, Self::Error>;
 }
-
 
 pub struct H264Decoder {
     decoder: decoder::Decoder,
@@ -18,14 +14,16 @@ pub struct H264Decoder {
 
 impl H264Decoder {
     pub fn new() -> Result<Self, MediaError> {
-        let decoder = decoder::Decoder::new()
-            .map_err(|e| MediaError::DecodingError(format!("Failed to create H.264 decoder: {:?}", e)))?;
+        let decoder = decoder::Decoder::new().map_err(|e| {
+            MediaError::DecodingError(format!("fallo al crear decoder H.264: {:?}", e))
+        })?;
         Ok(Self { decoder })
     }
 
     pub fn reset_decoder(&mut self) -> Result<(), MediaError> {
-        let new_decoder = decoder::Decoder::new()
-            .map_err(|e| MediaError::DecodingError(format!("Failed to create new H.264 decoder: {:?}", e)))?;
+        let new_decoder = decoder::Decoder::new().map_err(|e| {
+            MediaError::DecodingError(format!("fallo al crear nuevo decoder H.264: {:?}", e))
+        })?;
         self.decoder = new_decoder;
         Ok(())
     }
@@ -35,26 +33,27 @@ impl DecodeFrame for H264Decoder {
     type Error = MediaError;
 
     fn decode(&mut self, frame: &EncodedFrame) -> Result<Option<FrameRgb8>, Self::Error> {
-        if frame.is_empty(){
+        if frame.is_empty() {
             return Ok(None);
         }
 
-        match self
-            .decoder
-            .decode(frame.data())
-            .map_err(|e| MediaError::DecodingError(format!("H.264 decoding failed: {:?}", e)))?
-        {
+        match self.decoder.decode(frame.data()).map_err(|e| {
+            MediaError::DecodingError(format!("fallo decodificacion H.264: {:?}", e))
+        })? {
             Some(decoded_yuv) => {
                 let (w, h) = decoded_yuv.dimensions();
                 let mut rgb_data = vec![0; decoded_yuv.rgb8_len()];
                 decoded_yuv.write_rgb8(&mut rgb_data);
 
-                let frame = FrameRgb8::new(rgb_data, w, h)
-                    .map_err(|e| MediaError::DecodingError(format!("Invalid RGB8 frame after decode: {:?}", e)))?;
+                let frame = FrameRgb8::new(rgb_data, w, h).map_err(|e| {
+                    MediaError::DecodingError(format!(
+                        "frame RGB8 invalido despues de decodificar: {:?}",
+                        e
+                    ))
+                })?;
                 Ok(Some(frame))
             }
             None => Ok(None),
         }
     }
 }
-

@@ -1,4 +1,5 @@
-use crate::media_capture_n_encoding::{framergb8::{FrameRgb8}};
+use crate::logger::logger::Logger;
+use crate::media_capture_n_encoding::framergb8::FrameRgb8;
 
 pub struct EncodedFrame {
     pub data: Vec<u8>,
@@ -25,14 +26,14 @@ impl EncodedFrame {
     }
 }
 
-pub trait EncodeFrame{
+pub trait EncodeFrame {
     type Error;
 
     fn encode(&mut self, frame: &FrameRgb8) -> Result<EncodedFrame, Self::Error>;
 }
 
 #[derive(Debug)]
-pub enum EncodingError<E>{
+pub enum EncodingError<E> {
     CantCreateEncoder(E),
     EncodingError(E),
     FormatConversionError(E),
@@ -50,9 +51,10 @@ impl H264Encoder {
         Ok(Self { encoder })
     }
 
-    pub fn force_intra_frame(&mut self){
+    pub fn force_intra_frame(&mut self) {
         self.encoder.force_intra_frame();
-        println!("The encoder was forced to produce a new keyframe");
+        let logger = Logger::new("H264Encoder", "media_call.log");
+        logger.info("el encoder fue forzado a producir un nuevo keyframe");
     }
 }
 
@@ -61,16 +63,18 @@ impl EncodeFrame for H264Encoder {
 
     fn encode(&mut self, frame: &FrameRgb8) -> Result<EncodedFrame, Self::Error> {
         let (width, height) = frame.dimensions();
-        
+
         // RGB => YUV
         let rgb_source = formats::RgbSliceU8::new(frame.data(), (width, height));
         let yuv_source = formats::YUVBuffer::from_rgb8_source(rgb_source);
-        
-        let encoded = self.encoder.encode(&yuv_source)
-            .map_err( EncodingError::EncodingError)?;
-        
+
+        let encoded = self
+            .encoder
+            .encode(&yuv_source)
+            .map_err(EncodingError::EncodingError)?;
+
         let encoded_data = encoded.to_vec();
-        
+
         Ok(EncodedFrame {
             data: encoded_data,
             dimensions: (width, height),

@@ -1,23 +1,27 @@
+use crate::logger::logger::SimpleLogger;
 use crate::peer::errors::PeerError;
 use crate::peer::transport::Transport;
 use crate::protocol::peer_server::{ACTION_LIST_CALLS, decode_message};
 use crate::sdp::errors::ErrorSDP;
-use crate::sdp::{MediaDescription, SessionDescription};
 use crate::sdp::ssrc::Ssrc;
+use crate::sdp::{MediaDescription, SessionDescription};
 
 /// Signaling parametrizado por el tipo de transporte T
 pub struct Signaling<T: Transport> {
     sdp_local: Option<SessionDescription>,
     sdp_remote: Option<SessionDescription>,
     transport: Option<T>,
+    logger: SimpleLogger,
 }
 
 impl<T: Transport> Signaling<T> {
     pub fn new() -> Self {
+        let logger = SimpleLogger::new("Signaling", "signaling.log");
         Signaling {
             sdp_local: None,
             sdp_remote: None,
             transport: None,
+            logger,
         }
     }
 
@@ -29,7 +33,7 @@ impl<T: Transport> Signaling<T> {
     pub fn get_local_sdp_text(&self) -> Result<String, PeerError> {
         self.sdp_local
             .as_ref()
-            .map(|sdp| sdp.to_string())
+            .map(|sdp| sdp.to_str())
             .ok_or(PeerError::ConnectionError("No local SDP available".into()))
     }
 
@@ -42,6 +46,7 @@ impl<T: Transport> Signaling<T> {
         let offer: SessionDescription =
             SessionDescription::nueva_oferta(session_id, version, medias);
         self.sdp_local = Some(offer);
+        self.logger.info("Offer generado");
         Ok(())
     }
 
@@ -54,6 +59,7 @@ impl<T: Transport> Signaling<T> {
             local.validate(remote)?;
             Ok(())
         } else {
+            self.logger.error("Faltan SDPs para validar");
             Err(PeerError::SignalingError(
                 "No se pudo validar la conexión".into(),
             ))
@@ -62,14 +68,16 @@ impl<T: Transport> Signaling<T> {
 
     pub fn generate_answer(&mut self) -> Result<(), PeerError> {
         if let Some(remote) = &self.sdp_remote {
-            let sdp_local = self
-                .sdp_local
-                .as_ref()
-                .ok_or(PeerError::SignalingError("No hay SDP local".into()))?;
+            let sdp_local = self.sdp_local.as_ref().ok_or_else(|| {
+                self.logger.error("No hay SDP local para answer");
+                PeerError::SignalingError("No hay SDP local".into())
+            })?;
             let answer = sdp_local.generate_answer(remote)?;
             self.sdp_local = Some(answer);
+            self.logger.info("Answer generado");
             Ok(())
         } else {
+            self.logger.error("No hay SDP remoto para answer");
             Err(PeerError::SignalingError(
                 "No se pudo generar la respuesta SDP".into(),
             ))
@@ -85,13 +93,16 @@ impl<T: Transport> Signaling<T> {
         let transport = self.get_transport()?;
         let bytes = transport.receive()?;
         let raw_text = String::from_utf8(bytes).map_err(|_| {
+            self.logger.error("Error parseando UTF-8");
             PeerError::SdpError(ErrorSDP::FormatoInvalido("No se pudo parsear UTF-8".into()))
         })?;
         let msg = decode_message(&raw_text).map_err(|_| {
+            self.logger.error("Mensaje mal formado");
             PeerError::SdpError(ErrorSDP::FormatoInvalido("Mensaje mal formado".into()))
         })?;
         let sdp_text = msg.payload.trim_end_matches(['|', '\n']);
         self.sdp_remote = Some(SessionDescription::parsear_cadena(sdp_text)?);
+        self.logger.info("SDP recibido");
         Ok(())
     }
 

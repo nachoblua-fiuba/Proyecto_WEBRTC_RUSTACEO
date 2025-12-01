@@ -1,11 +1,13 @@
+use crate::ice_stun::credentials::IceCredentials;
+use crate::logger::logger::SimpleLogger;
 use crate::sdp::errors::ErrorSDP;
 use crate::sdp::media_attribute::MediaAttribute;
 use crate::sdp::media_description::MediaDescription;
+use crate::sdp::ssrc::Ssrc;
 use crate::sdp::utils::{
     generar_sesion_respuesta, validar_media_compatible, validar_numero_medios,
 };
 use crate::sdp::utils::{parsear_linea, parsear_linea_origen, parsear_medio};
-use crate::sdp::ssrc::Ssrc;
 
 #[derive(Debug, PartialEq)]
 pub struct SessionDescription {
@@ -58,7 +60,7 @@ impl SessionDescription {
 
     /// Parsea una cadena de texto SDP para llenar la estructura de datos.
     pub fn parsear_cadena(texto_sdp: &str) -> Result<Self, ErrorSDP> {
-        let mut lineas = texto_sdp.lines().peekable(); 
+        let mut lineas = texto_sdp.lines().peekable();
         let mut session_info = SessionDescription {
             session_id: String::new(),
             session_version: 0,
@@ -73,13 +75,15 @@ impl SessionDescription {
             match clave {
                 "o" => parsear_linea_origen(valor, &mut session_info)?,
                 "m" => {
-                    let media_desc = parsear_medio(valor, &mut lineas)?; 
+                    let media_desc = parsear_medio(valor, &mut lineas)?;
                     session_info.media_descriptions.push(media_desc);
                 }
                 _ => {}
             }
         }
         if session_info.session_id.is_empty() {
+            let logger = SimpleLogger::new("SessionDescription", "sdp.log");
+            logger.error("Falta línea 'o=' en el SDP");
             return Err(ErrorSDP::CampoFaltante(
                 "Línea 'o=' (origen de sesión) es requerida.".to_string(),
             ));
@@ -88,7 +92,7 @@ impl SessionDescription {
     }
 
     ///Transforma a texto la SessionDescription
-    pub fn to_string(&self) -> String {
+    pub fn to_str(&self) -> String {
         let mut sdp = String::new();
         sdp.push_str(&self.formatear_cabecera());
         for medio in self.media_descriptions() {
@@ -188,6 +192,37 @@ impl SessionDescription {
         }
 
         ssrcs
+    }
+
+    pub fn create_credentials(&self) -> Result<IceCredentials, ErrorSDP> {
+        let logger = SimpleLogger::new("SessionDescription", "sdp.log");
+        let media = self.media_descriptions.first().ok_or_else(|| {
+            logger.error("SDP sin medias para leer credenciales ICE");
+            ErrorSDP::EstructuraInvalida("SDP sin medias para leer credenciales ICE".to_string())
+        })?;
+
+        let mut ufrag: Option<String> = None;
+        let mut pwd: Option<String> = None;
+
+        for attr in media.atributos() {
+            if let Some((key, value)) = attr.key_value() {
+                match key {
+                    "ice-ufrag" => ufrag = Some(value.to_string()),
+                    "ice-pwd" => pwd = Some(value.to_string()),
+                    _ => {}
+                }
+            }
+        }
+        let ufrag = ufrag.ok_or_else(|| {
+            logger.error("No se encontró 'ice-ufrag' en el SDP");
+            ErrorSDP::EstructuraInvalida("No se encontró 'ice-ufrag' en el SDP".to_string())
+        })?;
+
+        let pwd = pwd.ok_or_else(|| {
+            logger.error("No se encontró 'ice-pwd' en el SDP");
+            ErrorSDP::EstructuraInvalida("No se encontró 'ice-pwd' en el SDP".to_string())
+        })?;
+        Ok(IceCredentials::new(ufrag, pwd))
     }
 }
 
@@ -366,10 +401,10 @@ mod tests {
     }
 
     #[test]
-fn test_generate_answer_completo() -> Result<(), ErrorSDP> {
-    // SDP propio respuesta con varios formatos, candidatos y SSRC
-    let self_sdp = SessionDescription::parsear_cadena(
-        "v=0\r\n\
+    fn test_generate_answer_completo() -> Result<(), ErrorSDP> {
+        // SDP propio respuesta con varios formatos, candidatos y SSRC
+        let self_sdp = SessionDescription::parsear_cadena(
+            "v=0\r\n\
         o=- 100 1 IN IP4 127.0.0.1\r\n\
         s=-\r\n\
         t=0 0\r\n\
@@ -383,10 +418,10 @@ fn test_generate_answer_completo() -> Result<(), ErrorSDP> {
         a=sendrecv\r\n\
         a=ssrc:87654321 cname:userA@example.com\r\n\
         a=ssrc:87654321 msid:trackA 1234\r\n",
-    )?;
-    
-    let oferta_sdp = SessionDescription::parsear_cadena(
-        "v=0\r\n\
+        )?;
+
+        let oferta_sdp = SessionDescription::parsear_cadena(
+            "v=0\r\n\
         o=- 1 1 IN IP4 127.0.0.1\r\n\
         s=-\r\n\
         t=0 0\r\n\
@@ -398,85 +433,85 @@ fn test_generate_answer_completo() -> Result<(), ErrorSDP> {
         a=sendrecv\r\n\
         a=ssrc:12345678 cname:userB@example.com\r\n\
         a=ssrc:12345678 msid:trackB 5678\r\n",
-    )?;
+        )?;
 
-    // Generar respuesta
-    let respuesta = self_sdp.generate_answer(&oferta_sdp)?;
+        // Generar respuesta
+        let respuesta = self_sdp.generate_answer(&oferta_sdp)?;
 
-    // Verificaciones basicas
-    assert_eq!(respuesta.session_id(), oferta_sdp.session_id());
-    assert_eq!(respuesta.session_version(), oferta_sdp.session_version());
+        // Verificaciones basicas
+        assert_eq!(respuesta.session_id(), oferta_sdp.session_id());
+        assert_eq!(respuesta.session_version(), oferta_sdp.session_version());
 
-    let medio = &respuesta.media_descriptions()[0];
+        let medio = &respuesta.media_descriptions()[0];
 
-    // Formatos comunes: solo 8 y 101
-    let formatos_esperados = vec![8, 101];
-    let formatos_actual: Vec<u8> = medio.formatos().to_vec();
-    assert_eq!(formatos_actual, formatos_esperados);
+        // Formatos comunes: solo 8 y 101
+        let formatos_esperados = vec![8, 101];
+        let formatos_actual: Vec<u8> = medio.formatos().to_vec();
+        assert_eq!(formatos_actual, formatos_esperados);
 
-    assert!(
-        medio
+        assert!(
+            medio
+                .atributos()
+                .any(|a| matches!(a, MediaAttribute::RtpMap { payload: 8, .. }))
+        );
+        assert!(
+            medio
+                .atributos()
+                .any(|a| matches!(a, MediaAttribute::RtpMap { payload: 101, .. }))
+        );
+        assert!(
+            medio
+                .atributos()
+                .any(|a| matches!(a, MediaAttribute::Candidate(_)))
+        );
+        assert!(
+            medio
+                .atributos()
+                .any(|a| matches!(a, MediaAttribute::Direction(_)))
+        );
+
+        // Verificar SSRCs
+        let ssrcs: Vec<(u32, String, String)> = medio
             .atributos()
-            .any(|a| matches!(a, MediaAttribute::RtpMap { payload: 8, .. }))
-    );
-    assert!(
-        medio
-            .atributos()
-            .any(|a| matches!(a, MediaAttribute::RtpMap { payload: 101, .. }))
-    );
-    assert!(
-        medio
-            .atributos()
-            .any(|a| matches!(a, MediaAttribute::Candidate(_)))
-    );
-    assert!(
-        medio
-            .atributos()
-            .any(|a| matches!(a, MediaAttribute::Direction(_)))
-    );
+            .filter_map(|a| {
+                if let MediaAttribute::Ssrc {
+                    id,
+                    attribute,
+                    value,
+                } = a
+                {
+                    Some((*id, attribute.clone(), value.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect();
 
-    // Verificar SSRCs
-    let ssrcs: Vec<(u32, String, String)> = medio
-        .atributos()
-        .filter_map(|a| {
-            if let MediaAttribute::Ssrc { id, attribute, value } = a {
-                Some((*id, attribute.clone(), value.clone()))
-            } else {
-                None
-            }
-        })
-        .collect();
+        // Debe contener solo los SSRCs locales
+        assert!(
+            ssrcs
+                .iter()
+                .any(|(id, attr, _)| *id == 87654321 && attr == "cname")
+        );
+        assert!(
+            ssrcs
+                .iter()
+                .any(|(id, attr, _)| *id == 87654321 && attr == "msid")
+        );
+        assert!(!ssrcs.iter().any(|(id, _attr, _)| *id == 12345678));
 
-    // Debe contener solo los SSRCs locales
-    assert!(
-        ssrcs
-            .iter()
-            .any(|(id, attr, _)| *id == 87654321 && attr == "cname")
-    );
-    assert!(
-        ssrcs
-            .iter()
-            .any(|(id, attr, _)| *id == 87654321 && attr == "msid")
-    );
-    assert!(
-        !ssrcs
-            .iter()
-            .any(|(id, _attr, _)| *id == 12345678)
-    );
+        // Verificar atributos que no deberían estar
+        assert!(
+            !medio
+                .atributos()
+                .any(|a| matches!(a, MediaAttribute::RtpMap { payload: 0, .. }))
+        );
+        assert!(
+            !medio
+                .atributos()
+                .any(|a| matches!(a, MediaAttribute::RtpMap { payload: 9, .. }))
+        );
 
-    // Verificar atributos que no deberían estar 
-    assert!(
-        !medio
-            .atributos()
-            .any(|a| matches!(a, MediaAttribute::RtpMap { payload: 0, .. }))
-    );
-    assert!(
-        !medio
-            .atributos()
-            .any(|a| matches!(a, MediaAttribute::RtpMap { payload: 9, .. }))
-    );
-
-    Ok(())
-}
-
+        Ok(())
+    }
 }

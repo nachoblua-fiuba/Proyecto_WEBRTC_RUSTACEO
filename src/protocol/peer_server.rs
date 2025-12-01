@@ -24,7 +24,7 @@ pub enum ProtocolError {
     InvalidFormat(String),
 }
 
-/// Codifica el mensaje en formato pipe 
+/// Codifica el mensaje en formato pipe
 pub fn encode_message(msg: &Message) -> Result<String, ProtocolError> {
     if msg.call_id.trim().is_empty() {
         return Err(ProtocolError::MissingField("call_id"));
@@ -43,7 +43,7 @@ pub fn encode_message(msg: &Message) -> Result<String, ProtocolError> {
     ))
 }
 
-/// Decodifica el mensaje en formato pipe 
+/// Decodifica el mensaje en formato pipe
 pub fn decode_message(input: &str) -> Result<Message, ProtocolError> {
     let line = input.trim_end_matches('\n');
     let mut parts = line.splitn(5, '|');
@@ -80,7 +80,7 @@ pub fn make_host_create_call_message(addr: &str, sdp_offer: &str) -> Message {
     Message {
         role: ROLE_HOST,
         action: ACTION_CREATE_CALL,
-        call_id: "0".to_string(), 
+        call_id: "0".to_string(),
         addr: addr.to_string(),
         payload: sdp_offer.to_string(),
     }
@@ -101,9 +101,9 @@ pub fn make_guest_view_calls_message(addr: &str) -> Message {
     Message {
         role: ROLE_GUEST,
         action: ACTION_LIST_CALLS,
-        call_id: "0".to_string(), 
+        call_id: "0".to_string(),
         addr: addr.to_string(),
-        payload: String::new(), 
+        payload: String::new(),
     }
 }
 

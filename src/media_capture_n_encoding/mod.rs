@@ -2,7 +2,8 @@ pub mod framergb8;
 pub mod opencvsource;
 
 pub mod decodedframeiterator;
-pub mod videopipeline;
 pub mod encodedframergb8;
+pub mod frameassembly;
+pub mod framejitterbuffer;
 pub mod mediaerror;
-pub mod videopipeline_ui;
+pub mod videopipeline;

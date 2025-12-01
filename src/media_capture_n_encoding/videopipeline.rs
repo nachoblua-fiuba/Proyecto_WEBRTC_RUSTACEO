@@ -1,447 +1,1075 @@
 use super::encodedframergb8::{EncodeFrame, EncodedFrame, H264Encoder};
-use super::framergb8::{GenerateFrameRgb8, FrameRgb8};
+use super::framergb8::{FrameRgb8, GenerateFrameRgb8};
 use super::{decodedframeiterator, opencvsource};
 
-use crate::rtp;
+use crate::config::utils::{load_u8_or_default, load_u32_or_default, load_usize_or_default};
+use crate::ice_stun::IceTransport;
+use crate::logger::logger::Logger;
+use crate::media_capture_n_encoding::frameassembly::{FrameAssemblerConfig, RtpFrameAssembler};
+use crate::media_capture_n_encoding::framejitterbuffer::FrameJitterBuffer;
 use crate::rtp::h264rtp_packetizer::H264RtpPacketizer;
-use crate::rtp::rtcp::Rtcp; 
-use crate::ice::IceTransport;
+use crate::rtp::rtcp::Rtcp;
+use crate::rtp::rtcp_stats::{RtcpStats, RtcpStatsTracker};
+use crate::rtp::srtcp::SrtcpContext;
+use crate::rtp::srtp::SrtpContext;
 
-use std::sync::{Arc, RwLock};
-use std::thread;
-use std::sync::mpsc::{self, Receiver, SyncSender, Sender};
-
+use std::io::ErrorKind;
 use std::net::SocketAddr;
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::{Arc, Mutex, RwLock};
+use std::thread::{self, sleep};
 
 use super::decodedframeiterator::DecodeFrame;
-
+use crate::media_capture_n_encoding::mediaerror::MediaError;
 use std::net::UdpSocket;
 
-use crate::media_capture_n_encoding::mediaerror::MediaError;
+use std::time::{Duration, Instant};
 
-
-pub fn main_thread_sender (
-    rtp_transport: IceTransport,
-    rtcp_transport: IceTransport,
-    ssrc_sender: u32,
-    _ssrc_receiver: u32,
-) -> Result<(),MediaError> {
-    let receiver_rtp_addr = *rtp_transport.remote_addr();
-    
-    // Extract sockets from transports
-    let rtp_socket = rtp_transport.socket().try_clone()
-        .map_err(|_| MediaError::CloningError("Failed to clone RTP socket".to_string()))?;
-    let rtcp_socket = rtcp_transport.socket().try_clone()
-        .map_err(|_| MediaError::CloningError("Failed to clone RTCP socket".to_string()))?;
-    
-    // Create shared latest available frame buffer with RwLock
-    let buffer = Arc::new(RwLock::new(None::<FrameRgb8>));
-    
-    // Create channel for encoded frames from encoding_thread to sending_thread
-    let (tx, rx) = mpsc::sync_channel(0);
-    
-    // Create channel for messages from sending_thread to encoding_thread
-    let (ready_tx, ready_rx) = mpsc::sync_channel(0);
-    
-    // Create channel for PLI requests from RTCP listener to encoding thread
-    let (pli_tx, pli_rx) = mpsc::channel();
-    
-    // Create capture thread
-    let buffer_clone = Arc::clone(&buffer);
-    let capture_handle = thread::Builder::new()
-        .name("capture-thread".to_string())
-        .spawn(move || {
-            let _ = capture_loop(buffer_clone);
-        })
-        .map_err(|_| MediaError::SpawnError("Failed to spawn capture thread".to_string()))?;
-    
-    // Create RTCP listener thread (receives PLI from receiver)
-    let rtcp_listener_handle = thread::Builder::new()
-        .name("rtcp-listener-thread".to_string())
-        .spawn(move || {
-            let _ = rtcp_listener_loop(rtcp_socket, pli_tx, ssrc_sender);
-        })
-        .map_err(|_| MediaError::SpawnError("Failed to spawn RTCP listener thread".to_string()))?;
-    
-    // Create encoding thread
-    let buffer_clone = Arc::clone(&buffer);
-    let encoding_handle = thread::Builder::new()
-        .name("encoding-thread".to_string())
-        .spawn(move || {
-            let _ = encoding_loop(buffer_clone, tx, ready_rx, pli_rx);
-        })
-        .map_err(|_| MediaError::SpawnError("Failed to spawn encoding thread".to_string()))?;
-    
-    // Create sending thread
-    let sending_handle = thread::Builder::new()
-        .name("sending-thread".to_string())
-        .spawn(move || {
-            let _ = sending_loop(rx, ready_tx, rtp_socket, receiver_rtp_addr);
-        })
-        .map_err(|_| MediaError::SpawnError("Failed to spawn sending thread".to_string()))?;
-
-    // Join threads
-    capture_handle.join().ok();
-    rtcp_listener_handle.join().ok();
-    encoding_handle.join().ok();
-    sending_handle.join().ok();
-
-    Ok(())
+/// comunicacion entre threads para RTCP
+#[derive(Debug)]
+pub enum RtcpMessage {
+    RequestPli,
+    SentRtpPacket { timestamp: u32, payload_size: usize },
 }
 
-
-
-// RTCP listener thread
-pub fn rtcp_listener_loop(
-    socket: UdpSocket,
-    pli_sender: Sender<()>,
-    local_ssrc: u32,
-) -> Result<(), MediaError> {
-    
-    println!("[RTCP-LISTENER] Started, listening for PLI requests");
-    
-    loop {
-        let mut buf = [0u8; 1500];
-        
-        match socket.recv_from(&mut buf) {
-            Ok((size, src_addr)) => {
-                // parse RTCP packet
-                match Rtcp::desde_bytes(&buf[..size]) {
-                    Ok(rtcp) => {
-                        if rtcp.es_pli() {
-                            // PLI nuestro?
-                            if let Some(ssrc_media) = rtcp.ssrc_media {
-                                if ssrc_media == local_ssrc {
-                                    println!("[RTCP-LISTENER] Received PLI request from {} for SSRC {:x}", 
-                                        src_addr, ssrc_media);
-                                    
-                                    // Send PLI Request
-                                    if let Err(e) = pli_sender.send(()) {
-                                        eprintln!("[RTCP-LISTENER] Failed to send PLI notification: {}", e);
-                                        continue;
-                                    }
-                                } else {
-                                    println!("[RTCP-LISTENER] PLI for different SSRC {:x}, ignoring", ssrc_media);
-                                }
-                            }
-                        } else if rtcp.es_bye() {
-                            println!("[RTCP-LISTENER] Received BYE from {}", src_addr);
-                            // implementar BYE mas adelante
-                            continue;
-                        }
-                    }
-                    Err(e) => {
-                        eprintln!("[RTCP-LISTENER] RTCP Parsing Error: {}", e);
-                        // se ignora un paquete RTCP malformado
-                        continue;
-                    }
-                }
-            }
-            Err(e) => {
-                eprintln!("[RTCP-LISTENER] Socket error: {}", e);
-                continue;
-            }
-        }
-    }
-}
-
-
-// RTCP sender thread - sends PLI requests when notified by decoder
-pub fn rtcp_sender_loop(
-    socket: UdpSocket,
-    pli_receiver: Receiver<()>,
-    remote_rtcp_addr: SocketAddr,
+pub struct BidirectionalMediaPipeline {
     local_ssrc: u32,
     remote_ssrc: u32,
-) -> Result<(), MediaError> {
-    println!("[RTCP-SENDER] Started, will send PLI to {}", remote_rtcp_addr);
-    
-    loop {
-        match pli_receiver.recv() {
-            Ok(()) => {
-                // PLI Request by decoding thread
-                println!("[RTCP-SENDER] Decoder requested keyframe, sending PLI to {}", remote_rtcp_addr);
-                
-                let pli_packet = Rtcp::nuevo_pli(local_ssrc, remote_ssrc);
-                let pli_bytes = pli_packet.a_bytes();
-                
-                match socket.send_to(&pli_bytes, remote_rtcp_addr) {
-                    Ok(bytes_sent) => {
-                        println!("[RTCP-SENDER] Sent PLI ({} bytes)", bytes_sent);
-                    }
-                    Err(e) => {
-                        eprintln!("[RTCP-SENDER] Failed to send PLI: {}", e);
-                        continue;
-                    }
-                }
+    shutdown_lock: Arc<RwLock<bool>>,
+    srtp_send: Option<SrtpContext>,
+    srtp_recv: Option<SrtpContext>,
+    srtcp_send: Option<SrtcpContext>,
+    srtcp_recv: Option<SrtcpContext>,
+    stats_sender: Option<Sender<RtcpStats>>,
+}
+
+// video pipeline bidireccional
+impl BidirectionalMediaPipeline {
+    pub fn new(
+        local_ssrc: u32,
+        remote_ssrc: u32,
+        shutdown_lock: Arc<RwLock<bool>>,
+        stats_sender: Option<Sender<RtcpStats>>,
+    ) -> Self {
+        Self {
+            local_ssrc,
+            remote_ssrc,
+            shutdown_lock,
+            srtp_send: None,
+            srtp_recv: None,
+            srtcp_send: None,
+            srtcp_recv: None,
+            stats_sender,
+        }
+    }
+
+    pub fn initialize_srtp(
+        &mut self,
+        dtls_keying_material: &[u8],
+        i_am_client: bool,
+    ) -> Result<(), MediaError> {
+        if dtls_keying_material.len() != 60 {
+            return Err(MediaError::CryptoError(
+                "DTLS keying material debe ser 60 bytes".to_string(),
+            ));
+        }
+
+        let logger = Logger::new("SRTP-INIT-BIDIR", "media_call.log");
+        logger.info("inicializando SRTP/SRTCP desde DTLS keying material");
+
+        let (send_key, send_salt, recv_key, recv_salt) =
+            Self::extract_srtp_keys(dtls_keying_material, i_am_client)?;
+
+        self.srtp_send = Some(SrtpContext::new(send_key, send_salt, self.local_ssrc));
+        self.srtp_recv = Some(SrtpContext::new(recv_key, recv_salt, self.remote_ssrc));
+        self.srtcp_send = Some(SrtcpContext::new(send_key, send_salt, self.local_ssrc));
+        self.srtcp_recv = Some(SrtcpContext::new(recv_key, recv_salt, self.remote_ssrc));
+
+        logger.info("SRTP/SRTCP inicializado con exito");
+        Ok(())
+    }
+
+    /// extrae claves SRTP y sales del DTLS keying material
+    fn extract_srtp_keys(
+        keying_material: &[u8],
+        i_am_client: bool,
+    ) -> Result<([u8; 16], [u8; 14], [u8; 16], [u8; 14]), MediaError> {
+        let client_key: [u8; 16] = keying_material[0..16]
+            .try_into()
+            .map_err(|_| MediaError::CryptoError("fallo al extraer client key".to_string()))?;
+        let server_key: [u8; 16] = keying_material[16..32]
+            .try_into()
+            .map_err(|_| MediaError::CryptoError("fallo al extraer server key".to_string()))?;
+        let client_salt: [u8; 14] = keying_material[32..46]
+            .try_into()
+            .map_err(|_| MediaError::CryptoError("fallo al extraer client salt".to_string()))?;
+        let server_salt: [u8; 14] = keying_material[46..60]
+            .try_into()
+            .map_err(|_| MediaError::CryptoError("fallo al extraer server salt".to_string()))?;
+
+        if i_am_client {
+            Ok((client_key, client_salt, server_key, server_salt))
+        } else {
+            Ok((server_key, server_salt, client_key, client_salt))
+        }
+    }
+
+    pub fn shutdown(&self) {
+        if let Ok(mut lock) = self.shutdown_lock.write() {
+            *lock = true;
+            let logger = Logger::new("SHUTDOWN-BIDIR", "media_call.log");
+            logger.info("shutdown lock activado para todas las threads");
+        }
+    }
+
+    pub fn start(
+        &mut self,
+        rtp_send_transport: IceTransport,
+        rtp_recv_transport: IceTransport,
+        rtcp_transport: IceTransport,
+        feed_local: Option<SyncSender<FrameRgb8>>,
+        feed_remote: SyncSender<FrameRgb8>,
+    ) -> Result<(), MediaError> {
+        if self.srtp_send.is_none()
+            || self.srtp_recv.is_none()
+            || self.srtcp_send.is_none()
+            || self.srtcp_recv.is_none()
+        {
+            return Err(MediaError::CryptoError(
+                "SRTP no inicializado. Llamar a initialize_srtp() primero".to_string(),
+            ));
+        }
+
+        let remote_rtp_addr = *rtp_send_transport.remote_addr();
+        let remote_rtcp_addr = *rtcp_transport.remote_addr();
+
+        // clonar sockets
+        let rtp_send_socket = rtp_send_transport
+            .socket()
+            .try_clone()
+            .map_err(|_| MediaError::CloningError("fallo al clonar socket RTP send".to_string()))?;
+        let rtp_recv_socket = rtp_recv_transport
+            .socket()
+            .try_clone()
+            .map_err(|_| MediaError::CloningError("fallo al clonar socket RTP recv".to_string()))?;
+        let rtcp_send_socket = rtcp_transport
+            .socket()
+            .try_clone()
+            .map_err(|_| MediaError::CloningError("fallo al clonar socket RTCP".to_string()))?;
+        let rtcp_recv_socket = rtcp_transport.socket().try_clone().map_err(|_| {
+            MediaError::CloningError("fallo al clonar socket RTCP para recv".to_string())
+        })?;
+
+        // take contextos SRTP
+        let srtp_send = self.srtp_send.take().unwrap();
+        let srtp_recv = self.srtp_recv.take().unwrap();
+        let srtcp_send = self.srtcp_send.take().unwrap();
+        let srtcp_recv = self.srtcp_recv.take().unwrap();
+
+        // tracker de stats compartido
+        let stats_tracker = Arc::new(Mutex::new(RtcpStatsTracker::new(
+            self.local_ssrc,
+            self.remote_ssrc,
+            self.stats_sender.clone(),
+        )));
+
+        // channels - SEND PATH: capture -> encode -> send
+        let buffer = Arc::new(RwLock::new(None::<FrameRgb8>));
+        let (encoded_tx, encoded_rx) = mpsc::sync_channel(0);
+        let (ready_tx, ready_rx) = mpsc::sync_channel(0);
+
+        // channels - RECEIVE PATH: network -> assemble -> decode -> jitter buffer -> display
+        let (assembled_tx, assembled_rx) = mpsc::sync_channel(10);
+        let (decoded_tx, decoded_rx) = mpsc::sync_channel(5);
+
+        let (pli_tx, pli_rx) = mpsc::channel::<()>();
+        let (rtcp_msg_tx, rtcp_msg_rx) = mpsc::channel::<RtcpMessage>();
+
+        let shutdown_lock = Arc::clone(&self.shutdown_lock);
+        let local_ssrc = self.local_ssrc;
+        let remote_ssrc = self.remote_ssrc;
+
+        // spawn de todas las threads
+        let capture_handle = Self::spawn_capture_thread(
+            Arc::clone(&buffer),
+            feed_local,
+            Arc::clone(&shutdown_lock),
+        )?;
+
+        let encoding_handle = Self::spawn_encoding_thread(
+            Arc::clone(&buffer),
+            encoded_tx,
+            ready_rx,
+            pli_rx,
+            Arc::clone(&shutdown_lock),
+        )?;
+
+        let sending_handle = Self::spawn_sending_thread(
+            encoded_rx,
+            ready_tx,
+            rtp_send_socket,
+            remote_rtp_addr,
+            srtp_send,
+            Arc::clone(&stats_tracker),
+            Arc::clone(&shutdown_lock),
+        )?;
+
+        let receiving_handle = Self::spawn_receiving_thread(
+            rtp_recv_socket,
+            assembled_tx,
+            srtp_recv,
+            Arc::clone(&stats_tracker),
+            Arc::clone(&shutdown_lock),
+        )?;
+
+        let decoding_handle = Self::spawn_decoding_thread(
+            assembled_rx,
+            decoded_tx,
+            rtcp_msg_tx.clone(),
+            Arc::clone(&shutdown_lock),
+        )?;
+
+        let target_fps = load_u32_or_default("media", "target_fps", 60);
+        let initial_buffer_delay_ms =
+            load_usize_or_default("media", "initial_buffer_delay_ms", 100) as u64;
+
+        let jitter_handle = Self::spawn_jitter_display_thread(
+            decoded_rx,
+            feed_remote,
+            Arc::clone(&shutdown_lock),
+            target_fps,
+            initial_buffer_delay_ms,
+        )?;
+
+        let rtcp_handle = Self::spawn_rtcp_thread(
+            rtcp_send_socket,
+            rtcp_recv_socket,
+            remote_rtcp_addr,
+            local_ssrc,
+            remote_ssrc,
+            srtcp_send,
+            srtcp_recv,
+            Arc::clone(&stats_tracker),
+            rtcp_msg_rx,
+            pli_tx,
+            shutdown_lock,
+        )?;
+
+        capture_handle.join().ok();
+        encoding_handle.join().ok();
+        sending_handle.join().ok();
+        receiving_handle.join().ok();
+        decoding_handle.join().ok();
+        jitter_handle.join().ok();
+        rtcp_handle.join().ok();
+
+        Ok(())
+    }
+
+    fn spawn_capture_thread(
+        buffer: Arc<RwLock<Option<FrameRgb8>>>,
+        feed_local: Option<SyncSender<FrameRgb8>>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<thread::JoinHandle<()>, MediaError> {
+        let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
+        thread::Builder::new()
+            .name("bidir-capture".to_string())
+            .spawn(move || {
+                Self::run_with_error_logging("CAPTURE", shutdown_for_wrapper, || {
+                    Self::capture_loop(buffer, feed_local, shutdown_lock)
+                });
+            })
+            .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de captura".to_string()))
+    }
+
+    fn spawn_encoding_thread(
+        buffer: Arc<RwLock<Option<FrameRgb8>>>,
+        encoded_tx: SyncSender<EncodedFrame>,
+        ready_rx: Receiver<()>,
+        pli_rx: Receiver<()>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<thread::JoinHandle<()>, MediaError> {
+        let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
+        thread::Builder::new()
+            .name("bidir-encoding".to_string())
+            .spawn(move || {
+                Self::run_with_error_logging("ENCODING", shutdown_for_wrapper, || {
+                    Self::encoding_loop(buffer, encoded_tx, ready_rx, pli_rx, shutdown_lock)
+                });
+            })
+            .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de encoding".to_string()))
+    }
+
+    fn spawn_sending_thread(
+        encoded_rx: Receiver<EncodedFrame>,
+        ready_tx: SyncSender<()>,
+        socket: UdpSocket,
+        remote_addr: SocketAddr,
+        srtp_send: SrtpContext,
+        stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<thread::JoinHandle<()>, MediaError> {
+        let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
+        thread::Builder::new()
+            .name("bidir-sending".to_string())
+            .spawn(move || {
+                Self::run_with_error_logging("SENDING", shutdown_for_wrapper, || {
+                    Self::srtp_sending_loop(
+                        encoded_rx,
+                        ready_tx,
+                        socket,
+                        remote_addr,
+                        srtp_send,
+                        stats_tracker,
+                        shutdown_lock,
+                    )
+                });
+            })
+            .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de sending".to_string()))
+    }
+
+    fn spawn_receiving_thread(
+        socket: UdpSocket,
+        assembled_tx: SyncSender<(EncodedFrame, u32)>,
+        srtp_recv: SrtpContext,
+        stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<thread::JoinHandle<()>, MediaError> {
+        let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
+        thread::Builder::new()
+            .name("bidir-receiving".to_string())
+            .spawn(move || {
+                Self::run_with_error_logging("RECEIVING", shutdown_for_wrapper, || {
+                    Self::srtp_receiving_loop(
+                        socket,
+                        assembled_tx,
+                        srtp_recv,
+                        stats_tracker,
+                        shutdown_lock,
+                    )
+                });
+            })
+            .map_err(|_| {
+                MediaError::SpawnError("fallo al spawnear thread de receiving".to_string())
+            })
+    }
+
+    fn spawn_decoding_thread(
+        assembled_rx: Receiver<(EncodedFrame, u32)>,
+        decoded_tx: SyncSender<FrameRgb8>,
+        rtcp_msg_tx: Sender<RtcpMessage>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<thread::JoinHandle<()>, MediaError> {
+        let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
+        thread::Builder::new()
+            .name("bidir-decoding".to_string())
+            .spawn(move || {
+                Self::run_with_error_logging("DECODING", shutdown_for_wrapper, || {
+                    Self::decoding_loop(assembled_rx, decoded_tx, rtcp_msg_tx, shutdown_lock)
+                });
+            })
+            .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de decoding".to_string()))
+    }
+
+    fn spawn_jitter_display_thread(
+        decoded_rx: Receiver<FrameRgb8>,
+        feed_remote: SyncSender<FrameRgb8>,
+        shutdown_lock: Arc<RwLock<bool>>,
+        target_fps: u32,
+        initial_buffer_delay_ms: u64,
+    ) -> Result<thread::JoinHandle<()>, MediaError> {
+        let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
+        thread::Builder::new()
+            .name("bidir-jitter-display".to_string())
+            .spawn(move || {
+                Self::run_with_error_logging("JITTER-DISPLAY", shutdown_for_wrapper, || {
+                    Self::jitter_display_loop(
+                        decoded_rx,
+                        feed_remote,
+                        shutdown_lock,
+                        target_fps,
+                        initial_buffer_delay_ms,
+                    )
+                });
+            })
+            .map_err(|_| {
+                MediaError::SpawnError("fallo al spawnear thread de jitter/display".to_string())
+            })
+    }
+
+    fn spawn_rtcp_thread(
+        send_socket: UdpSocket,
+        recv_socket: UdpSocket,
+        remote_addr: SocketAddr,
+        local_ssrc: u32,
+        remote_ssrc: u32,
+        srtcp_send: SrtcpContext,
+        srtcp_recv: SrtcpContext,
+        stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
+        rtcp_msg_rx: Receiver<RtcpMessage>,
+        pli_tx: Sender<()>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<thread::JoinHandle<()>, MediaError> {
+        let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
+        thread::Builder::new()
+            .name("bidir-rtcp".to_string())
+            .spawn(move || {
+                Self::run_with_error_logging("RTCP", shutdown_for_wrapper, || {
+                    Self::rtcp_handler_loop(
+                        send_socket,
+                        recv_socket,
+                        remote_addr,
+                        local_ssrc,
+                        remote_ssrc,
+                        srtcp_send,
+                        srtcp_recv,
+                        stats_tracker,
+                        rtcp_msg_rx,
+                        pli_tx,
+                        shutdown_lock,
+                    )
+                });
+            })
+            .map_err(|_| {
+                MediaError::SpawnError("fallo al spawnear thread de RTCP handler".to_string())
+            })
+    }
+
+    fn capture_loop(
+        buffer: Arc<RwLock<Option<FrameRgb8>>>,
+        feed_local: Option<SyncSender<FrameRgb8>>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<(), MediaError> {
+        let camera_index = load_usize_or_default("media", "camera_index", 0) as i32;
+        let mut source = opencvsource::OpencvSource::new(camera_index)
+            .map_err(|_| MediaError::CaptureError("no se pudo abrir la camara".to_string()))?;
+
+        loop {
+            if Self::check_shutdown(&shutdown_lock) {
+                let logger = Logger::new("BIDIR-CAPTURE", "media_call.log");
+                logger.info("Shutdown");
+                break Ok(());
             }
-            Err(e) => {
-                eprintln!("[RTCP-SENDER] Channel error: {}", e);
-                Err(MediaError::ChannelError("RTCP sender channel error".to_string()))?;
+
+            let nuevo_frame = source.next_frame().map_err(|_| {
+                MediaError::CaptureError("no se pudo conseguir un nuevo frame".to_string())
+            })?;
+
+            if let Some(ref sender) = feed_local {
+                sender.send(nuevo_frame.clone()).ok();
+            }
+
+            if let Ok(mut writer) = buffer.write() {
+                *writer = Some(nuevo_frame);
             }
         }
     }
-}
 
+    fn encoding_loop(
+        buffer: Arc<RwLock<Option<FrameRgb8>>>,
+        sender: SyncSender<EncodedFrame>,
+        receiver: Receiver<()>,
+        pli_receiver: Receiver<()>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<(), MediaError> {
+        let mut encoder = H264Encoder::new()
+            .map_err(|_| MediaError::EncodingError("no se pudo crear el encoder".to_string()))?;
 
-// Capture loop
-pub fn capture_loop(buffer: Arc<RwLock<Option<FrameRgb8>>>) -> Result<(), MediaError> {
-    let mut source = opencvsource::OpencvSource::new(0)
-        .map_err(|_| MediaError::CaptureError("No se pudo abrir la camara".to_string()))?;
-    
-    loop {
-        let nuevo_frame = source.next_frame()
-            .map_err(|_| MediaError::CaptureError("No se pudo conseguir un nuevo frame".to_string()))?;
-        
-        let mut writer = buffer.write()
-            .map_err(|_| MediaError::CaptureError("Hubo un error al tratar de obtener el lock".to_string()))?;
-        *writer = Some(nuevo_frame);
-    }
-}
+        let logger = Logger::new("BIDIR-ENCODING", "media_call.log");
+        loop {
+            if Self::check_shutdown(&shutdown_lock) {
+                logger.info("Shutdown");
+                break Ok(());
+            }
 
-
-pub fn encoding_loop(
-    buffer: Arc<RwLock<Option<FrameRgb8>>>,
-    sender: SyncSender<EncodedFrame>,
-    receiver: Receiver<()>,
-    pli_receiver: Receiver<()>,
-) -> Result<(), MediaError> {
-    let mut encoder = H264Encoder::new()
-        .map_err(|_| MediaError::EncodingError("No se pudo crear el encoder".to_string()))?;
-
-    loop {
-        
-        // Check for PLI (non-blocking)
-        match pli_receiver.try_recv() {
-            Ok(()) => {
+            // PLI requests
+            if pli_receiver.try_recv().is_ok() {
+                logger.info("PLI recibido, forzando keyframe");
                 encoder.force_intra_frame();
             }
-            Err(mpsc::TryRecvError::Empty) => {
-                // No PLI pendiente
+
+            let encoded = {
+                let reader = buffer.read().map_err(|_| {
+                    MediaError::CaptureError("no se pudo adquirir el frame".to_string())
+                })?;
+
+                match reader.as_ref() {
+                    Some(frame) => encoder
+                        .encode(frame)
+                        .map_err(|_| MediaError::EncodingError("fallo al encodear".to_string()))?,
+                    None => {
+                        drop(reader);
+                        continue;
+                    }
+                }
+            };
+
+            if sender.send(encoded).is_err() {
+                logger.info("canal de envio cerrado, terminando");
+                break Ok(());
             }
-            Err(mpsc::TryRecvError::Disconnected) => {
-                eprintln!("[ENCODING] PLI channel disconnected");
-                Err(MediaError::ChannelError("PLI channel disconnected".to_string()))?;
+
+            if receiver.recv().is_err() {
+                logger.info("canal de ready cerrado, terminando");
+                break Ok(());
             }
         }
-        
-        let encoded = {
-            let reader = buffer.read()
-                .map_err(|_| MediaError::CaptureError("no se pudo adquirir el frame actual para leer".to_string()))?;
-            
-            match reader.as_ref() {
-                Some(frame) => {
-                    encoder.encode(frame)
-                        .map_err(|_| MediaError::EncodingError("Failed to encode frame".to_string()))?
-                },
-                None => {
-                    drop(reader);
-                    continue;
+    }
+
+    fn srtp_sending_loop(
+        receiver: Receiver<EncodedFrame>,
+        sender: SyncSender<()>,
+        socket: UdpSocket,
+        receiver_addr: SocketAddr,
+        mut srtp_send: SrtpContext,
+        stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<(), MediaError> {
+        let mtu = load_usize_or_default("rtp", "mtu", 1400);
+        let payload_type = load_u8_or_default("rtp", "payload_type", 96);
+        let timestamp_increment = load_u32_or_default("rtp", "timestamp_increment", 3000);
+
+        let mut packetizer = H264RtpPacketizer::new(mtu, payload_type);
+        let mut timestamp: u32 = 0;
+
+        let logger = Logger::new("BIDIR-SENDING", "media_call.log");
+        loop {
+            if Self::check_shutdown(&shutdown_lock) {
+                logger.info("Shutdown");
+                break Ok(());
+            }
+
+            let encoded_frame = match receiver.recv() {
+                Ok(frame) => frame,
+                Err(_) => {
+                    logger.info("canal de frames cerrado, terminando");
+                    break Ok(());
+                }
+            };
+
+            Self::send_rtp_packets(
+                &encoded_frame,
+                timestamp,
+                &mut packetizer,
+                &mut srtp_send,
+                &socket,
+                receiver_addr,
+                &stats_tracker,
+            );
+
+            timestamp = timestamp.wrapping_add(timestamp_increment);
+
+            sender.send(()).ok();
+        }
+    }
+
+    /// paquetizar y enviar un frame codificado como paquetes RTP
+    fn send_rtp_packets(
+        encoded_frame: &EncodedFrame,
+        timestamp: u32,
+        packetizer: &mut H264RtpPacketizer,
+        srtp_send: &mut SrtpContext,
+        socket: &UdpSocket,
+        receiver_addr: SocketAddr,
+        stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
+    ) {
+        let rtp_packets = packetizer.packetize(&encoded_frame.data, timestamp);
+
+        for rtp_packet in &rtp_packets {
+            let packet_size = rtp_packet.len();
+
+            match srtp_send.protect(rtp_packet) {
+                Ok(srtp_packet) => {
+                    socket.send_to(&srtp_packet, receiver_addr).ok();
+
+                    if let Ok(mut tracker) = stats_tracker.lock() {
+                        tracker.record_sent_packet(timestamp, packet_size);
+                    }
+                }
+                Err(e) => {
+                    let logger = Logger::new("BIDIR-SENDING", "media_call.log");
+                    logger.error(&format!("fallo al proteger paquete: {:?}", e));
                 }
             }
-        };
-        
-        println!("[ENCODING] Sending encoded frame to sending thread");
-        if let Err(e) = sender.send(encoded) {
-            Err(MediaError::ChannelError(format!("Failed to send encoded frame: {:?}", e)))?;
         }
-        
-        match receiver.recv() {
-            Ok(_) => {
-                println!("[ENCODING] Sending finished sending, continuing");
-                continue;
-            },
-            Err(_) => {
-                Err(MediaError::ChannelError("No pude recibir de sending_loop".to_string()))?;
+    }
+
+    fn srtp_receiving_loop(
+        socket: UdpSocket,
+        sender: SyncSender<(EncodedFrame, u32)>,
+        mut srtp_recv: SrtpContext,
+        stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<(), MediaError> {
+        let max_wait_ms = load_usize_or_default("media", "frame_max_wait_ms", 150) as u64;
+        let max_frames = load_usize_or_default("media", "max_frames_buffered", 5);
+        let max_gap = load_usize_or_default("media", "max_seq_gap", 50) as u16;
+        let socket_timeout = load_usize_or_default("media", "socket_read_timeout_ms", 5000) as u64;
+        let recv_buffer_size = load_usize_or_default("rtp", "recv_buffer_size", 2000);
+
+        let config = FrameAssemblerConfig {
+            max_wait_time: Duration::from_millis(max_wait_ms),
+            max_frames_buffered: max_frames,
+            max_seq_gap: max_gap,
+        };
+        let mut assembler = RtpFrameAssembler::new(config);
+
+        socket
+            .set_read_timeout(Some(Duration::from_millis(socket_timeout)))
+            .ok();
+
+        let logger = Logger::new("BIDIR-RECEIVING", "media_call.log");
+        let mut buf = vec![0u8; recv_buffer_size];
+
+        loop {
+            if Self::check_shutdown(&shutdown_lock) {
+                logger.info("shutdown");
+                break Ok(());
+            }
+            match socket.recv_from(&mut buf) {
+                Ok((size, _)) => {
+                    let rtp_packet = match srtp_recv.unprotect(&buf[..size]) {
+                        Ok(packet) => packet,
+                        Err(_) => continue,
+                    };
+
+                    Self::track_received_packet(&rtp_packet, &stats_tracker);
+
+                    if let Some((frame, ts)) = assembler.add_packet(&rtp_packet) {
+                        if sender.send((frame, ts)).is_err() {
+                            logger.info("canal decoder cerrado, terminando");
+                            break Ok(());
+                        }
+                    }
+                }
+                Err(ref e)
+                    if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut =>
+                {
+                    logger.info("socket WouldBlock o TimedOut");
+                    break Ok(());
+                }
+                Err(_) => continue,
             }
         }
     }
-}
 
-
-pub fn sending_loop(
-    receiver: Receiver<EncodedFrame>,
-    sender: SyncSender<()>,
-    socket: UdpSocket,
-    receiver_addr: std::net::SocketAddr,
-) -> Result<(), MediaError> {
-    let mut packetizer = H264RtpPacketizer::new(1400, 96);
-    let mut timestamp: u32 = 0;
-    const TIMESTAMP_INCREMENTO: u32 = 3000;
-
-    loop {
-        let encoded_frame = receiver.recv().map_err(|_| MediaError::ChannelError("Failed to receive encoded frame".to_string()))?;
-        println!("[SENDING] Received encoded frame");
-
-        let (width, height) = encoded_frame.dimensions;
-        let data = &encoded_frame.data;
-        
-        let rtp_packets = packetizer.packetize(data, timestamp);
-        
-        println!("[SENDER] Sending frame ({}x{}, {} bytes, {} RTP packets)",
-            width, height, data.len(), rtp_packets.len());
-
-        for packet in &rtp_packets {
-            socket.send_to(packet.as_ref(), receiver_addr)
-                .map_err(|_| MediaError::SocketError("Failed to send packet".to_string()))?;
+    /// parsear header RTP y trackear paquete recibido para las stats RTCP
+    fn track_received_packet(rtp_packet: &[u8], stats_tracker: &Arc<Mutex<RtcpStatsTracker>>) {
+        if rtp_packet.len() < 12 {
+            return;
         }
 
-        timestamp = timestamp.wrapping_add(TIMESTAMP_INCREMENTO);
-        
-        sender.send(())
-            .map_err(|_| MediaError::ChannelError("Failed to send Ok".to_string()))?;
+        let seq = u16::from_be_bytes([rtp_packet[2], rtp_packet[3]]);
+        let timestamp =
+            u32::from_be_bytes([rtp_packet[4], rtp_packet[5], rtp_packet[6], rtp_packet[7]]);
+
+        if let Ok(mut tracker) = stats_tracker.lock() {
+            tracker.record_received_packet(seq, timestamp);
+        }
     }
-}
 
+    /// loop de decodificacion - recibe frames codificados ensamblados y decodifica lo mas rapido posible
+    fn decoding_loop(
+        receiver: Receiver<(EncodedFrame, u32)>,
+        sender: SyncSender<FrameRgb8>,
+        rtcp_msg_tx: Sender<RtcpMessage>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<(), MediaError> {
+        let mut decoder = decodedframeiterator::H264Decoder::new()
+            .map_err(|_| MediaError::DecodingError("no se pudo crear el decoder".to_string()))?;
 
-pub fn receiving_loop(
-    socket: UdpSocket,
-    sender: SyncSender<Option<EncodedFrame>>,
-) -> Result<(), MediaError> {
-    
-    let mut current_timestamp: Option<u32> = None;
-    let mut frame_nals: Vec<Vec<u8>> = Vec::new();
-    let mut fu_buffer: Vec<u8> = Vec::new();
-    let mut last_sequence: Option<u16> = None;
+        let decode_errors_before_decoder_reset =
+            load_usize_or_default("media", "decode_errors_before_decoder_reset", 3);
+        let logger = Logger::new("BIDIR-DECODING", "media_call.log");
+        let mut error_count = 0;
 
-    loop {
-        let mut buf = [0u8; 2000];
-        match socket.recv_from(&mut buf) {
-            Ok((size, _)) => {
-                let Some(rtp_info) = rtp::h264rtp_packetizer::parse_rtp_packet(&buf[..size]) else {
-                    eprintln!("Failed to parse RTP packet");
+        loop {
+            if Self::check_shutdown(&shutdown_lock) {
+                logger.info("Shutdown");
+                break Ok(());
+            }
+
+            let (encoded_frame, _timestamp) = match receiver.recv() {
+                Ok(data) => data,
+                Err(_) => {
+                    logger.info("canal assembler->decoder cerrado, terminando");
+                    break Ok(());
+                }
+            };
+
+            match decoder.decode(&encoded_frame) {
+                Ok(Some(frame)) => {
+                    error_count = 0;
+                    if sender.try_send(frame).is_err() {
+                        logger.info("canal a jitter buffer lleno, descartando frame");
+                    }
+                }
+                Ok(None) => {
                     continue;
+                }
+                Err(_) => {
+                    let _ = rtcp_msg_tx.send(RtcpMessage::RequestPli);
+                    error_count += 1;
+                    if error_count >= decode_errors_before_decoder_reset {
+                        let _ = decoder.reset_decoder();
+                        error_count = 0;
+                    }
+                }
+            }
+        }
+    }
+
+    fn jitter_display_loop(
+        decoded_rx: Receiver<FrameRgb8>,
+        display_tx: SyncSender<FrameRgb8>,
+        shutdown_lock: Arc<RwLock<bool>>,
+        target_fps: u32,
+        initial_buffer_delay_ms: u64,
+    ) -> Result<(), MediaError> {
+        let frame_interval = Duration::from_secs_f64(1.0 / target_fps as f64);
+        let mut buffer = FrameJitterBuffer::new(Duration::from_millis(initial_buffer_delay_ms));
+
+        let logger = Logger::new("BIDIR-JITTER-DISPLAY", "media_call.log");
+        let mut next_display_time = Instant::now();
+
+        loop {
+            if Self::check_shutdown(&shutdown_lock) {
+                logger.info("Shutdown");
+                break Ok(());
+            }
+
+            // vaciar todos los frames decodificados disponibles al jitter buffer
+            while let Ok(frame) = decoded_rx.try_recv() {
+                buffer.push(frame);
+            }
+
+            // esperar hasta el proximo tiempo de display
+            let now = Instant::now();
+            if next_display_time > now {
+                sleep(next_display_time - now);
+            }
+
+            // intentar obtener un frame del jitter buffer
+            if let Some(frame) = buffer.pop() {
+                // enviar a display
+                if display_tx.send(frame).is_err() {
+                    logger.info("canal de display cerrado, terminando");
+                    break Ok(());
+                }
+            }
+
+            next_display_time += frame_interval;
+        }
+    }
+
+    /// handler RTCP unificado: envia SR con bloques RR periodicamente, recibe SR/RR, maneja solicitudes PLI y envio/recepcion de BYEs
+    fn rtcp_handler_loop(
+        send_socket: UdpSocket,
+        recv_socket: UdpSocket,
+        remote_rtcp_addr: SocketAddr,
+        local_ssrc: u32,
+        remote_ssrc: u32,
+        mut srtcp_send: SrtcpContext,
+        mut srtcp_recv: SrtcpContext,
+        stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
+        rtcp_msg_rx: Receiver<RtcpMessage>,
+        pli_tx: Sender<()>,
+        shutdown_lock: Arc<RwLock<bool>>,
+    ) -> Result<(), MediaError> {
+        let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+        logger.info("handler RTCP iniciado para SR/RR bidireccional");
+
+        let rtcp_read_timeout_ms =
+            load_usize_or_default("rtcp", "rtcp_read_timeout_ms", 100) as u64;
+        let sr_interval_secs = load_usize_or_default("rtcp", "sr_interval_secs", 5) as u64;
+        let stats_report_interval_secs =
+            load_usize_or_default("rtcp", "stats_report_interval_secs", 10) as u64;
+
+        recv_socket
+            .set_read_timeout(Some(Duration::from_millis(rtcp_read_timeout_ms)))
+            .ok();
+
+        let mut last_sr_time = Instant::now();
+        let mut last_stats_report = Instant::now();
+        let sr_interval = Duration::from_secs(sr_interval_secs);
+        let stats_report_interval = Duration::from_secs(stats_report_interval_secs);
+        let mut current_timestamp: u32 = 0;
+        let mut pending_pli = false;
+
+        let rtcp_buffer_size = load_usize_or_default("rtcp", "rtcp_recv_buffer_size", 1500);
+        let mut rtcp_buffer = vec![0u8; rtcp_buffer_size];
+
+        loop {
+            if Self::check_shutdown(&shutdown_lock) {
+                logger.info("shutdown, enviando BYE");
+                Self::send_bye(&send_socket, remote_rtcp_addr, local_ssrc, &mut srtcp_send);
+                break Ok(());
+            }
+
+            // procesar mensajes internos
+            Self::process_rtcp_messages(&rtcp_msg_rx, &mut pending_pli, &mut current_timestamp);
+
+            // enviar PLI si fue solicitado
+            if pending_pli {
+                Self::send_pli(
+                    &send_socket,
+                    remote_rtcp_addr,
+                    local_ssrc,
+                    remote_ssrc,
+                    &mut srtcp_send,
+                );
+                pending_pli = false;
+            }
+
+            // enviar SR periodico con bloque RR
+            if last_sr_time.elapsed() >= sr_interval {
+                Self::send_sr(
+                    &send_socket,
+                    remote_rtcp_addr,
+                    current_timestamp,
+                    &stats_tracker,
+                    &mut srtcp_send,
+                );
+                last_sr_time = Instant::now();
+            }
+
+            // snapshot de estadisticas periodico para monitoreo
+            if last_stats_report.elapsed() >= stats_report_interval {
+                Self::log_stats_report(&stats_tracker);
+                last_stats_report = Instant::now();
+            }
+
+            // recibir y manejar paquetes RTCP entrantes
+            if Self::receive_and_handle_rtcp(
+                &recv_socket,
+                &mut srtcp_recv,
+                &stats_tracker,
+                &pli_tx,
+                local_ssrc,
+                &shutdown_lock,
+                &mut rtcp_buffer,
+            ) {
+                break Ok(());
+            }
+        }
+    }
+
+    /// procesar mensajes RTCP internos de otros threads
+    fn process_rtcp_messages(
+        rtcp_msg_rx: &Receiver<RtcpMessage>,
+        pending_pli: &mut bool,
+        current_timestamp: &mut u32,
+    ) {
+        while let Ok(msg) = rtcp_msg_rx.try_recv() {
+            match msg {
+                RtcpMessage::RequestPli => *pending_pli = true,
+                RtcpMessage::SentRtpPacket { timestamp, .. } => *current_timestamp = timestamp,
+            }
+        }
+    }
+
+    /// enviar paquete PLI (Picture Loss Indication)
+    fn send_pli(
+        socket: &UdpSocket,
+        remote_addr: SocketAddr,
+        local_ssrc: u32,
+        remote_ssrc: u32,
+        srtcp_send: &mut SrtcpContext,
+    ) {
+        let pli = Rtcp::nuevo_pli(local_ssrc, remote_ssrc);
+        if let Ok(srtcp_bytes) = srtcp_send.protect(&pli.a_bytes()) {
+            if socket.send_to(&srtcp_bytes, remote_addr).is_ok() {
+                let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+                logger.info(&format!("PLI enviado a {:08X}", remote_ssrc));
+            }
+        }
+    }
+
+    /// enviar SR (Sender Report) con bloque RR
+    fn send_sr(
+        socket: &UdpSocket,
+        remote_addr: SocketAddr,
+        current_timestamp: u32,
+        stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
+        srtcp_send: &mut SrtcpContext,
+    ) {
+        if let Ok(mut tracker) = stats_tracker.lock() {
+            let sr = tracker.generate_sr(current_timestamp);
+
+            if let Ok(srtcp_bytes) = srtcp_send.protect(&sr.a_bytes()) {
+                if socket.send_to(&srtcp_bytes, remote_addr).is_ok() {
+                    if let Some(ref si) = sr.sender_info {
+                        let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+                        logger.info(&format!(
+                            "SR enviado: {} paquetes enviados, {} octetos | RR: recibidos={}, perdidos={}, jitter={}",
+                            si.packet_count,
+                            si.octet_count,
+                            tracker.receiver_stats.packets_received,
+                            tracker.receiver_stats.cumulative_lost(),
+                            tracker.receiver_stats.jitter as u32
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    /// enviar paquete BYE
+    fn send_bye(
+        socket: &UdpSocket,
+        remote_addr: SocketAddr,
+        local_ssrc: u32,
+        srtcp_send: &mut SrtcpContext,
+    ) {
+        let bye = Rtcp::nuevo_bye(local_ssrc, Some("conexion cerrada".to_string()));
+        if let Ok(srtcp_bytes) = srtcp_send.protect(&bye.a_bytes()) {
+            let _ = socket.send_to(&srtcp_bytes, remote_addr);
+        }
+    }
+
+    /// loguear reporte de estadisticas
+    fn log_stats_report(stats_tracker: &Arc<Mutex<RtcpStatsTracker>>) {
+        if let Ok(tracker) = stats_tracker.lock() {
+            let stats = tracker.snapshot_and_report();
+            let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+            logger.info(&format!("reporte de estadisticas:\n{}", stats));
+        }
+    }
+
+    /// recibir y manejar paquetes RTCP entrantes. Retorna true si debe terminar el loop (BYE recibido)
+    fn receive_and_handle_rtcp(
+        recv_socket: &UdpSocket,
+        srtcp_recv: &mut SrtcpContext,
+        stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
+        pli_tx: &Sender<()>,
+        local_ssrc: u32,
+        shutdown_lock: &Arc<RwLock<bool>>,
+        buf: &mut [u8],
+    ) -> bool {
+        match recv_socket.recv_from(buf) {
+            Ok((size, src_addr)) => {
+                let rtcp_bytes = match srtcp_recv.unprotect(&buf[..size]) {
+                    Ok(b) => b,
+                    Err(_) => return false,
                 };
 
-                // Packet loss?
-                if let Some(last_seq) = last_sequence {
-                    let expected_seq = last_seq.wrapping_add(1);
-                    if rtp_info.sequence_number != expected_seq {
-                        println!("[RECEIVER] Packet loss detected (expected seq {}, got {})",
-                            expected_seq, rtp_info.sequence_number);
-                        
-                        // Reset state
-                        current_timestamp = None;
-                        frame_nals.clear();
-                        fu_buffer.clear();
+                match Rtcp::desde_bytes(&rtcp_bytes) {
+                    Ok(rtcp) => Self::handle_rtcp_packet(
+                        &rtcp,
+                        src_addr,
+                        stats_tracker,
+                        pli_tx,
+                        local_ssrc,
+                        shutdown_lock,
+                    ),
+                    Err(e) => {
+                        let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+                        logger.error(&format!("fallo al parsear RTCP: {}", e));
+                        false
                     }
-                }
-                last_sequence = Some(rtp_info.sequence_number);
-
-                // New frame?
-                if current_timestamp != Some(rtp_info.timestamp) {
-                    if !frame_nals.is_empty() {
-                        println!("[RECEIVER] Incomplete frame discarded, moving to new frame");
-                    }
-                    
-                    current_timestamp = Some(rtp_info.timestamp);
-                    frame_nals.clear();
-                    fu_buffer.clear();
-                }
-
-                // Different NAL unit types
-                let nal_type = rtp_info.payload[0] & 0x1F;
-                
-                match nal_type {
-                    1..=23 => {
-                        // Single NAL unit
-                        frame_nals.push(rtp_info.payload);
-                    }
-                    24 => {
-                        // STAP-A - multiple NAL units
-                        let nals = rtp::h264rtp_packetizer::depacketize_rtp_payload(&rtp_info.payload);
-                        frame_nals.extend(nals);
-                    }
-                    28 => {
-                        // FU-A - fragment
-                        let fu_header = rtp_info.payload[1];
-                        let start = (fu_header & 0x80) != 0;
-                        let end = (fu_header & 0x40) != 0;
-                        let nal_type = fu_header & 0x1F;
-                        
-                        if start {
-                            fu_buffer.clear();
-                            let fu_indicator = rtp_info.payload[0];
-                            let nri = (fu_indicator >> 5) & 0x03;
-                            let reconstructed_header = (nri << 5) | nal_type;
-                            fu_buffer.push(reconstructed_header);
-                            fu_buffer.extend_from_slice(&rtp_info.payload[2..]);
-                        } else {
-                            fu_buffer.extend_from_slice(&rtp_info.payload[2..]);
-                        }
-                        
-                        if end {
-                            frame_nals.push(fu_buffer.clone());
-                            fu_buffer.clear();
-                        }
-                    }
-                    _ => {
-                        eprintln!("Unknown NAL type: {}", nal_type);
-                    }
-                }
-
-                // Complete frame?
-                if rtp_info.marker {
-                    let mut frame_data = Vec::new();
-                    for nal in &frame_nals {
-                        frame_data.extend_from_slice(&[0x00, 0x00, 0x01]);
-                        frame_data.extend_from_slice(nal);
-                    }
-
-                    println!("[RECEIVER] Received complete frame ({} NALs, {} bytes total)",
-                        frame_nals.len(), frame_data.len());
-
-                    sender.send(Some(EncodedFrame {
-                        data: frame_data,
-                        dimensions: (1920, 1080),
-                    })).ok();
-
-                    current_timestamp = None;
-                    frame_nals.clear();
                 }
             }
-            Err(_e) => {
-                continue;
+            Err(ref e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
+                false
+            }
+            Err(e) => {
+                let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+                logger.error(&format!("error de socket: {}", e));
+                false
             }
         }
+    }
+
+    /// manejar un paquete RTCP individual. Retorna true si se recibio BYE
+    fn handle_rtcp_packet(
+        rtcp: &Rtcp,
+        src_addr: SocketAddr,
+        stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
+        pli_tx: &Sender<()>,
+        local_ssrc: u32,
+        shutdown_lock: &Arc<RwLock<bool>>,
+    ) -> bool {
+        let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+        if rtcp.es_sr() {
+            logger.info(&format!("SR recibido de {}", src_addr));
+            if let Ok(mut tracker) = stats_tracker.lock() {
+                tracker.process_incoming_sr(rtcp);
+            }
+        } else if rtcp.es_rr() {
+            logger.info(&format!("RR recibido de {}", src_addr));
+            if let Ok(mut tracker) = stats_tracker.lock() {
+                tracker.process_incoming_rr(rtcp);
+            }
+        } else if rtcp.es_pli() {
+            if let Some(ssrc_media) = rtcp.ssrc_media {
+                if ssrc_media == local_ssrc {
+                    logger.info("PLI recibido para nuestro stream");
+                    let _ = pli_tx.send(());
+                }
+            }
+        } else if rtcp.es_bye() {
+            logger.info(&format!("BYE recibido de {}", src_addr));
+            Self::trigger_shutdown(shutdown_lock);
+            return true;
+        }
+        false
+    }
+
+    pub fn get_shutdown_lock(&self) -> Arc<RwLock<bool>> {
+        Arc::clone(&self.shutdown_lock)
+    }
+
+    /// verificar si se ha senalado shutdown
+    fn check_shutdown(shutdown_lock: &Arc<RwLock<bool>>) -> bool {
+        shutdown_lock.read().map(|lock| *lock).unwrap_or(false)
+    }
+
+    /// disparar senal de shutdown
+    fn trigger_shutdown(shutdown_lock: &Arc<RwLock<bool>>) {
+        if let Ok(mut lock) = shutdown_lock.write() {
+            *lock = true;
+        }
+    }
+
+    /// wrapper para ejecutar loops con logging de errores
+    fn run_with_error_logging<F>(thread_name: &str, shutdown_lock: Arc<RwLock<bool>>, loop_fn: F)
+    where
+        F: FnOnce() -> Result<(), MediaError>,
+    {
+        let logger = Logger::new(&format!("BIDIR-{}", thread_name), "media_call.log");
+        match loop_fn() {
+            Ok(()) => {
+                logger.info("thread terminada correctamente");
+            }
+            Err(e) => {
+                logger.error(&format!("thread terminada con error: {:?}", e));
+            }
+        }
+        Self::trigger_shutdown(&shutdown_lock);
     }
 }
 
-
-pub fn decoding_loop(
-    receiver: Receiver<Option<EncodedFrame>>,
-    sender: SyncSender<FrameRgb8>,
-    pli_requester: Sender<()>,
+pub fn create_bidirectional_pipeline(
+    rtp_send_transport: IceTransport,
+    rtp_recv_transport: IceTransport,
+    rtcp_transport: IceTransport,
+    local_ssrc: u32,
+    remote_ssrc: u32,
+    dtls_keying_material: &[u8],
+    i_am_client: bool,
+    feed_local: Option<SyncSender<FrameRgb8>>,
+    feed_remote: SyncSender<FrameRgb8>,
+    stats_sender: Option<Sender<RtcpStats>>,
+    shutdown_lock: Arc<RwLock<bool>>,
 ) -> Result<(), MediaError> {
-    let mut decoder = decodedframeiterator::H264Decoder::new()
-        .map_err(|_| MediaError::DecodingError("no se pudo crear el decoder".to_string()))?;
-    
-    let mut contador_errores_seguidos = 0;
-    loop {
-        let encoded_option = receiver.recv()
-            .map_err(|_| MediaError::ChannelError("no se pudo leer del channel recv->decoder".to_string()))?;
-
-        match encoded_option {
-            Some(encoded_frame) => {
-                match decoder.decode(&encoded_frame) {
-                    Ok(Some(frame)) => {contador_errores_seguidos = 0;
-                        sender.send(frame).map_err(|_| MediaError::ChannelError("no se pudo usar el canal".to_string()))?;
-                    },
-                    _ => {
-                        contador_errores_seguidos += 1;
-                        if contador_errores_seguidos >= 10{
-                            decoder.reset_decoder()?;
-                            contador_errores_seguidos = 0;
-                        }
-                        println!("[DECODER] Error decoding frame, requesting keyframe via RTCP");
-                        pli_requester.send(()).map_err(|_| MediaError::ChannelError("no se pudo notificar al rtcp sender".to_string()))?;
-                        continue;
-                    },
-                }
-            }
-            None => {
-                continue;
-            }
-        }
-    }
+    let mut pipeline =
+        BidirectionalMediaPipeline::new(local_ssrc, remote_ssrc, shutdown_lock, stats_sender);
+    pipeline.initialize_srtp(dtls_keying_material, i_am_client)?;
+    pipeline.start(
+        rtp_send_transport,
+        rtp_recv_transport,
+        rtcp_transport,
+        feed_local,
+        feed_remote,
+    )
 }

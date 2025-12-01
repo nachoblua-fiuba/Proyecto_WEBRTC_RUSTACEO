@@ -1,9 +1,8 @@
-use std::io::{BufReader, Read};
-use std::net::TcpStream;
+use std::io::BufRead;
 
 /// Lee desde el stream hasta encontrar el delimitador de mensaje
-pub fn read_until_delimiter(
-    reader: &mut BufReader<TcpStream>,
+pub fn read_until_delimiter<R: BufRead>(
+    reader: &mut R,
     delimiter: &str,
 ) -> Result<Option<String>, std::io::Error> {
     let mut buffer = Vec::new();

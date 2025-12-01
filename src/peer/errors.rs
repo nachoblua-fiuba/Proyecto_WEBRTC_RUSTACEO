@@ -1,4 +1,5 @@
-use crate::ice::errors::IceError;
+use crate::ice_stun::errors::IceError;
+use crate::protocol::errors::ProtocolError;
 use crate::sdp::ErrorSDP;
 
 #[derive(Debug)]
@@ -21,6 +22,8 @@ pub enum PeerError {
     TransportNotConnected,
 
     IceError(IceError),
+
+    NoDataAvailable,
 }
 
 impl std::fmt::Display for PeerError {
@@ -33,6 +36,7 @@ impl std::fmt::Display for PeerError {
             PeerError::GeneralError(msg) => write!(f, "GeneralError: {msg}"),
             PeerError::TransportNotConnected => writeln!(f, "Error: Transport not connected"),
             PeerError::IceError(err) => write!(f, "{err}"),
+            PeerError::NoDataAvailable => writeln!(f, "Error: No Data Available"),
         }
     }
 }
@@ -46,5 +50,20 @@ impl From<ErrorSDP> for PeerError {
 impl From<IceError> for PeerError {
     fn from(e: IceError) -> Self {
         PeerError::IceError(e)
+    }
+}
+
+impl From<ProtocolError> for PeerError {
+    fn from(e: ProtocolError) -> Self {
+        PeerError::SignalingError(e.to_string())
+    }
+}
+
+impl From<std::io::ErrorKind> for PeerError {
+    fn from(kind: std::io::ErrorKind) -> Self {
+        match kind {
+            std::io::ErrorKind::WouldBlock => PeerError::NoDataAvailable,
+            _ => PeerError::ConnectionError(format!("IO error: {:?}", kind)),
+        }
     }
 }

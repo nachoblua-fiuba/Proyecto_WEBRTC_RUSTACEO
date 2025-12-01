@@ -94,11 +94,11 @@ pub fn process_timeout(
     target_id: u64,
     msg_type: &str,
 ) -> Result<(), Message> {
+    let target_username = get_username_locked(state, target_id)?;
     let mut state_w = match state.write() {
         Ok(lock) => lock,
         Err(_) => return Err(build_base_ack(msg_type, "error", "Failed to acquire write lock"))
     };
-    let target_username = get_username_locked(state, target_id)?;
     if let Some(user) = state_w.get_user(target_id) {
         if user.is_diconnected() {
             state_w.mark_user_available(my_id);

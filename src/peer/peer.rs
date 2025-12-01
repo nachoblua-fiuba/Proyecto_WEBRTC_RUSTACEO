@@ -423,7 +423,9 @@ impl Peer {
             .user_id
             .ok_or_else(|| PeerError::SignalingError("No hay sesión iniciada".into()))?;
         let msg = build_timeout_message(user_id, caller_id);
-        let _response = self.send_and_receive(&msg)?;
+        println!("ENTRA 1");
+        let response = self.send_and_receive(&msg)?;
+        println!("ENTRA 2 {}", response);
         Ok(())
     }
 

@@ -233,6 +233,7 @@ impl Event {
     }
 
     pub fn execute_timeout(&self, state: &Arc<RwLock<ServerState>>) -> Message {
+
         let message = self.message();
         let msg_type = message.get_type();
         let target_id_opt = message.get("target_id").and_then(|v| v.parse::<u64>().ok());

@@ -536,47 +536,49 @@ impl ChatApp {
     }
 
     fn show_call_screen(&mut self, ui: &mut egui::Ui) {
-        ui.vertical_centered(|ui| {
-            ui.heading("En llamada");
-            ui.add_space(10.0);
+        egui::ScrollArea::vertical().show(ui, |ui|{
+            ui.vertical_centered(|ui| {
+                ui.heading("En llamada");
+                ui.add_space(10.0);
 
-            self.show_stats_panel(ui);
+                self.show_stats_panel(ui);
 
-            // Video remoto (grande)
-            ui.group(|ui| {
-                ui.set_max_size(egui::vec2(750.0, 400.0));
-                if let Some(texture) = &self.remote_texture {
-                    ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(750.0, 500.0)));
-                } else {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(220.0);
-                        ui.spinner();
-                        ui.label("Esperando video remoto...");
-                    });
+                // Video remoto (grande)
+                ui.group(|ui| {
+                    ui.set_max_size(egui::vec2(750.0, 400.0));
+                    if let Some(texture) = &self.remote_texture {
+                        ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(750.0, 500.0)));
+                    } else {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(220.0);
+                            ui.spinner();
+                            ui.label("Esperando video remoto...");
+                        });
+                    }
+                });
+
+                ui.add_space(10.0);
+
+                // Video local (pequeño)
+                ui.group(|ui| {
+                    ui.set_max_size(egui::vec2(300.0, 200.0));
+                    if let Some(texture) = &self.local_texture {
+                        ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(300.0, 200.0)));
+                    } else {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(80.0);
+                            ui.spinner();
+                            ui.label("Esperando video local...");
+                        });
+                    }
+                });
+
+                ui.add_space(10.0);
+
+                if ui.button("🔴 Colgar").clicked() {
+                    self.end_call();
                 }
             });
-
-            ui.add_space(10.0);
-
-            // Video local (pequeño)
-            ui.group(|ui| {
-                ui.set_max_size(egui::vec2(300.0, 200.0));
-                if let Some(texture) = &self.local_texture {
-                    ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(300.0, 200.0)));
-                } else {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(80.0);
-                        ui.spinner();
-                        ui.label("Esperando video local...");
-                    });
-                }
-            });
-
-            ui.add_space(10.0);
-
-            if ui.button("🔴 Colgar").clicked() {
-                self.end_call();
-            }
         });
     }
 

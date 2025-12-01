@@ -433,7 +433,8 @@ impl BidirectionalMediaPipeline {
         feed_local: Option<SyncSender<FrameRgb8>>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
-        let mut source = opencvsource::OpencvSource::new(0)
+        let camera_index = load_usize_or_default("media", "camera_index", 0) as i32;
+        let mut source = opencvsource::OpencvSource::new(camera_index)
             .map_err(|_| MediaError::CaptureError("no se pudo abrir la camara".to_string()))?;
 
         loop {
@@ -677,7 +678,7 @@ impl BidirectionalMediaPipeline {
         let mut decoder = decodedframeiterator::H264Decoder::new()
             .map_err(|_| MediaError::DecodingError("no se pudo crear el decoder".to_string()))?;
 
-        let decode_errors_before_pli = load_usize_or_default("media", "decode_errors_before_pli", 3);
+        let decode_errors_before_decoder_reset = load_usize_or_default("media", "decode_errors_before_decoder_reset", 3);
         let logger = Logger::new("BIDIR-DECODING", "media_call.log");
         let mut error_count = 0;
 
@@ -706,10 +707,10 @@ impl BidirectionalMediaPipeline {
                     continue;
                 }
                 Err(_) => {
+                    let _ = rtcp_msg_tx.send(RtcpMessage::RequestPli);
                     error_count += 1;
-                    if error_count >= decode_errors_before_pli {
+                    if error_count >= decode_errors_before_decoder_reset {
                         let _ = decoder.reset_decoder();
-                        let _ = rtcp_msg_tx.send(RtcpMessage::RequestPli);
                         error_count = 0;
                     }
                 }

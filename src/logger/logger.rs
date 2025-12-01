@@ -7,10 +7,17 @@
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Sender, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+// ========== configuracion del logger ==========
+
+/// intervalo de flush automatico (en segundos)
+const FLUSH_INTERVAL_SECS: u64 = 2;
+/// cantidad de mensajes antes de flush automatico
+const FLUSH_AFTER_MESSAGES: usize = 50;
 
 // ========== nivel de log ==========
 
@@ -54,6 +61,8 @@ enum BackendCommand {
 struct LoggerBackend {
     files: HashMap<String, File>,
     min_level: LogLevel,
+    messages_since_flush: usize,
+    last_flush: Instant,
 }
 
 impl LoggerBackend {
@@ -63,6 +72,8 @@ impl LoggerBackend {
         Self {
             files: HashMap::new(),
             min_level,
+            messages_since_flush: 0,
+            last_flush: Instant::now(),
         }
     }
 
@@ -96,25 +107,50 @@ impl LoggerBackend {
         if let Some(file) = self.get_or_create_file(&msg.file_name) {
             let _ = file.write_all(log_line.as_bytes());
         }
+
+        self.messages_since_flush += 1;
+    }
+
+    /// verifica si es necesario hacer flush y lo hace si corresponde
+    fn maybe_flush(&mut self) {
+        let should_flush = self.messages_since_flush >= FLUSH_AFTER_MESSAGES
+            || self.last_flush.elapsed() >= Duration::from_secs(FLUSH_INTERVAL_SECS);
+
+        if should_flush && self.messages_since_flush > 0 {
+            self.flush_all();
+        }
     }
 
     fn flush_all(&mut self) {
         for file in self.files.values_mut() {
             let _ = file.flush();
         }
+        self.messages_since_flush = 0;
+        self.last_flush = Instant::now();
     }
 
-    /// loop principal del backend
+    /// loop principal del backend con flush periodico
     fn run(mut self, rx: mpsc::Receiver<BackendCommand>) {
+        let timeout = Duration::from_secs(FLUSH_INTERVAL_SECS);
+        
         loop {
-            match rx.recv() {
-                Ok(BackendCommand::Log(msg)) => self.handle_message(msg),
+            match rx.recv_timeout(timeout) {
+                Ok(BackendCommand::Log(msg)) => {
+                    self.handle_message(msg);
+                    self.maybe_flush();
+                }
                 Ok(BackendCommand::Flush) => self.flush_all(),
                 Ok(BackendCommand::Shutdown) => {
                     self.flush_all();
                     break;
                 }
-                Err(_) => {
+                Err(RecvTimeoutError::Timeout) => {
+                    // timeout sin mensajes, hacer flush si hay algo pendiente
+                    if self.messages_since_flush > 0 {
+                        self.flush_all();
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => {
                     // canal cerrado, salir
                     self.flush_all();
                     break;

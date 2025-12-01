@@ -19,7 +19,6 @@ use crate::sdp::ssrc::Ssrc;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-/// Peer que maneja videollamadas P2P con autenticación
 pub struct Peer {
     identity: Identity,
     state: PeerState,
@@ -32,7 +31,6 @@ pub struct Peer {
 }
 
 impl Peer {
-    /// Crea un nuevo Peer conectándose al servidor
     pub fn connect(server_ip: &str, server_port: u16, username: &str) -> Result<Self, PeerError> {
         let logger = SimpleLogger::new("Peer", "peer.log");
         logger.info(&format!("Conectando a {}:{}", server_ip, server_port));
@@ -87,6 +85,15 @@ impl Peer {
         let msg = build_users_message(user_id);
         self.send_message(&msg)?;
         Ok(())
+    }
+
+    pub fn is_user_connected(&mut self, target_id: u64) -> Result<bool, PeerError> {
+        let users = self.get_event()?;
+        
+        match users.get(&target_id) {
+            Some((_, status)) => Ok(status == "connected"),
+            None => Ok(false),
+        }
     }
 
     pub fn get_event(&mut self) -> Result<HashMap<u64, (String, String)>, PeerError> {

@@ -112,33 +112,52 @@ pub fn initiate_call(peer: &mut Peer, callee_id: u64) -> Result<Option<CallSetup
     }
 }
 
-/// Aceptar llamada (callee)
-pub fn accept_call(peer: &mut Peer, caller_id: u64) -> Result<Option<CallSetup>, String> {
+/// Aceptar llamada
+pub fn accept_call(peer: &mut Peer, caller_id: u64, users: Vec<UserInfo>) -> Result<Option<CallSetup>, String> {
     let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
-    let transports = peer.join_videocall(caller_id).map_err(|e| {
-        logger.error(&format!("Error uniéndose a llamada: {:?}", e));
-        format!("Error joining call: {:?}", e)
-    })?;
+    let caller = users.iter().find(|u| u.id == caller_id);
+    match caller {
+        Some(caller) if caller.status == "Connected" => {
+            let transports = peer.join_videocall(caller_id).map_err(|e| {
+                logger.error(&format!("Error uniéndose a llamada: {:?}", e));
+                format!("Error joining call: {:?}", e)
+            })?;
 
-    let (rtp_transport, rtcp_transport) = setup_secure_transports(transports, false, &logger)?;
+            let (rtp_transport, rtcp_transport) = setup_secure_transports(transports, false, &logger)?;
 
-    let (ssrc_sender, ssrc_receiver) = get_ssrcs(peer)?;
+            let (ssrc_sender, ssrc_receiver) = get_ssrcs(peer)?;
 
-    let setup = setup_pipelines(
-        rtp_transport,
-        rtcp_transport,
-        ssrc_sender,
-        ssrc_receiver,
-        false,
-    )?;
-    logger.info("[Logic] Llamada aceptada exitosamente");
-    Ok(Some(setup))
+            let setup = setup_pipelines(
+                rtp_transport,
+                rtcp_transport,
+                ssrc_sender,
+                ssrc_receiver,
+                false,
+            )?;
+            logger.info("[Logic] Llamada aceptada exitosamente");
+            Ok(Some(setup))
+        }
+        Some(_caller) => {
+            logger.info(&format!("[Logic] Usuario de ID={} no esta conectado", caller_id));
+            Ok(None)
+        }
+        None => {Ok(None)}
+    }
 }
 
-pub fn reject_call(peer: &mut Peer, caller_id: u64) -> Result<(), String> {
+pub fn reject_call(peer: &mut Peer, caller_id: u64, users: Vec<UserInfo>) -> Result<(), String> {
     let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
-    let _ = peer.reject_call(caller_id);
-    logger.info(&format!("[Logic] Llamada de ID={} rechazada", caller_id));
+    let caller = users.iter().find(|u| u.id == caller_id);
+    match caller {
+        Some(caller) if caller.status == "Busy" => {
+            let _ = peer.reject_call(caller_id);
+            logger.info(&format!("[Logic] Llamada de ID={} rechazada", caller_id));
+        }
+        Some(_caller) => {
+            logger.info(&format!("[Logic] Usuario de ID={} no esta conectado", caller_id));
+        }
+        None => {}
+    }
 
     Ok(())
 }

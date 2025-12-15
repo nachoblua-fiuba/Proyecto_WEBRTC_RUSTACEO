@@ -1,5 +1,5 @@
 use crate::config::utils::load_string;
-use crate::peer::peer::Peer;
+use crate::peer::peer_logic::Peer;
 use crate::rtp::rtcp_stats::RtcpStats;
 use crate::ui::call_logic::{CallSetup, UserInfo};
 use crate::ui::ui_logic;
@@ -205,7 +205,7 @@ impl ChatApp {
                         ui.set_min_width(600.0);
 
                         ui.vertical(|ui| {
-                            ui.label(format!("{}", user.name));
+                            ui.label(user.name.to_string());
                             ui.label(format!("Estado: {}", user.status));
                         });
 

@@ -18,7 +18,7 @@ pub fn handle_call_timeout(app: &mut ChatApp) {
             logger.info("se acabo el tiempo, rechazando llamada");
             if let (Some(peer), Some(caller_id)) = (&app.peer, app.incoming_caller_id) {
                 let mut peer_lock = peer.lock().unwrap();
-                let _result = call_logic::send_timeout(&mut *peer_lock, caller_id);
+                let _result = call_logic::send_timeout(&mut peer_lock, caller_id);
             }
             app.incoming_caller_id = None;
             app.incoming_caller_name = None;
@@ -63,7 +63,7 @@ fn handle_no_call(app: &mut ChatApp) {
         let peer_clone = Arc::clone(peer);
         thread::spawn(move || {
             if let Ok(mut peer_lock) = peer_clone.lock() {
-                let _ = call_logic::hangup(&mut *peer_lock);
+                let _ = call_logic::hangup(&mut peer_lock);
             }
         });
     }
@@ -88,12 +88,11 @@ pub fn receive_call(app: &mut ChatApp) {
 }
 
 pub fn handle_frame_update(app: &mut ChatApp, ctx: &egui::Context) {
-    if app.state == AppState::InCall {
-        if let Some(setup) = app.call_setup.take() {
+    if app.state == AppState::InCall 
+        && let Some(setup) = app.call_setup.take() {
             ui_logic::update_video_frames(app, ctx, &setup);
             app.call_setup = Some(setup);
         }
-    }
 }
 
 pub fn refresh_users(app: &mut ChatApp) {

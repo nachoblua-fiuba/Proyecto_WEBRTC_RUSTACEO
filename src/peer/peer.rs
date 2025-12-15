@@ -401,7 +401,7 @@ impl Peer {
     }
 
     pub fn send_timeout(&mut self, caller_id: u64) -> Result<(), PeerError> {
-        self.logger.info(&format!("Tiempo de espera finalizado"));
+        self.logger.info("Tiempo de espera finalizado");
         let user_id = self
             .user_id
             .ok_or_else(|| PeerError::SignalingError("No hay sesión iniciada".into()))?;

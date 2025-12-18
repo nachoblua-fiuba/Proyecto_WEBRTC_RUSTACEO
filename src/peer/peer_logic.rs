@@ -212,10 +212,7 @@ impl Peer {
         &mut self,
         target_id: u64,
     ) -> Result<Option<Message>, PeerError> {
-        let timer_caller = match load_int("peer", "timer_caller") {
-            Ok(timer_callee) => timer_callee,
-            Err(_) => 30,
-        };
+        let timer_caller = load_int("peer", "timer_caller").unwrap_or(30);
         let timeout = Duration::from_secs(timer_caller);
         let start_time = Instant::now();
 

@@ -50,7 +50,10 @@ pub fn handle_register(app: &mut ChatApp) {
 pub fn refresh_users(app: &mut ChatApp) {
     if let Some(peer) = &app.peer {
         let event_opt = {
-            let mut peer_lock = peer.lock().unwrap();
+            let mut peer_lock = match peer.lock() {
+                Ok(lock) => lock,
+                Err(_) => return,
+            };
             let _ = call_logic::get_users(&mut peer_lock);
             peer_lock.get_event_user_call()
         };
@@ -111,7 +114,10 @@ pub fn initiate_call(app: &mut ChatApp, callee_id: u64) {
         let peer_clone = Arc::clone(peer);
 
         thread::spawn(move || {
-            let mut peer_lock = peer_clone.lock().unwrap();
+            let mut peer_lock = match peer_clone.lock() {
+                Ok(lock) => lock,
+                Err(_) => return,
+            };
             let result = call_logic::initiate_call(&mut peer_lock, callee_id);
             let _ = tx.send(result);
         });
@@ -123,7 +129,10 @@ pub fn initiate_call(app: &mut ChatApp, callee_id: u64) {
 
 pub fn logout(app: &mut ChatApp) {
     if let Some(peer) = &app.peer {
-        let mut peer_lock = peer.lock().unwrap();
+        let mut peer_lock = match peer.lock() {
+                Ok(lock) => lock,
+                Err(_) => return,
+            };
         let _ = call_logic::hangup(&mut peer_lock);
     }
 
@@ -137,7 +146,10 @@ pub fn accept_incoming_call(app: &mut ChatApp) {
         let peer_clone = Arc::clone(peer);
         let users_clone = app.users.clone();
         thread::spawn(move || {
-            let mut peer_lock = peer_clone.lock().unwrap();
+            let mut peer_lock = match peer_clone.lock() {
+                Ok(lock) => lock,
+                Err(_) => return,
+            };
             let result = call_logic::accept_call(&mut peer_lock, caller_id, users_clone);
             let _ = tx.send(result);
         });
@@ -152,7 +164,10 @@ pub fn accept_incoming_call(app: &mut ChatApp) {
 
 pub fn reject_incoming_call(app: &mut ChatApp) {
     if let (Some(peer), Some(caller_id)) = (&app.peer, app.incoming_caller_id) {
-        let mut peer_lock = peer.lock().unwrap();
+        let mut peer_lock = match peer.lock() {
+                Ok(lock) => lock,
+                Err(_) => return,
+            };
         let users_clone = app.users.clone();
         let _result = call_logic::reject_call(&mut peer_lock, caller_id, users_clone);
     }

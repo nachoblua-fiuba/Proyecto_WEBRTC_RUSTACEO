@@ -44,6 +44,10 @@ impl ServerState {
         self.len_users
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.users.is_empty()
+    }
+
     pub fn max_users(&self) -> u64 {
         self.max_users
     }

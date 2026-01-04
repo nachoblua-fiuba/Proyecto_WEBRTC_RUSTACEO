@@ -1,0 +1,248 @@
+use crate::config::utils::{load_u8_or_default, load_u16_or_default,
+load_u32_or_default};
+use crate::sctp::dcep_struct::{DcepConfig, DcepOpen, DcepPolicy, DcepDecision};
+use crate::sctp::errors::DcepError;
+
+pub fn parse_and_validate_dcep_open(
+    data: &[u8],
+) -> Result<DcepOpen, DcepError> {
+    if data.len() < 12 {
+        return Err(DcepError::TooShort);
+    }
+    let msg_type = data[0];
+    let dcep_open_type = load_u8_or_default(
+        "sctp",
+        "dcep_message_type_open",
+        0x03,
+    );
+    if msg_type != dcep_open_type {
+        return Err(DcepError::InvalidMessageType {
+            found: msg_type,
+            expected: dcep_open_type,
+        });
+    }
+    let channel_type = data[1];
+    let priority = u16::from_be_bytes([data[2], data[3]]);
+    let reliability_param =
+        u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
+    let label_len =
+        u16::from_be_bytes([data[8], data[9]]) as usize;
+    let protocol_len =
+        u16::from_be_bytes([data[10], data[11]]) as usize;
+    let expected_len = 12 + label_len + protocol_len;
+    if data.len() < expected_len {
+        return Err(DcepError::InvalidLengths);
+    }
+    let label_start = 12;
+    let label_end = label_start + label_len;
+    let protocol_end = label_end + protocol_len;
+    Ok(DcepOpen {
+        channel_type,
+        priority,
+        reliability_param,
+        label: data[label_start..label_end].to_vec(),
+        protocol: data[label_end..protocol_end].to_vec(),
+    })
+}
+
+pub fn validate_dcep_open_policy(
+    open: &DcepOpen,
+    policy: &DcepPolicy,
+) -> bool {
+    let channel_reliable_ordered = load_u8_or_default(
+        "sctp",
+        "channel_reliable_ordered",
+        0x00,
+    );
+    let channel_reliable_unordered = load_u8_or_default(
+        "sctp",
+        "channel_reliable_unordered",
+        0x80,
+    );
+    let channel_unreliable_ordered = load_u8_or_default(
+        "sctp",
+        "channel_unreliable_ordered",
+        0x01,
+    );
+    let channel_unreliable_unordered = load_u8_or_default(
+        "sctp",
+        "channel_unreliable_unordered",
+        0x81,
+    );
+
+    let channel_allowed = match open.channel_type {
+        v if v == channel_reliable_ordered =>
+            policy.allow_reliable_ordered,
+
+        v if v == channel_reliable_unordered =>
+            policy.allow_reliable_unordered,
+
+        v if v == channel_unreliable_ordered =>
+            policy.allow_unreliable_ordered,
+
+        v if v == channel_unreliable_unordered =>
+            policy.allow_unreliable_unordered,
+
+        _ => false,
+    };
+
+    channel_allowed
+        && open.priority <= policy.max_priority
+        && open.reliability_param <= policy.max_reliability_param
+}
+
+pub fn analyze_dcep_open(
+    data: &[u8],
+    policy: &DcepPolicy,
+) -> DcepDecision {
+    let open = match parse_and_validate_dcep_open(data) {
+        Ok(v) => v,
+        Err(_) => return DcepDecision::Reject,
+    };
+
+    if !validate_dcep_open_policy(&open, policy) {
+        return DcepDecision::Reject;
+    }
+
+    DcepDecision::Accept(dcep_ack())
+}
+
+pub fn load_dcep_config() -> DcepConfig {
+    DcepConfig {
+        message_type_open: load_u8_or_default(
+            "sctp",
+            "dcep_message_type_open",
+            0x03,
+        ),
+
+        data_channel_reliable: load_u8_or_default(
+            "sctp",
+            "data_channel_reliable",
+            0x00,
+        ),
+        data_channel_reliable_unordered: load_u8_or_default(
+            "sctp",
+            "data_channel_reliable_unordered",
+            0x80,
+        ),
+        data_channel_pr_rexmit: load_u8_or_default(
+            "sctp",
+            "data_channel_partial_reliable_rexmit",
+            0x01,
+        ),
+        data_channel_pr_rexmit_unordered: load_u8_or_default(
+            "sctp",
+            "data_channel_partial_reliable_rexmit_unordered",
+            0x81,
+        ),
+
+        // constantes de protocolo
+        priority: load_u16_or_default(
+            "sctp",
+            "dcep_priority",
+            0,
+        ),
+        reliability_param: load_u32_or_default(
+            "sctp",
+            "dcep_reliability_param",
+            0,
+        ),
+    }
+}
+
+pub fn build_dcep_channel_open_bytes(
+    cfg: &DcepConfig,
+    label: &str,
+    reliable: bool,
+    ordered: bool,
+) -> Vec<u8> {
+    let channel_type = match (reliable, ordered) {
+        (true, true) => cfg.data_channel_reliable,
+        (true, false) => cfg.data_channel_reliable_unordered,
+        (false, true) => cfg.data_channel_pr_rexmit,
+        (false, false) => cfg.data_channel_pr_rexmit_unordered,
+    };
+
+    let label_bytes = label.as_bytes();
+    let protocol_bytes: &[u8] = &[];
+
+    let label_len = label_bytes.len() as u16;
+    let protocol_len = protocol_bytes.len() as u16;
+
+    let mut buf = Vec::with_capacity(
+        12 + label_bytes.len() + protocol_bytes.len(),
+    );
+
+    // Message Type
+    buf.push(cfg.message_type_open);
+
+    // Channel Type
+    buf.push(channel_type);
+
+    // Priority
+    buf.extend_from_slice(&cfg.priority.to_be_bytes());
+
+    // Reliability Parameter
+    buf.extend_from_slice(&cfg.reliability_param.to_be_bytes());
+
+    // Label Length
+    buf.extend_from_slice(&label_len.to_be_bytes());
+
+    // Protocol Length
+    buf.extend_from_slice(&protocol_len.to_be_bytes());
+
+    // Label
+    buf.extend_from_slice(label_bytes);
+
+    // Protocol
+    buf.extend_from_slice(protocol_bytes);
+
+    buf
+}
+
+pub fn dcep_channel_open(
+    label: &str,
+    reliable: bool,
+    ordered: bool,
+) -> Vec<u8> {
+    let cfg = load_dcep_config();
+    build_dcep_channel_open_bytes(&cfg, label, reliable, ordered)
+}
+
+pub fn dcep_ack() -> Vec<u8> {
+    let dcep_ack_type = load_u8_or_default(
+        "sctp",
+        "dcep_message_type_ack",
+        0x02,
+    );
+
+    vec![dcep_ack_type]
+}
+
+pub fn is_dcep_open_packet(data: &[u8]) -> bool {
+    if data.is_empty() {
+        return false;
+    }
+
+    let dcep_open_type = load_u8_or_default(
+        "sctp",
+        "dcep_message_type_open",
+        0x03,
+    );
+
+    data[0] == dcep_open_type
+}
+
+pub fn is_dcep_ack_packet(data: &[u8]) -> bool {
+    if data.is_empty() {
+        return false;
+    }
+
+    let dcep_ack_type = load_u8_or_default(
+        "sctp",
+        "dcep_message_type_ack",
+        0x02,
+    );
+
+    data[0] == dcep_ack_type
+}

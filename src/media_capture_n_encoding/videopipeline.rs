@@ -215,6 +215,7 @@ impl BidirectionalMediaPipeline {
             srtp_send,
             Arc::clone(&stats_tracker),
             Arc::clone(&shutdown_lock),
+            local_ssrc,
         )?;
 
         let receiving_handle = Self::spawn_receiving_thread(
@@ -311,6 +312,7 @@ impl BidirectionalMediaPipeline {
         srtp_send: SrtpContext,
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
         shutdown_lock: Arc<RwLock<bool>>,
+        local_ssrc: u32,
     ) -> Result<thread::JoinHandle<()>, MediaError> {
         let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
         thread::Builder::new()
@@ -325,6 +327,7 @@ impl BidirectionalMediaPipeline {
                         srtp_send,
                         stats_tracker,
                         shutdown_lock,
+                        local_ssrc,
                     )
                 });
             })
@@ -527,12 +530,13 @@ impl BidirectionalMediaPipeline {
         mut srtp_send: SrtpContext,
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
         shutdown_lock: Arc<RwLock<bool>>,
+        local_ssrc: u32,
     ) -> Result<(), MediaError> {
         let mtu = load_usize_or_default("rtp", "mtu", 1400);
         let payload_type = load_u8_or_default("rtp", "payload_type", 96);
         let timestamp_increment = load_u32_or_default("rtp", "timestamp_increment", 3000);
 
-        let mut packetizer = H264RtpPacketizer::new(mtu, payload_type);
+        let mut packetizer = H264RtpPacketizer::new(mtu, payload_type, local_ssrc);
         let mut timestamp: u32 = 0;
 
         let logger = Logger::new("BIDIR-SENDING", "media_call.log");

@@ -198,7 +198,7 @@ impl BidirectionalMediaPipeline {
             remote_rtp_addr,
         );
 
-        let rtc_tx = mux_thread.request_sender();
+        let rtp_tx = mux_thread.request_sender();
         let rtcp_tx = mux_thread.request_sender();
         //
 
@@ -237,8 +237,7 @@ impl BidirectionalMediaPipeline {
         let sending_handle = Self::spawn_sending_thread(
             encoded_rx,
             ready_tx,
-            rtp_send_socket,
-            remote_rtp_addr,
+            rtp_tx,
             srtp_send,
             Arc::clone(&stats_tracker),
             Arc::clone(&shutdown_lock),
@@ -246,7 +245,7 @@ impl BidirectionalMediaPipeline {
         )?;
 
         let receiving_handle = Self::spawn_receiving_thread(
-            rtp_recv_socket,
+            rtp_rx,
             assembled_tx,
             srtp_recv,
             Arc::clone(&stats_tracker),
@@ -273,8 +272,8 @@ impl BidirectionalMediaPipeline {
         )?;
 
         let rtcp_handle = Self::spawn_rtcp_thread(
-            rtcp_send_socket,
-            rtcp_recv_socket,
+            rtcp_tx,
+            rtcp_rx,
             remote_rtcp_addr,
             local_ssrc,
             remote_ssrc,
@@ -334,8 +333,7 @@ impl BidirectionalMediaPipeline {
     fn spawn_sending_thread(
         encoded_rx: Receiver<EncodedFrame>,
         ready_tx: SyncSender<()>,
-        socket: UdpSocket,
-        remote_addr: SocketAddr,
+        socket_tx: Sender<Vec<u8>>,
         srtp_send: SrtpContext,
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
         shutdown_lock: Arc<RwLock<bool>>,
@@ -349,8 +347,7 @@ impl BidirectionalMediaPipeline {
                     Self::srtp_sending_loop(
                         encoded_rx,
                         ready_tx,
-                        socket,
-                        remote_addr,
+                        socket_tx,
                         srtp_send,
                         stats_tracker,
                         shutdown_lock,
@@ -362,7 +359,7 @@ impl BidirectionalMediaPipeline {
     }
 
     fn spawn_receiving_thread(
-        socket: UdpSocket,
+        socket_rx: Receiver<BorrowedBuffer>,
         assembled_tx: SyncSender<(EncodedFrame, u32)>,
         srtp_recv: SrtpContext,
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
@@ -374,7 +371,7 @@ impl BidirectionalMediaPipeline {
             .spawn(move || {
                 Self::run_with_error_logging("RECEIVING", shutdown_for_wrapper, || {
                     Self::srtp_receiving_loop(
-                        socket,
+                        socket_rx,
                         assembled_tx,
                         srtp_recv,
                         stats_tracker,
@@ -431,8 +428,8 @@ impl BidirectionalMediaPipeline {
     }
 
     fn spawn_rtcp_thread(
-        send_socket: UdpSocket,
-        recv_socket: UdpSocket,
+        socket_tx: Sender<Vec<u8>>,
+        socket_rx: Receiver<BorrowedBuffer>,
         remote_addr: SocketAddr,
         local_ssrc: u32,
         remote_ssrc: u32,
@@ -449,8 +446,8 @@ impl BidirectionalMediaPipeline {
             .spawn(move || {
                 Self::run_with_error_logging("RTCP", shutdown_for_wrapper, || {
                     Self::rtcp_handler_loop(
-                        send_socket,
-                        recv_socket,
+                        socket_tx,
+                        socket_rx,
                         remote_addr,
                         local_ssrc,
                         remote_ssrc,
@@ -552,8 +549,7 @@ impl BidirectionalMediaPipeline {
     fn srtp_sending_loop(
         receiver: Receiver<EncodedFrame>,
         sender: SyncSender<()>,
-        socket: UdpSocket,
-        receiver_addr: SocketAddr,
+        socket_tx: Sender<Vec<u8>>,
         mut srtp_send: SrtpContext,
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
         shutdown_lock: Arc<RwLock<bool>>,
@@ -586,8 +582,7 @@ impl BidirectionalMediaPipeline {
                 timestamp,
                 &mut packetizer,
                 &mut srtp_send,
-                &socket,
-                receiver_addr,
+                &socket_tx,
                 &stats_tracker,
             );
 
@@ -603,8 +598,7 @@ impl BidirectionalMediaPipeline {
         timestamp: u32,
         packetizer: &mut H264RtpPacketizer,
         srtp_send: &mut SrtpContext,
-        socket: &UdpSocket,
-        receiver_addr: SocketAddr,
+        socket_tx: &Sender<Vec<u8>>,
         stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
     ) {
         let rtp_packets = packetizer.packetize(&encoded_frame.data, timestamp);
@@ -614,7 +608,7 @@ impl BidirectionalMediaPipeline {
 
             match srtp_send.protect(rtp_packet) {
                 Ok(srtp_packet) => {
-                    socket.send_to(&srtp_packet, receiver_addr).ok();
+                    socket_tx.send(srtp_packet).ok();
 
                     if let Ok(mut tracker) = stats_tracker.lock() {
                         tracker.record_sent_packet(timestamp, packet_size);
@@ -629,7 +623,7 @@ impl BidirectionalMediaPipeline {
     }
 
     fn srtp_receiving_loop(
-        socket: UdpSocket,
+        socket_rx: Receiver<BorrowedBuffer>,
         sender: SyncSender<(EncodedFrame, u32)>,
         mut srtp_recv: SrtpContext,
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
@@ -648,21 +642,17 @@ impl BidirectionalMediaPipeline {
         };
         let mut assembler = RtpFrameAssembler::new(config);
 
-        socket
-            .set_read_timeout(Some(Duration::from_millis(socket_timeout)))
-            .ok();
 
         let logger = Logger::new("BIDIR-RECEIVING", "media_call.log");
-        let mut buf = vec![0u8; recv_buffer_size];
 
         loop {
             if Self::check_shutdown(&shutdown_lock) {
                 logger.info("shutdown");
                 break Ok(());
             }
-            match socket.recv_from(&mut buf) {
-                Ok((size, _)) => {
-                    let rtp_packet = match srtp_recv.unprotect(&buf[..size]) {
+            match socket_rx.recv() {
+                Ok(buf) => {
+                    let rtp_packet = match srtp_recv.unprotect(buf.get_data()) {
                         Ok(packet) => packet,
                         Err(_) => continue,
                     };
@@ -674,12 +664,12 @@ impl BidirectionalMediaPipeline {
                         break Ok(());
                     }
                 }
-                Err(ref e)
-                    if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut =>
-                {
-                    logger.info("socket WouldBlock o TimedOut");
-                    break Ok(());
-                }
+                // Err(ref e)
+                //     if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut =>
+                // {
+                //     logger.info("socket WouldBlock o TimedOut");
+                //     break Ok(());
+                // }
                 Err(_) => continue,
             }
         }
@@ -796,8 +786,8 @@ impl BidirectionalMediaPipeline {
 
     /// handler RTCP unificado: envia SR con bloques RR periodicamente, recibe SR/RR, maneja solicitudes PLI y envio/recepcion de BYEs
     fn rtcp_handler_loop(
-        send_socket: UdpSocket,
-        recv_socket: UdpSocket,
+        socket_tx: Sender<Vec<u8>>,
+        socket_rx: Receiver<BorrowedBuffer>,
         remote_rtcp_addr: SocketAddr,
         local_ssrc: u32,
         remote_ssrc: u32,
@@ -817,9 +807,9 @@ impl BidirectionalMediaPipeline {
         let stats_report_interval_secs =
             load_usize_or_default("rtcp", "stats_report_interval_secs", 10) as u64;
 
-        recv_socket
-            .set_read_timeout(Some(Duration::from_millis(rtcp_read_timeout_ms)))
-            .ok();
+        // recv_socket
+        //     .set_read_timeout(Some(Duration::from_millis(rtcp_read_timeout_ms)))
+        //     .ok();
 
         let mut last_sr_time = Instant::now();
         let mut last_stats_report = Instant::now();
@@ -834,7 +824,7 @@ impl BidirectionalMediaPipeline {
         loop {
             if Self::check_shutdown(&shutdown_lock) {
                 logger.info("shutdown, enviando BYE");
-                Self::send_bye(&send_socket, remote_rtcp_addr, local_ssrc, &mut srtcp_send);
+                Self::send_bye(&socket_tx, remote_rtcp_addr, local_ssrc, &mut srtcp_send);
                 break Ok(());
             }
 
@@ -844,7 +834,7 @@ impl BidirectionalMediaPipeline {
             // enviar PLI si fue solicitado
             if pending_pli {
                 Self::send_pli(
-                    &send_socket,
+                    &socket_tx,
                     remote_rtcp_addr,
                     local_ssrc,
                     remote_ssrc,
@@ -856,7 +846,7 @@ impl BidirectionalMediaPipeline {
             // enviar SR periodico con bloque RR
             if last_sr_time.elapsed() >= sr_interval {
                 Self::send_sr(
-                    &send_socket,
+                    &socket_tx,
                     remote_rtcp_addr,
                     current_timestamp,
                     &stats_tracker,
@@ -873,7 +863,7 @@ impl BidirectionalMediaPipeline {
 
             // recibir y manejar paquetes RTCP entrantes
             if Self::receive_and_handle_rtcp(
-                &recv_socket,
+                &socket_rx,
                 &mut srtcp_recv,
                 &stats_tracker,
                 &pli_tx,
@@ -902,14 +892,14 @@ impl BidirectionalMediaPipeline {
 
     /// enviar paquete PLI (Picture Loss Indication)
     fn send_pli(
-        socket: &UdpSocket,
+        socket_tx: &Sender<Vec<u8>>,
         remote_addr: SocketAddr,
         local_ssrc: u32,
         remote_ssrc: u32,
         srtcp_send: &mut SrtcpContext,
     ) {
         let pli = Rtcp::nuevo_pli(local_ssrc, remote_ssrc);
-        if let Ok(srtcp_bytes) = srtcp_send.protect(&pli.a_bytes()) && socket.send_to(&srtcp_bytes, remote_addr).is_ok(){
+        if let Ok(srtcp_bytes) = srtcp_send.protect(&pli.a_bytes()) && socket_tx.send(srtcp_bytes).is_ok(){
             let logger = Logger::new("BIDIR-RTCP", "media_call.log");
             logger.info(&format!("PLI enviado a {:08X}", remote_ssrc));
         }
@@ -917,7 +907,7 @@ impl BidirectionalMediaPipeline {
 
     /// enviar SR (Sender Report) con bloque RR
     fn send_sr(
-        socket: &UdpSocket,
+        socket_tx: &Sender<Vec<u8>>,
         remote_addr: SocketAddr,
         current_timestamp: u32,
         stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
@@ -926,7 +916,7 @@ impl BidirectionalMediaPipeline {
         if let Ok(mut tracker) = stats_tracker.lock() {
             let sr = tracker.generate_sr(current_timestamp);
 
-            if let Ok(srtcp_bytes) = srtcp_send.protect(&sr.a_bytes()) && socket.send_to(&srtcp_bytes, remote_addr).is_ok() && let Some(ref si) = sr.sender_info{
+            if let Ok(srtcp_bytes) = srtcp_send.protect(&sr.a_bytes()) && socket_tx.send(srtcp_bytes).is_ok() && let Some(ref si) = sr.sender_info{
                 let logger = Logger::new("BIDIR-RTCP", "media_call.log");
                 logger.info(&format!(
                     "SR enviado: {} paquetes enviados, {} octetos | RR: recibidos={}, perdidos={}, jitter={}",
@@ -942,14 +932,14 @@ impl BidirectionalMediaPipeline {
 
     /// enviar paquete BYE
     fn send_bye(
-        socket: &UdpSocket,
+        socket_tx: &Sender<Vec<u8>>,
         remote_addr: SocketAddr,
         local_ssrc: u32,
         srtcp_send: &mut SrtcpContext,
     ) {
         let bye = Rtcp::nuevo_bye(local_ssrc, Some("conexion cerrada".to_string()));
         if let Ok(srtcp_bytes) = srtcp_send.protect(&bye.a_bytes()) {
-            let _ = socket.send_to(&srtcp_bytes, remote_addr);
+            let _ = socket_tx.send(srtcp_bytes);
         }
     }
 
@@ -964,7 +954,7 @@ impl BidirectionalMediaPipeline {
 
     /// recibir y manejar paquetes RTCP entrantes. Retorna true si debe terminar el loop (BYE recibido)
     fn receive_and_handle_rtcp(
-        recv_socket: &UdpSocket,
+        socket_rx: &Receiver<BorrowedBuffer>,
         srtcp_recv: &mut SrtcpContext,
         stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
         pli_tx: &Sender<()>,
@@ -972,9 +962,9 @@ impl BidirectionalMediaPipeline {
         shutdown_lock: &Arc<RwLock<bool>>,
         buf: &mut [u8],
     ) -> bool {
-        match recv_socket.recv_from(buf) {
-            Ok((size, src_addr)) => {
-                let rtcp_bytes = match srtcp_recv.unprotect(&buf[..size]) {
+        match socket_rx.recv() {
+            Ok(buf) => {
+                let rtcp_bytes = match srtcp_recv.unprotect(buf.get_data()) {
                     Ok(b) => b,
                     Err(_) => return false,
                 };
@@ -982,7 +972,6 @@ impl BidirectionalMediaPipeline {
                 match Rtcp::desde_bytes(&rtcp_bytes) {
                     Ok(rtcp) => Self::handle_rtcp_packet(
                         &rtcp,
-                        src_addr,
                         stats_tracker,
                         pli_tx,
                         local_ssrc,
@@ -995,9 +984,9 @@ impl BidirectionalMediaPipeline {
                     }
                 }
             }
-            Err(ref e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
-                false
-            }
+            // Err(ref e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
+            //     false
+            // }
             Err(e) => {
                 let logger = Logger::new("BIDIR-RTCP", "media_call.log");
                 logger.error(&format!("error de socket: {}", e));
@@ -1009,7 +998,6 @@ impl BidirectionalMediaPipeline {
     /// manejar un paquete RTCP individual. Retorna true si se recibio BYE
     fn handle_rtcp_packet(
         rtcp: &Rtcp,
-        src_addr: SocketAddr,
         stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
         pli_tx: &Sender<()>,
         local_ssrc: u32,
@@ -1017,12 +1005,12 @@ impl BidirectionalMediaPipeline {
     ) -> bool {
         let logger = Logger::new("BIDIR-RTCP", "media_call.log");
         if rtcp.es_sr() {
-            logger.info(&format!("SR recibido de {}", src_addr));
+            logger.info(&format!("SR recibido de"));
             if let Ok(mut tracker) = stats_tracker.lock() {
                 tracker.process_incoming_sr(rtcp);
             }
         } else if rtcp.es_rr() {
-            logger.info(&format!("RR recibido de {}", src_addr));
+            logger.info(&format!("RR recibido de"));
             if let Ok(mut tracker) = stats_tracker.lock() {
                 tracker.process_incoming_rr(rtcp);
             }
@@ -1032,7 +1020,7 @@ impl BidirectionalMediaPipeline {
                 let _ = pli_tx.send(());
             }
         } else if rtcp.es_bye() {
-            logger.info(&format!("BYE recibido de {}", src_addr));
+            logger.info(&format!("BYE recibido"));
             Self::trigger_shutdown(shutdown_lock);
             return true;
         }

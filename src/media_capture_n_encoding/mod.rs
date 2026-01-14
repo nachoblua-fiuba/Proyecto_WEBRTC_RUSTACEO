@@ -7,3 +7,4 @@ pub mod frameassembly;
 pub mod framejitterbuffer;
 pub mod mediaerror;
 pub mod videopipeline;
+pub mod utils;

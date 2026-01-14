@@ -144,27 +144,36 @@ pub fn demultiplexing_function(data: &[u8]) -> Option<MessageType>{
         return None;
     }
     
-    let payload_type = data[1];
+    // RFC 5761: Multiplexing RTP and RTCP on a single port
+    // Use the second byte to distinguish between RTP and RTCP:
+    // - RTCP packet types: 200-206 (SR, RR, SDES, BYE, APP, RTPFB, PSFB)
+    // - RTP uses byte 1 as: Marker(1 bit) | PayloadType(7 bits)
+    //   Payload types 0-127, with marker bit can give 0-255
+    //
+    // The trick: RTCP types 200-206 cannot be confused with RTP because:
+    // - RTP with marker=0: payload types 0-127 (values 0-127)  
+    // - RTP with marker=1: payload types 0-127 become 128-255
+    // - RTCP: always 200-206
+    // So we just check if byte 1 is in 200-206 range for RTCP
     
-    match payload_type {
-        200..=206 => {
-            if data.len() >= 8 {
-                let ssrc = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
-                Some(MessageType::SRTCP(ssrc as u32))
-            } else {
-                Some(MessageType::SRTCP(0))
-            }
-        },
-        0..=127 => {
-            if data.len() >= 12 {
-                let ssrc = u32::from_be_bytes([data[8], data[9], data[10], data[11]]);
-                Some(MessageType::SRTP(ssrc as u32))
-            } else {
-                Some(MessageType::SRTP(0))
-            }
-        },
-        128..=191 => Some(MessageType::SCTP),
-        _ => None,
+    let second_byte = data[1];
+    
+    if second_byte >= 200 && second_byte <= 206 {
+        // RTCP packet
+        if data.len() >= 8 {
+            let ssrc = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
+            Some(MessageType::SRTCP(ssrc))
+        } else {
+            Some(MessageType::SRTCP(0))
+        }
+    } else {
+        // RTP packet (payload type is in lower 7 bits, marker in MSB)
+        if data.len() >= 12 {
+            let ssrc = u32::from_be_bytes([data[8], data[9], data[10], data[11]]);
+            Some(MessageType::SRTP(ssrc))
+        } else {
+            Some(MessageType::SRTP(0))
+        }
     }
 }
 

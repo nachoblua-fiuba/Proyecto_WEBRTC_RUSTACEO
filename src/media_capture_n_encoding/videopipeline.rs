@@ -7,8 +7,9 @@ use crate::ice_stun::IceTransport;
 use crate::logger::logger::Logger;
 use crate::media_capture_n_encoding::frameassembly::{FrameAssemblerConfig, RtpFrameAssembler};
 use crate::media_capture_n_encoding::framejitterbuffer::FrameJitterBuffer;
+use crate::media_capture_n_encoding::utils::{BorrowedBuffer, ConcurrentBufferPool, MessageType, ReaderDemultiplexerThread, UdpSocketSender, demultiplexing_function};
 use crate::rtp::h264rtp_packetizer::H264RtpPacketizer;
-use crate::rtp::rtcp::Rtcp;
+use crate::rtp::rtcp::{self, Rtcp};
 use crate::rtp::rtcp_stats::{RtcpStats, RtcpStatsTracker};
 use crate::rtp::srtcp::SrtcpContext;
 use crate::rtp::srtp::SrtpContext;
@@ -175,6 +176,32 @@ impl BidirectionalMediaPipeline {
             self.remote_ssrc,
             self.stats_sender.clone(),
         )));
+
+        // (TEMPORAL) CREAMOS LA THREAD RECEPTORA Y DEMULTIPLEXADORA AQUI
+        let (rtp_tx,rtp_rx) = mpsc::channel::<BorrowedBuffer>();
+        let (rtcp_tx,rtcp_rx) = mpsc::channel::<BorrowedBuffer>();
+        let map = std::collections::HashMap::from([
+            (MessageType::SRTP(self.remote_ssrc), rtp_tx),
+            (MessageType::SRTCP(self.remote_ssrc), rtcp_tx),
+        ]);
+        let buffer_pool = ConcurrentBufferPool::new(2048, 1000);
+        let demux_thread = ReaderDemultiplexerThread::new(
+            buffer_pool,
+            map,
+            demultiplexing_function,
+            rtp_recv_socket,);
+        //
+
+        //(TEMPORAL) CREAMOS LA THREAD ENVIADORA Y MULTIPLEXADORA AQUI
+        let mux_thread = UdpSocketSender::new(
+            rtp_send_socket,
+            remote_rtp_addr,
+        );
+
+        let rtc_tx = mux_thread.request_sender();
+        let rtcp_tx = mux_thread.request_sender();
+        //
+
 
         // channels - SEND PATH: capture -> encode -> send
         let buffer = Arc::new(RwLock::new(None::<FrameRgb8>));

@@ -74,8 +74,8 @@ impl ConcurrentBufferPool{
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum MessageType {
-    SRTP(usize),
-    SRTCP(usize),
+    SRTP(u32),
+    SRTCP(u32),
     SCTP,
 }
 
@@ -139,7 +139,7 @@ impl Drop for ReaderDemultiplexerThread{
 }
 
 
-fn demultiplexing_function(data: &[u8]) -> Option<MessageType>{
+pub fn demultiplexing_function(data: &[u8]) -> Option<MessageType>{
     if data.len() < 2 {
         return None;
     }
@@ -150,7 +150,7 @@ fn demultiplexing_function(data: &[u8]) -> Option<MessageType>{
         200..=206 => {
             if data.len() >= 8 {
                 let ssrc = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
-                Some(MessageType::SRTCP(ssrc as usize))
+                Some(MessageType::SRTCP(ssrc as u32))
             } else {
                 Some(MessageType::SRTCP(0))
             }
@@ -158,7 +158,7 @@ fn demultiplexing_function(data: &[u8]) -> Option<MessageType>{
         0..=127 => {
             if data.len() >= 12 {
                 let ssrc = u32::from_be_bytes([data[8], data[9], data[10], data[11]]);
-                Some(MessageType::SRTP(ssrc as usize))
+                Some(MessageType::SRTP(ssrc as u32))
             } else {
                 Some(MessageType::SRTP(0))
             }

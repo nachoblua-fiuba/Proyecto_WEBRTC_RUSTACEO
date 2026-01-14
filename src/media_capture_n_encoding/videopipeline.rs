@@ -198,8 +198,8 @@ impl BidirectionalMediaPipeline {
             remote_rtp_addr,
         );
 
-        let rtp_tx = mux_thread.request_sender();
-        let rtcp_tx = mux_thread.request_sender();
+        let rtp_send_tx = mux_thread.request_sender();
+        let rtcp_send_tx = mux_thread.request_sender();
         //
 
 
@@ -237,7 +237,7 @@ impl BidirectionalMediaPipeline {
         let sending_handle = Self::spawn_sending_thread(
             encoded_rx,
             ready_tx,
-            rtp_tx,
+            rtp_send_tx,
             srtp_send,
             Arc::clone(&stats_tracker),
             Arc::clone(&shutdown_lock),
@@ -272,7 +272,7 @@ impl BidirectionalMediaPipeline {
         )?;
 
         let rtcp_handle = Self::spawn_rtcp_thread(
-            rtcp_tx,
+            rtcp_send_tx,
             rtcp_rx,
             remote_rtcp_addr,
             local_ssrc,

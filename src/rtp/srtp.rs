@@ -180,9 +180,13 @@ impl SrtpContext {
             SrtpError::DecryptionFailed
         })?;
 
-        // actualizar estado
-        self.roc = roc;
-        self.last_seq = seq;
+        // actualizar estado con valores verificados
+        // debemos usar el ROC estimado que fue verificado por auth tag
+        // no hacer incremento porque estimate_index ya maneja out-of-order
+        if packet_index > ((self.roc as u64) << 16) | (self.last_seq as u64) {
+            self.roc = roc;
+            self.last_seq = seq;
+        }
         self.update_replay_window(packet_index);
 
         // reconstruir paquete RTP
@@ -343,10 +347,12 @@ impl SrtpContext {
     fn update_replay_window(&mut self, packet_index: u64) {
         const WINDOW_SIZE: u64 = 64;
 
+        // calcular current_max despues de que ROC y last_seq han sido actualizados
         let current_max = ((self.roc as u64) << 16) | (self.last_seq as u64);
 
-        if packet_index > current_max {
-            let shift = packet_index - current_max;
+        if packet_index >= current_max {
+            // paquete nuevo o igual - actualizar ventana
+            let shift = packet_index.saturating_sub(current_max);
             if shift < WINDOW_SIZE {
                 self.replay_window <<= shift;
                 self.replay_window |= 1;
@@ -354,6 +360,7 @@ impl SrtpContext {
                 self.replay_window = 1;
             }
         } else {
+            // paquete viejo dentro de la ventana - marcar como visto
             let delta = current_max - packet_index;
             let bit = 1u64 << delta;
             self.replay_window |= bit;

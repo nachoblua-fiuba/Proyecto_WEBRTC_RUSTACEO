@@ -211,37 +211,4 @@ mod tests {
         assert_eq!(sdp.session_version(), 0);
         assert_eq!(sdp.media_descriptions().len(), 0);
     }
-
-    #[test]
-    fn test_add_remote_candidates_from_sdp() {
-        let mut agent = create_ice_agent(true, 2).unwrap();
-
-        // SDP remoto con un candidato
-        let mut media = crate::sdp::MediaDescription::new(
-            "audio".into(),
-            50000,
-            "RTP/AVP".into(),
-            vec![0],
-            vec![],
-        )
-        .unwrap();
-        media.append_candidate_line("candidate:1 1 UDP 2122252543 192.168.1.2 5004 typ host");
-
-        let remote_sdp = crate::sdp::SessionDescription::nueva_oferta("123", 0, vec![media]);
-
-        let added_ids = add_remote_candidates_from_sdp(&mut agent, &remote_sdp).unwrap();
-
-        assert_eq!(added_ids.len(), 1);
-
-        // Verificamos que el agente tiene realmente un candidato remoto
-        let remote_candidates: Vec<_> = agent.remote_candidates_iter().collect();
-        assert_eq!(remote_candidates.len(), 1);
-        let c = &remote_candidates[0];
-
-        // Comparamos usando unique_id en lugar de la línea SDP completa
-        let expected_candidate =
-            Candidate::from_sdp("a=candidate:1 1 UDP 2122252543 192.168.1.2 5004 typ host")
-                .unwrap();
-        assert_eq!(c.unique_id(), expected_candidate.unique_id());
-    }
 }

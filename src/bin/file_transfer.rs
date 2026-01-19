@@ -11,7 +11,7 @@ use roomrtc::sctp::file_transfer_message::FileTransferMessage;
 use roomrtc::sctp::writer::writer_thread_main;
 
 use sctp_proto::{
-    Association, ClientConfig, Endpoint, EndpointConfig,
+    Association, Endpoint, EndpointConfig, ServerConfig,
 };
 use roomrtc::config::utils::load_usize_or_default;
 use roomrtc::sctp::reader::reader_thread_main;
@@ -23,19 +23,16 @@ pub type UdpTx = mpsc::Sender<Vec<u8>>;
 
 pub type UdpLoopChannels = (UdpRx, UdpTx);
 pub type UdpLoopResult = Result<UdpLoopChannels, FileHandlerError<NetworkCommand>>;
+use roomrtc::sctp::streams::NetworkAddrs;
+
 
 fn create_endpoint_and_association(
-    remote_addr: SocketAddr,
-) -> Result<(Endpoint, Association), FileHandlerError<NetworkCommand>> {
+    _remote_addr: SocketAddr,
+) -> Result<(Endpoint, Option<Association>), FileHandlerError<NetworkCommand>> {
     let endpoint_config = Arc::new(EndpointConfig::default());
-    let mut endpoint = Endpoint::new(endpoint_config, None);
-    let (_handle, association) = endpoint
-        .connect(ClientConfig::default(), remote_addr)
-        .map_err(|e| {
-            FileHandlerError::InitializationFailed(format!(
-                "failed to create association: {e:?}"
-            ))
-        })?;
+    let server_cfg = Arc::new(ServerConfig::default());
+    let endpoint = Endpoint::new(endpoint_config, Some(server_cfg));
+    let association: Option<Association> = None;
     Ok((endpoint, association))
 }
 
@@ -65,16 +62,21 @@ pub fn start_connection(
     let (cmd_tx, cmd_rx) = mpsc::sync_channel::<NetworkCommand>(max_in_flight);
     let (evt_tx, evt_rx) = mpsc::sync_channel::<(u16, Vec<u8>)>(max_writer_chunks);  
     let (writer_to_reader_tx, writer_to_reader_rx) = mpsc::channel::<FileTransferMessage>();
-
+    let udp_channels = (udp_rx, udp_tx);
+    let addrs = NetworkAddrs {
+        local_ip: Some(local_addr.ip()),
+        remote_addr: remote_addr,
+        local_addr,
+    };
     std::thread::spawn(move || {
         network_loop(
             endpoint,
             association,
-            udp_rx,
-            udp_tx,
+            udp_channels,
             cmd_rx,
             evt_tx,
             initial_stream_id,
+            addrs,
         );
     });
 

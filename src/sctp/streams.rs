@@ -2,7 +2,21 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Sender, Receiver};
 use crate::sctp::reader_state::SendState;
 use std::sync::mpsc;
+use std::net::{IpAddr};
+use std::net::SocketAddr;
+use sctp_proto::{Association, AssociationHandle};
 
+#[derive(Clone)]
+pub struct NetworkAddrs {
+    pub local_ip: Option<IpAddr>,
+    pub remote_addr: SocketAddr,
+    pub local_addr: SocketAddr,
+}
+
+pub struct AssocState {
+    pub handle: AssociationHandle,
+    pub assoc: Association,
+}
 pub struct OutgoingStream {
     stream_id: u16,
     path: PathBuf,

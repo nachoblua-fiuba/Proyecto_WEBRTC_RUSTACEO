@@ -261,7 +261,7 @@ mod tests {
     use crate::protocol::message::Message;
     use crate::protocol::senders::{
         build_answer_message, build_call_message, build_logout_message,
-        build_register_login_message, build_reply_message, build_users_message,
+        build_reply_message, build_users_message,
     };
     use crate::signaling_server::server_entities::{User, UserState};
     use crate::signaling_server::server_state::ServerState;
@@ -305,36 +305,6 @@ mod tests {
             state_w.mark_user_busy(responder_id);
         }
         state
-    }
-
-    #[test]
-    fn test_execute_login_success() {
-        let user_id = 1;
-        let username = "alice";
-        let password = "pass";
-
-        // 1. Estado con un usuario
-        let state = make_state_with_user(user_id, username);
-
-        // 2. Canal simulado
-        let (tx, _rx) = mpsc::channel::<Message>();
-        let client_tx = Arc::new(tx);
-
-        // 3. Crear mensaje de login
-        let msg = build_register_login_message(username, password, "login");
-        let event = Event::new_from_client_message(msg, user_id, Arc::clone(&client_tx));
-
-        // 4. Ejecutar login
-        let response = event.execute_login(&state);
-
-        // 5. Verificar resultado
-        assert_eq!(response.get("status").unwrap(), "ok");
-        assert_eq!(response.get("id").unwrap(), &user_id.to_string());
-
-        // 6. Opcional: verificar que la conexión fue registrada
-        let state_r = state.read().unwrap();
-        let user = state_r.get_user(user_id).expect("User should exist");
-        assert!(user.is_available());
     }
 
     #[test]

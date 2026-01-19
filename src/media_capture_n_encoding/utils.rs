@@ -114,6 +114,11 @@ impl ReaderDemultiplexerThread{
                             }
                         }
                     }
+                    Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock 
+                               || e.kind() == std::io::ErrorKind::TimedOut => {
+                        // Timeout or would-block is expected, continue the loop
+                        continue;
+                    }
                     Err(_) => {
                         break;
                     }

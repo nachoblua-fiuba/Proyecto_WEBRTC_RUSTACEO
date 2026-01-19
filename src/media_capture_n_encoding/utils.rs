@@ -46,6 +46,9 @@ pub struct ConcurrentBufferPool{
     pool: Vec<Vec<u8>>,
     sender: std::sync::mpsc::Sender<Vec<u8>>,
     receiver: std::sync::mpsc::Receiver<Vec<u8>>,
+    initial_pool_size: usize,
+    total_borrowed: Arc<std::sync::atomic::AtomicUsize>,
+    pool_exhausted_count: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl ConcurrentBufferPool{
@@ -59,16 +62,38 @@ impl ConcurrentBufferPool{
             pool,
             sender,
             receiver,
+            initial_pool_size: pool_size,
+            total_borrowed: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            pool_exhausted_count: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
     }
 
     pub fn borrow_buffer(&mut self) -> BorrowedBuffer{
+        self.total_borrowed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        
         if let Ok(buffer) = self.receiver.try_recv(){
             BorrowedBuffer::new(buffer, self.sender.clone())
-        } else {
-            let buffer = self.pool.pop().unwrap_or_else(|| vec![0u8; 1024]);
+        } else if let Some(buffer) = self.pool.pop() {
             BorrowedBuffer::new(buffer, self.sender.clone())
+        } else {
+            // Pool exhausted - allocate new buffer
+            let count = self.pool_exhausted_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if count % 100 == 0 {
+                let logger = crate::logger::logger::Logger::new("BUFFER-POOL", "media_call.log");
+                logger.error(&format!("BUFFER POOL EXHAUSTED {} times! total_borrowed={}", 
+                    count, self.total_borrowed.load(std::sync::atomic::Ordering::Relaxed)));
+            }
+            BorrowedBuffer::new(vec![0u8; 1024], self.sender.clone())
         }
+    }
+    
+    pub fn get_stats(&self) -> (usize, usize, usize) {
+        // returns: (initial_size, exhausted_count, total_borrowed)
+        (
+            self.initial_pool_size,
+            self.pool_exhausted_count.load(std::sync::atomic::Ordering::Relaxed),
+            self.total_borrowed.load(std::sync::atomic::Ordering::Relaxed),
+        )
     }
 }
 
@@ -95,6 +120,12 @@ impl ReaderDemultiplexerThread{
         let shutdown_signal_clone = shutdown_signal.clone();
 
         let handle = std::thread::spawn(move || {
+            let logger = crate::logger::logger::Logger::new("DEMUX", "media_call.log");
+            let mut packets_received = 0u64;
+            let mut packets_sent = 0u64;
+            let mut send_failures = 0u64;
+            let mut last_log = std::time::Instant::now();
+            
             loop {
                 {
                     let shutdown = shutdown_signal_clone.read().unwrap();
@@ -102,28 +133,50 @@ impl ReaderDemultiplexerThread{
                         break;
                     }
                 }
+                
                 let mut borrowed_buffer = (&mut buffer_pool).borrow_buffer();
                 let buffer = borrowed_buffer.get_buffer_mut();
                 match reader.recv(buffer) {
                     Ok(bytes_read) => {
+                        packets_received += 1;
                         borrowed_buffer.set_len(bytes_read);
                         let data = borrowed_buffer.get_data();
                         if let Some(message_type) = demultiplexing_function(data) {
                             if let Some(sender) = map.get(&message_type) {
-                                let _ = sender.send(borrowed_buffer);
+                                match sender.send(borrowed_buffer) {
+                                    Ok(_) => packets_sent += 1,
+                                    Err(_) => {
+                                        send_failures += 1;
+                                        if send_failures % 100 == 0 {
+                                            logger.error(&format!("Channel send failed {} times! recv={} sent={}",
+                                                send_failures, packets_received, packets_sent));
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                     Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock 
                                || e.kind() == std::io::ErrorKind::TimedOut => {
-                        // Timeout or would-block is expected, continue the loop
                         continue;
                     }
-                    Err(_) => {
+                    Err(e) => {
+                        logger.error(&format!("Socket error: {}", e));
                         break;
                     }
                 }
+                
+                // Log stats every 5 seconds
+                if last_log.elapsed().as_secs() >= 5 {
+                    let (pool_size, exhausted, borrowed) = buffer_pool.get_stats();
+                    logger.info(&format!("DEMUX STATS: recv={} sent={} failures={} | Pool: size={} exhausted={} borrowed={}",
+                        packets_received, packets_sent, send_failures, pool_size, exhausted, borrowed));
+                    last_log = std::time::Instant::now();
+                }
             }
+            
+            logger.info(&format!("DEMUX SHUTDOWN: total recv={} sent={} failures={}",
+                packets_received, packets_sent, send_failures));
         });
 
         Self{

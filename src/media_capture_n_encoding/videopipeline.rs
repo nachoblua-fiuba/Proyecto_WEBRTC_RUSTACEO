@@ -645,33 +645,51 @@ impl BidirectionalMediaPipeline {
 
 
         let logger = Logger::new("BIDIR-RECEIVING", "media_call.log");
+        let mut packets_processed = 0u64;
+        let mut srtp_failures = 0u64;
+        let mut decoder_send_failures = 0u64;
+        let mut last_log = Instant::now();
 
         loop {
             if Self::check_shutdown(&shutdown_lock) {
-                logger.info("shutdown");
+                logger.info(&format!("shutdown - processed={} srtp_fails={} send_fails={}", 
+                    packets_processed, srtp_failures, decoder_send_failures));
                 break Ok(());
             }
             match socket_rx.recv() {
                 Ok(buf) => {
+                    packets_processed += 1;
                     let rtp_packet = match srtp_recv.unprotect(buf.get_data()) {
                         Ok(packet) => packet,
-                        Err(_) => continue,
+                        Err(e) => {
+                            srtp_failures += 1;
+                            if srtp_failures % 100 == 0 {
+                                logger.error(&format!("SRTP unprotect failed {} times! Last error: {:?}", srtp_failures, e));
+                            }
+                            continue;
+                        }
                     };
 
                     Self::track_received_packet(&rtp_packet, &stats_tracker);
 
                     if let Some((frame, ts)) = assembler.add_packet(&rtp_packet) && sender.send((frame, ts)).is_err(){
-                        logger.info("canal decoder cerrado, terminando");
-                        break Ok(());
+                        decoder_send_failures += 1;
+                        if decoder_send_failures % 10 == 0 {
+                            logger.error(&format!("Decoder channel send failed {} times!", decoder_send_failures));
+                        }
+                    }
+                    
+                    // Log stats every 5 seconds
+                    if last_log.elapsed().as_secs() >= 5 {
+                        logger.info(&format!("RTP RECV: processed={} srtp_fails={} decoder_send_fails={}", 
+                            packets_processed, srtp_failures, decoder_send_failures));
+                        last_log = Instant::now();
                     }
                 }
-                // Err(ref e)
-                //     if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut =>
-                // {
-                //     logger.info("socket WouldBlock o TimedOut");
-                //     break Ok(());
-                // }
-                Err(_) => continue,
+                Err(e) => {
+                    logger.error(&format!("Channel recv error: {:?}", e));
+                    continue;
+                }
             }
         }
     }

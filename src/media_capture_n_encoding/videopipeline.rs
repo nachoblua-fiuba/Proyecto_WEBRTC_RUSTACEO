@@ -185,7 +185,7 @@ impl BidirectionalMediaPipeline {
             (MessageType::SRTCP(self.remote_ssrc), rtcp_tx),
         ]);
         let buffer_pool = ConcurrentBufferPool::new(2048, 1000);
-        let demux_thread = ReaderDemultiplexerThread::new(
+        let _demux_thread = ReaderDemultiplexerThread::new(
             buffer_pool,
             map,
             demultiplexing_function,
@@ -193,6 +193,7 @@ impl BidirectionalMediaPipeline {
         //
 
         //(TEMPORAL) CREAMOS LA THREAD ENVIADORA Y MULTIPLEXADORA AQUI
+        #[allow(unused_variables)]
         let mux_thread = UdpSocketSender::new(
             rtp_send_socket,
             remote_rtp_addr,
@@ -755,6 +756,8 @@ impl BidirectionalMediaPipeline {
         let mut next_display_time = Instant::now();
 
         loop {
+
+            println!("JITTER DISPLAY LOOP ITERATION");
             if Self::check_shutdown(&shutdown_lock) {
                 logger.info("Shutdown");
                 break Ok(());
@@ -763,16 +766,19 @@ impl BidirectionalMediaPipeline {
             // vaciar todos los frames decodificados disponibles al jitter buffer
             while let Ok(frame) = decoded_rx.try_recv() {
                 buffer.push(frame);
+                println!("JITTER DISPLAY LOOP: frame agregado al buffer");
             }
 
             // esperar hasta el proximo tiempo de display
             let now = Instant::now();
             if next_display_time > now {
                 sleep(next_display_time - now);
+                println!("JITTER DISPLAY LOOP: slept until next display time");
             }
 
             // intentar obtener un frame del jitter buffer
             if let Some(frame) = buffer.pop() {
+                println!("JITTER DISPLAY LOOP: frame obtenido del buffer");
                 // enviar a display
                 if display_tx.send(frame).is_err() {
                     logger.info("canal de display cerrado, terminando");
@@ -781,6 +787,7 @@ impl BidirectionalMediaPipeline {
             }
 
             next_display_time += frame_interval;
+            println!("JITTER DISPLAY LOOP: next display time updated {:?}", next_display_time);
         }
     }
 

@@ -16,7 +16,7 @@ use crate::rtp::srtp::SrtpContext;
 
 use std::io::ErrorKind;
 use std::net::SocketAddr;
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, sleep};
 
@@ -880,6 +880,9 @@ impl BidirectionalMediaPipeline {
             ) {
                 break Ok(());
             }
+
+            // pequeño delay para evitar busy-waiting y permitir procesamiento de mensajes internos
+            sleep(Duration::from_millis(10));
         }
     }
 
@@ -969,7 +972,7 @@ impl BidirectionalMediaPipeline {
         shutdown_lock: &Arc<RwLock<bool>>,
         buf: &mut [u8],
     ) -> bool {
-        match socket_rx.recv() {
+        match socket_rx.try_recv() {
             Ok(buf) => {
                 let rtcp_bytes = match srtcp_recv.unprotect(buf.get_data()) {
                     Ok(b) => b,
@@ -991,13 +994,14 @@ impl BidirectionalMediaPipeline {
                     }
                 }
             }
-            // Err(ref e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
-            //     false
-            // }
-            Err(e) => {
-                let logger = Logger::new("BIDIR-RTCP", "media_call.log");
-                logger.error(&format!("error de socket: {}", e));
+            Err(TryRecvError::Empty) => {
+                // no hay datos disponibles, es normal
                 false
+            }
+            Err(TryRecvError::Disconnected) => {
+                let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+                logger.error("canal RTCP desconectado");
+                true // terminar el loop
             }
         }
     }

@@ -43,6 +43,7 @@ pub struct SrtpContext {
     // estado
     roc: u32,
     last_seq: u16,
+    highest_seq: u16,  // track highest seq seen for ROC estimation
     replay_window: u64,
 }
 
@@ -57,6 +58,7 @@ impl SrtpContext {
             session_salt: [0; 14],
             roc: 0,
             last_seq: 0,
+            highest_seq: 0,
             replay_window: 0,
         };
 
@@ -180,13 +182,18 @@ impl SrtpContext {
             SrtpError::DecryptionFailed
         })?;
 
-        // actualizar estado con valores verificados
-        // debemos usar el ROC estimado que fue verificado por auth tag
-        // no hacer incremento porque estimate_index ya maneja out-of-order
-        if packet_index > ((self.roc as u64) << 16) | (self.last_seq as u64) {
+        // actualizar estado - SIEMPRE actualizar para mantener ROC sincronizado
+        // la auth tag verificada prueba que este ROC es correcto
+        let current_index = ((self.roc as u64) << 16) | (self.highest_seq as u64);
+        if packet_index > current_index {
+            // paquete mas nuevo visto - actualizar ROC y highest_seq
             self.roc = roc;
-            self.last_seq = seq;
+            self.highest_seq = seq;
+        } else if seq > self.highest_seq && roc == self.roc {
+            // mismo ROC pero seq mas alto
+            self.highest_seq = seq;
         }
+        self.last_seq = seq;  // siempre actualizar last_seq al ultimo procesado
         self.update_replay_window(packet_index);
 
         // reconstruir paquete RTP
@@ -269,7 +276,7 @@ impl SrtpContext {
 
     fn estimate_index(&self, seq: u16) -> u64 {
         let v = self.roc;
-        let s = self.last_seq;
+        let s = self.highest_seq;  // use highest_seq for estimation, not last_seq
 
         if s < 32768 {
             if (seq as i32 - s as i32) > 32768 {

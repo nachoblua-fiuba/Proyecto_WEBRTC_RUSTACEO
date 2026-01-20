@@ -189,9 +189,13 @@ impl SrtpContext {
             // paquete mas nuevo visto - actualizar ROC y highest_seq
             self.roc = roc;
             self.highest_seq = seq;
-        } else if seq > self.highest_seq && roc == self.roc {
-            // mismo ROC pero seq mas alto
-            self.highest_seq = seq;
+        } else if roc == self.roc {
+            // mismo ROC - actualizar highest_seq si este seq es mayor (con wraparound)
+            let seq_diff = seq.wrapping_sub(self.highest_seq);
+            if seq_diff < 32768 && seq_diff > 0 {
+                // seq es mayor que highest_seq (considerando wraparound)
+                self.highest_seq = seq;
+            }
         }
         self.last_seq = seq;  // siempre actualizar last_seq al ultimo procesado
         self.update_replay_window(packet_index);

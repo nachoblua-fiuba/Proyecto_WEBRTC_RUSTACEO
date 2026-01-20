@@ -99,10 +99,16 @@ fn handle_ui_command_writer(
     cmd: UiEvent,
     network_tx: &SyncSender<NetworkCommand>,
     file_writer: &mut FileWriter,
-
 ) {
     if let UiEvent::CancelFile { stream_id } = cmd {
         let _ = file_writer.cancel_transfer(stream_id);
+        
+        let cancel_type = load_u8_or_default("sctp", "file_message_type_cancel", 0x14);
+        let _ = network_tx.send(NetworkCommand::WriteStream { 
+            stream_id, 
+            data: vec![cancel_type]
+        });
+        
         let _ = network_tx.send(NetworkCommand::CloseStream { stream_id });
     }
 }

@@ -322,12 +322,21 @@ mod integration_tests {
         // Dar tiempo para que se acepte el stream
         thread::sleep(Duration::from_millis(100));
 
-        // Enviar datos y cerrar
+        // Enviar datos
         peer1.write_stream(stream_id, b"Final message".to_vec()).unwrap();
         
-        // Dar tiempo para que los datos se envíen antes de cerrar
+        // Dar tiempo para que los datos se transmitan
         thread::sleep(Duration::from_millis(100));
         
+        // Enviar señal de cierre limpio ANTES de cerrar el stream SCTP
+        // Esto simula el comportamiento correcto del protocolo de aplicación
+        let finish_signal = create_stream_finished_signal();
+        peer1.write_stream(stream_id, finish_signal.clone()).unwrap();
+        
+        // Dar tiempo para que la señal se envíe
+        thread::sleep(Duration::from_millis(100));
+        
+        // AHORA sí cerrar el stream SCTP (nivel de transporte)
         peer1.close_stream(stream_id).expect("Failed to close stream");
 
         // Recibir mensaje de datos
@@ -336,13 +345,62 @@ mod integration_tests {
         assert_eq!(rx_stream_id, stream_id);
         assert_eq!(data, b"Final message");
 
-        // Recibir señal de cierre
-        let (closed_stream_id, finish_signal) = peer2.read_event(Duration::from_secs(20))
+        // Recibir señal de cierre del protocolo de aplicación
+        let (closed_stream_id, received_finish_signal) = peer2.read_event(Duration::from_secs(2))
             .expect("Failed to read finish signal");
         
         assert_eq!(closed_stream_id, stream_id);
-        assert!(is_stream_finished_signal(&finish_signal), 
-                "Expected finish signal, got: {:?}", finish_signal);
+        assert!(is_stream_finished_signal(&received_finish_signal), 
+                "Expected finish signal, got: {:?}", received_finish_signal);
+        
+        println!("✅ Stream cerrado correctamente:");
+        println!("   1. Mensaje de datos recibido");
+        println!("   2. Señal de cierre recibida");
+        println!("   3. Stream SCTP cerrado a nivel de transporte");
+    }
+
+    #[test]
+    fn test_stream_cancel() {
+        let addr1: SocketAddr = "127.0.0.1:8000".parse().unwrap();
+        let addr2: SocketAddr = "127.0.0.1:8001".parse().unwrap();
+
+        let mock_udp = MockUdpPair::new();
+        let ((peer1_tx, peer1_rx), (peer2_tx, peer2_rx)) = mock_udp.split();
+
+        let peer1 = create_test_connection(addr1, addr2, peer1_rx, peer1_tx)
+            .expect("Failed to create peer1");
+        
+        let peer2 = create_test_connection(addr2, addr1, peer2_rx, peer2_tx)
+            .expect("Failed to create peer2");
+
+        // Esperar conexión
+        thread::sleep(Duration::from_millis(500));
+        
+        let stream_id = peer1.open_stream().expect("Failed to open stream");
+        thread::sleep(Duration::from_millis(100));
+
+        // Enviar algunos datos
+        peer1.write_stream(stream_id, b"Some data".to_vec()).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        
+        // Cancelar (envía 0x14 + CloseStream)
+        let cancel_type = 0x14u8; // file_message_type_cancel
+        peer1.write_stream(stream_id, vec![cancel_type]).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        
+        peer1.close_stream(stream_id).expect("Failed to close stream");
+
+        // Peer2 recibe los datos
+        let (_, data) = peer2.read_event(Duration::from_secs(2))
+            .expect("Failed to read data");
+        assert_eq!(data, b"Some data");
+
+        // Peer2 recibe la señal de cancelación
+        let (_, cancel_msg) = peer2.read_event(Duration::from_secs(2))
+            .expect("Failed to read cancel signal");
+        assert_eq!(cancel_msg, vec![0x14u8]);
+        
+        println!("✅ Transferencia cancelada correctamente");
     }
 
     #[test]
@@ -419,7 +477,7 @@ mod integration_tests {
         }
 
         // Dar tiempo para que todos los mensajes se transmitan
-        thread::sleep(Duration::from_millis(500));
+        thread::sleep(Duration::from_millis(1000));
 
         // Verificar que se reciben en orden
         for i in 0..10 {

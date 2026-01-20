@@ -12,6 +12,7 @@ use roomrtc::sctp::writer::writer_thread_main;
 
 use sctp_proto::{
     Association, Endpoint, EndpointConfig, ServerConfig,
+    TransportConfig,
 };
 use roomrtc::config::utils::load_usize_or_default;
 use roomrtc::sctp::reader::reader_thread_main;
@@ -25,15 +26,26 @@ pub type UdpLoopChannels = (UdpRx, UdpTx);
 pub type UdpLoopResult = Result<UdpLoopChannels, FileHandlerError<NetworkCommand>>;
 use roomrtc::sctp::streams::NetworkAddrs;
 
+fn create_optimized_transport() -> TransportConfig {
+        TransportConfig::default()
+            .with_max_receive_buffer_size(2_000_000)
+            .with_max_message_size(2_000_000)
+            .with_max_num_outbound_streams(100)
+            .with_max_num_inbound_streams(100)
+}
 
-fn create_endpoint_and_association(
-    _remote_addr: SocketAddr,
-) -> Result<(Endpoint, Option<Association>), FileHandlerError<NetworkCommand>> {
+fn create_endpoint_and_association() -> (Endpoint, Option<Association>) {
+    // Crear ServerConfig con transport optimizado
+    let mut server_cfg = ServerConfig::default();
+    server_cfg.transport = Arc::new(create_optimized_transport());
+    
+    // Crear endpoint
     let endpoint_config = Arc::new(EndpointConfig::default());
-    let server_cfg = Arc::new(ServerConfig::default());
-    let endpoint = Endpoint::new(endpoint_config, Some(server_cfg));
+    let endpoint = Endpoint::new(endpoint_config, Some(Arc::new(server_cfg)));
+    
     let association: Option<Association> = None;
-    Ok((endpoint, association))
+
+    (endpoint, association)
 }
 
 pub fn start_connection(
@@ -57,7 +69,8 @@ pub fn start_connection(
         "max_chunks_writer",
         8,
     );
-    let (endpoint, association) = create_endpoint_and_association(remote_addr)?;
+
+    let (endpoint, association) = create_endpoint_and_association();
 
     let (cmd_tx, cmd_rx) = mpsc::sync_channel::<NetworkCommand>(max_in_flight);
     let (evt_tx, evt_rx) = mpsc::sync_channel::<(u16, Vec<u8>)>(max_writer_chunks);  
@@ -68,6 +81,7 @@ pub fn start_connection(
         remote_addr: remote_addr,
         local_addr,
     };
+    
     std::thread::spawn(move || {
         network_loop(
             endpoint,

@@ -28,7 +28,6 @@ use crate::sctp::streams::NetworkAddrs;
 
 /// Lee todos los datos disponibles de un stream SCTP y los envía al canal
 pub fn drain_stream(stream: &mut Stream<'_>, evt_tx: &SyncSender<(u16, Vec<u8>)>, stream_id: u16) {
-    let drain_start = Instant::now();
     let mut accumulated = Vec::new();
     
     loop {
@@ -45,20 +44,7 @@ pub fn drain_stream(stream: &mut Stream<'_>, evt_tx: &SyncSender<(u16, Vec<u8>)>
     }
     
     if !accumulated.is_empty() {
-        println!("[drain_stream] Drenados {} bytes del stream {}", accumulated.len(), stream_id);
-        
-        let send_start = Instant::now();
-        match evt_tx.try_send((stream_id, accumulated.clone())) {
-            Ok(_) => {
-                println!("[drain_stream] Enviado al canal en {:?}", send_start.elapsed());
-            }
-            Err(e) => {
-                println!("[drain_stream] ❌ ERROR: try_send() falló: {:?}", e);
-                println!("[drain_stream] Canal lleno? Datos perdidos!");
-            }
-        }
-        
-        println!("[drain_stream] Total: {:?}", drain_start.elapsed());
+        let _ = evt_tx.send((stream_id, accumulated));
     }
 }
 
@@ -94,8 +80,6 @@ fn process_single_udp_packet(
     remote_addr: &SocketAddr,
     evt_tx: &SyncSender<(u16, Vec<u8>)>,
 ) {
-    let fn_start = Instant::now();
-    println!("[process_single_udp_packet] Procesando {} bytes", bytes.len());
     if let Some((_, event)) =
         endpoint.handle(now, *remote_addr, *local_ip, None, bytes.into())
     {
@@ -130,8 +114,7 @@ fn process_single_udp_packet(
                 }
             }
         }
-    } 
-    println!("[process_single_udp_packet] Tardó {:?}", fn_start.elapsed());
+    }
 }
 
 fn process_timeouts(association: &mut Option<Association>, now: Instant) {
@@ -163,12 +146,11 @@ pub fn process_commands(
             }
 
             NetworkCommand::WriteStream { stream_id, data } => {
-                // NO dividir los datos aquí
                 if let Err(e) = handle_write_stream_single(
                     assoc,
                     pending_writes,
                     stream_id,
-                    data,  // ← Enviar el Vec<u8> completo
+                    data,
                 ) {
                     eprintln!("WriteStream error: {:?}", e);
                 }
@@ -185,6 +167,66 @@ pub fn process_commands(
     }
 }
 
+fn setup_client_connection(
+    endpoint: &mut Endpoint,
+    association: &mut Option<Association>,
+    remote_addr: SocketAddr,
+) {
+    let transport = TransportConfig::default()
+        .with_max_receive_buffer_size(2_000_000)
+        .with_max_message_size(2_000_000)
+        .with_max_num_outbound_streams(100)
+        .with_max_num_inbound_streams(100);
+    
+    let mut client_cfg = ClientConfig::default();
+    client_cfg.transport = Arc::new(transport);
+
+    match endpoint.connect(client_cfg, remote_addr) {
+        Ok((_handle, assoc)) => {
+            *association = Some(assoc);
+        }
+        Err(_) => {}
+    }
+}
+
+fn handle_udp_receive(
+    udp_rx: &Receiver<Vec<u8>>,
+    sleep_duration: Duration,
+    endpoint: &mut Endpoint,
+    association: &mut Option<Association>,
+    local_ip: &Option<IpAddr>,
+    remote_addr: &SocketAddr,
+    evt_tx: &SyncSender<(u16, Vec<u8>)>,
+) -> bool {
+    match udp_rx.recv_timeout(sleep_duration) {
+        Ok(bytes) => {
+            let now = Instant::now();
+            process_single_udp_packet(
+                endpoint,
+                association,
+                bytes,
+                now,
+                local_ip,
+                remote_addr,
+                evt_tx,
+            );
+            true
+        }
+        Err(RecvTimeoutError::Timeout) => true,
+        Err(RecvTimeoutError::Disconnected) => false,
+    }
+}
+
+fn process_association_tasks(
+    association: &mut Option<Association>,
+    pending_writes: &mut VecDeque<PendingWrite>,
+    udp_tx: &Sender<Vec<u8>>,
+) {
+    process_timeouts(association, Instant::now());
+    write_pending_chunks(association, pending_writes);
+    send_transmit_via_udp(association, udp_tx);
+}
+
 pub fn network_loop(
     mut endpoint: Endpoint,
     mut association: Option<Association>,
@@ -199,64 +241,32 @@ pub fn network_loop(
     let local_addr = addrs.local_addr;
 
     if local_addr < remote_addr {
-        let transport = TransportConfig::default()
-            .with_max_receive_buffer_size(2_000_000)
-            .with_max_message_size(2_000_000)
-            .with_max_num_outbound_streams(100)
-            .with_max_num_inbound_streams(100);
-        
-        let mut client_cfg = ClientConfig::default();
-        client_cfg.transport = Arc::new(transport);
-
-        match endpoint.connect(client_cfg, addrs.remote_addr) {
-            Ok((_handle, assoc)) => {
-                association = Some(assoc);
-            }
-            Err(_) => {
-            }
-        }
+        setup_client_connection(&mut endpoint, &mut association, remote_addr);
     }
+
     let (udp_rx, udp_tx) = udp;
     let mut next_stream_id: u16 = initial_stream_id;
     let mut pending_writes: VecDeque<PendingWrite> = VecDeque::new();
-    let _max_sleep = Duration::from_millis(
+    let sleep_duration = Duration::from_millis(
         load_int_or_default("sctp", "network_loop_max_sleep", 5)
     );
+
     loop {
-        let loop_start = Instant::now();
         process_commands(&cmd_rx, &mut association, &mut next_stream_id, &mut pending_writes);
-        let sleep_duration = Duration::from_millis(5);
-        let recv_start = Instant::now();
-        match udp_rx.recv_timeout(sleep_duration) {
-            Ok(bytes) => {
-                let recv_time = recv_start.elapsed();
-                println!("[network_loop] Paquete recibido en {:?}", recv_time);
-                let now = Instant::now();
-                process_single_udp_packet(
-                    &mut endpoint,
-                    &mut association,
-                    bytes,
-                    now,
-                    &local_ip,
-                    &remote_addr,
-                    &evt_tx,
-                );
-            }
-            Err(RecvTimeoutError::Timeout) => {
-                let timeout_time = recv_start.elapsed();
-                if timeout_time > Duration::from_millis(10) {
-                    println!("[network_loop] ⚠️  Timeout tardó {:?} (esperado ~5ms)", timeout_time);
-                }
-            }
-            Err(RecvTimeoutError::Disconnected) => break,
+        
+        let should_continue = handle_udp_receive(
+            &udp_rx,
+            sleep_duration,
+            &mut endpoint,
+            &mut association,
+            &local_ip,
+            &remote_addr,
+            &evt_tx,
+        );
+        
+        if !should_continue {
+            break;
         }
-        process_timeouts(&mut association, Instant::now());
-        write_pending_chunks(&mut association, &mut pending_writes);
-        send_transmit_via_udp(&mut association, &udp_tx);
-        let loop_time = loop_start.elapsed();
-        if loop_time > Duration::from_millis(50) {
-            println!("[network_loop] ⚠️  Iteración lenta: {:?}", loop_time);
-        }
+        process_association_tasks(&mut association, &mut pending_writes, &udp_tx);
     }
 }
-

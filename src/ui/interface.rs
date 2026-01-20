@@ -1,12 +1,16 @@
-use crate::config::utils::load_string;
-use crate::peer::peer::Peer;
+use crate::config::utils::{load_int, load_string};
+use crate::peer::peer_logic::Peer;
 use crate::rtp::rtcp_stats::RtcpStats;
 use crate::ui::call_logic::{CallSetup, UserInfo};
 use crate::ui::ui_logic;
 use crate::ui::update_logic;
 use eframe::egui;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
+use crate::ui::file_logic::FileTransferState;
+use crate::ui::file_interface;
+use crate::sctp::file_transfer_message::UiEvent;
 
 #[derive(Default, PartialEq)]
 pub enum AppState {
@@ -51,22 +55,38 @@ pub struct ChatApp {
 
     pub latest_stats: Option<RtcpStats>,
     pub call_recieved_time: Option<Instant>,
+
+    pub is_muted: bool,
+
+    //Archivos
+    pub file: Option<PathBuf>,
+    pub file_transfer_state: FileTransferState,
+    pub file_ui_tx: Option<mpsc::Sender<UiEvent>>,
+    pub file_ui_rx: Option<mpsc::Receiver<UiEvent>>,
+}
+
+fn load_server() -> String {
+    match load_string("ui", "server_ip") {
+        Ok(ip) => ip,
+        Err(_) => "192.168.1.50".to_string(),
+    }
+}
+
+fn load_port() -> u16 {
+    match load_int("ui", "server_port") {
+        Ok(port) => port as u16,
+        Err(_) => 9000,
+    }
 }
 
 impl Default for ChatApp {
     fn default() -> Self {
-        fn load_server() -> String {
-            match load_string("ui", "server_ip") {
-                Ok(ip) => ip,
-                Err(_) => "192.168.1.50".to_string(),
-            }
-        }
         Self {
             state: AppState::Login,
             server_ip: load_server(),
-            server_port: 9000,
-            username: "Mateo".to_string(), //String::new(),
-            password: "1234".to_string(),  //String::new(),
+            server_port: load_port(),
+            username: String::new(),
+            password: String::new(),
             error_message: None,
             success_message: None,
             show_register: false,
@@ -83,6 +103,11 @@ impl Default for ChatApp {
             local_texture: None,
             latest_stats: None,
             call_recieved_time: None,
+            is_muted: false,
+            file: None,
+            file_transfer_state: FileTransferState::new(),
+            file_ui_tx: None,
+            file_ui_rx: None,
         }
     }
 }
@@ -94,6 +119,12 @@ impl eframe::App for ChatApp {
         update_logic::receive_call(self);
         update_logic::handle_frame_update(self, ctx);
         update_logic::refresh_users(self);
+        update_logic::process_file_events(self);
+
+        file_interface::show_file_transfer_window(
+            ctx,
+            &mut self.file_transfer_state,
+        );
 
         ctx.request_repaint();
 
@@ -205,7 +236,7 @@ impl ChatApp {
                         ui.set_min_width(600.0);
 
                         ui.vertical(|ui| {
-                            ui.label(format!("{}", user.name));
+                            ui.label(user.name.to_string());
                             ui.label(format!("Estado: {}", user.status));
                         });
 
@@ -315,6 +346,22 @@ impl ChatApp {
 
                 if ui.button("Colgar").clicked() {
                     ui_logic::end_call(self);
+                }
+                let mute_text = if self.is_muted { "Unmute" } else { "Mute" };
+                if ui.button(mute_text).clicked() {
+                    self.is_muted = !self.is_muted;
+                }
+                if ui.button("Enviar archivo").clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_title("Seleccionar archivo")
+                        .pick_file()
+                    {
+                        self.file = Some(path.clone());
+                        if let Some(tx) = &self.file_ui_tx {
+                            let _ = tx.send(UiEvent::SendFile { path: path.clone() });
+                        }
+                        self.file_transfer_state.show_transfer_window = true;
+                    }
                 }
             });
         });

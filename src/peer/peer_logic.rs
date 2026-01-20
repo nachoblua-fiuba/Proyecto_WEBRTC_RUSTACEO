@@ -212,10 +212,7 @@ impl Peer {
         &mut self,
         target_id: u64,
     ) -> Result<Option<Message>, PeerError> {
-        let timer_caller = match load_int("peer", "timer_caller") {
-            Ok(timer_callee) => timer_callee,
-            Err(_) => 30,
-        };
+        let timer_caller = load_int("peer", "timer_caller").unwrap_or(30);
         let timeout = Duration::from_secs(timer_caller);
         let start_time = Instant::now();
 
@@ -401,7 +398,7 @@ impl Peer {
     }
 
     pub fn send_timeout(&mut self, caller_id: u64) -> Result<(), PeerError> {
-        self.logger.info(&format!("Tiempo de espera finalizado"));
+        self.logger.info("Tiempo de espera finalizado");
         let user_id = self
             .user_id
             .ok_or_else(|| PeerError::SignalingError("No hay sesión iniciada".into()))?;

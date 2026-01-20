@@ -14,8 +14,8 @@ pub struct Signaling<T: Transport> {
     logger: SimpleLogger,
 }
 
-impl<T: Transport> Signaling<T> {
-    pub fn new() -> Self {
+impl<T: Transport> Default for Signaling<T>{
+    fn default() -> Self {
         let logger = SimpleLogger::new("Signaling", "signaling.log");
         Signaling {
             sdp_local: None,
@@ -24,6 +24,9 @@ impl<T: Transport> Signaling<T> {
             logger,
         }
     }
+}
+
+impl<T: Transport> Signaling<T> {
 
     pub fn connect_transport(&mut self, transport: T) -> Result<(), PeerError> {
         self.transport = Some(transport);

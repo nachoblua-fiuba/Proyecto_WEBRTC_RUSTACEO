@@ -3,7 +3,7 @@ use crate::logger::logger::SimpleLogger;
 use crate::media_capture_n_encoding::framergb8::FrameRgb8;
 use crate::media_capture_n_encoding::videopipeline::BidirectionalMediaPipeline;
 use crate::peer::errors::PeerError;
-use crate::peer::peer::Peer;
+use crate::peer::peer_logic::Peer;
 use crate::rtp::rtcp_stats::RtcpStats;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, RwLock};
@@ -69,7 +69,7 @@ pub fn register(
 
 /// Obtener lista de usuarios
 pub fn get_users(peer: &mut Peer) -> Result<(), PeerError> {
-    let _info = peer.get_users()?;
+    peer.get_users()?;
     Ok(())
 }
 
@@ -176,7 +176,7 @@ pub fn reject_call(peer: &mut Peer, caller_id: u64, users: Vec<UserInfo>) -> Res
 pub fn send_timeout(peer: &mut Peer, caller_id: u64) -> Result<(), String> {
     let logger = SimpleLogger::new("TIMEOUT LOGIC", "videocall.log");
     let _ = peer.send_timeout(caller_id);
-    logger.info(&format!("[Logic] Tiempo de espera finalizado"));
+    logger.info("[Logic] Tiempo de espera finalizado");
 
     Ok(())
 }

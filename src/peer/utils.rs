@@ -14,7 +14,6 @@ use crate::ice_stun::errors::IceError;
 use crate::ice_stun::ice_transport::IceTransport;
 
 /// Crea un IceAgent para un peer de videollamada.
-
 pub fn create_ice_agent(controlling: bool, component_count: u8) -> Result<IceAgent, IceError> {
     let mut agent = IceAgent::new(controlling, component_count);
     agent.gather_candidates()?;

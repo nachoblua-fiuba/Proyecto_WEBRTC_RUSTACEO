@@ -35,7 +35,6 @@ struct RtpPacketInfo {
     timestamp: u32,
     marker: bool,
     payload: Vec<u8>,
-    received_at: Instant,
 }
 
 /// un frame en proceso de ensamblado
@@ -45,18 +44,10 @@ struct FrameInProgress {
     first_seq: u16,
     last_seq: Option<u16>,
     started_at: Instant,
-    fu_buffer: Option<FuFragmentBuffer>,
     /// true si recibimos un paquete FU-A con Start bit = 1
     has_fu_start: bool,
     /// true si el frame contiene paquetes FU-A
     has_fu_packets: bool,
-}
-
-/// buffer para reensamblado de Fragmentation Unit (FU-A)
-struct FuFragmentBuffer {
-    data: Vec<u8>,
-    first_seq: u16,
-    reconstructed_header: u8,
 }
 
 impl FrameInProgress {
@@ -67,7 +58,6 @@ impl FrameInProgress {
             first_seq,
             last_seq: None,
             started_at: Instant::now(),
-            fu_buffer: None,
             has_fu_start: false,
             has_fu_packets: false,
         }
@@ -101,10 +91,8 @@ impl FrameInProgress {
 
         let mut prev_seq: Option<u16> = None;
         for &seq in self.packets.keys() {
-            if let Some(p) = prev_seq {
-                if seq_diff(p, seq) > max_gap {
-                    return true;
-                }
+            if let Some(p) = prev_seq && seq_diff(p, seq) > max_gap{
+                return true;
             }
             prev_seq = Some(seq);
         }
@@ -156,7 +144,6 @@ impl RtpFrameAssembler {
             timestamp: rtp_info.timestamp,
             marker: rtp_info.marker,
             payload: rtp_info.payload,
-            received_at: Instant::now(),
         };
 
         if self.is_packet_too_late(&packet_info) {
@@ -169,10 +156,8 @@ impl RtpFrameAssembler {
             return None;
         }
 
-        if let Some(last_seq) = self.last_processed_seq {
-            if is_seq_before(packet_info.sequence_number, last_seq) {
-                self.stats.packets_reordered += 1;
-            }
+        if let Some(last_seq) = self.last_processed_seq && is_seq_before(packet_info.sequence_number, last_seq){
+            self.stats.packets_reordered += 1;
         }
 
         // encontrar o crear el frame para este timestamp

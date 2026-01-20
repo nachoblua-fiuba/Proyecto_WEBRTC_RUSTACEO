@@ -25,6 +25,9 @@ use std::net::UdpSocket;
 
 use std::time::{Duration, Instant};
 
+/// Claves SRTP: (send_key, send_salt, recv_key, recv_salt)
+type SrtpKeys = ([u8; 16], [u8; 14], [u8; 16], [u8; 14]);
+
 /// comunicacion entre threads para RTCP
 #[derive(Debug)]
 pub enum RtcpMessage {
@@ -93,7 +96,7 @@ impl BidirectionalMediaPipeline {
     fn extract_srtp_keys(
         keying_material: &[u8],
         i_am_client: bool,
-    ) -> Result<([u8; 16], [u8; 14], [u8; 16], [u8; 14]), MediaError> {
+    ) -> Result<SrtpKeys, MediaError> {
         let client_key: [u8; 16] = keying_material[0..16]
             .try_into()
             .map_err(|_| MediaError::CryptoError("fallo al extraer client key".to_string()))?;
@@ -635,11 +638,9 @@ impl BidirectionalMediaPipeline {
 
                     Self::track_received_packet(&rtp_packet, &stats_tracker);
 
-                    if let Some((frame, ts)) = assembler.add_packet(&rtp_packet) {
-                        if sender.send((frame, ts)).is_err() {
-                            logger.info("canal decoder cerrado, terminando");
-                            break Ok(());
-                        }
+                    if let Some((frame, ts)) = assembler.add_packet(&rtp_packet) && sender.send((frame, ts)).is_err(){
+                        logger.info("canal decoder cerrado, terminando");
+                        break Ok(());
                     }
                 }
                 Err(ref e)
@@ -877,11 +878,9 @@ impl BidirectionalMediaPipeline {
         srtcp_send: &mut SrtcpContext,
     ) {
         let pli = Rtcp::nuevo_pli(local_ssrc, remote_ssrc);
-        if let Ok(srtcp_bytes) = srtcp_send.protect(&pli.a_bytes()) {
-            if socket.send_to(&srtcp_bytes, remote_addr).is_ok() {
-                let logger = Logger::new("BIDIR-RTCP", "media_call.log");
-                logger.info(&format!("PLI enviado a {:08X}", remote_ssrc));
-            }
+        if let Ok(srtcp_bytes) = srtcp_send.protect(&pli.a_bytes()) && socket.send_to(&srtcp_bytes, remote_addr).is_ok(){
+            let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+            logger.info(&format!("PLI enviado a {:08X}", remote_ssrc));
         }
     }
 
@@ -896,20 +895,16 @@ impl BidirectionalMediaPipeline {
         if let Ok(mut tracker) = stats_tracker.lock() {
             let sr = tracker.generate_sr(current_timestamp);
 
-            if let Ok(srtcp_bytes) = srtcp_send.protect(&sr.a_bytes()) {
-                if socket.send_to(&srtcp_bytes, remote_addr).is_ok() {
-                    if let Some(ref si) = sr.sender_info {
-                        let logger = Logger::new("BIDIR-RTCP", "media_call.log");
-                        logger.info(&format!(
-                            "SR enviado: {} paquetes enviados, {} octetos | RR: recibidos={}, perdidos={}, jitter={}",
-                            si.packet_count,
-                            si.octet_count,
-                            tracker.receiver_stats.packets_received,
-                            tracker.receiver_stats.cumulative_lost(),
-                            tracker.receiver_stats.jitter as u32
-                        ));
-                    }
-                }
+            if let Ok(srtcp_bytes) = srtcp_send.protect(&sr.a_bytes()) && socket.send_to(&srtcp_bytes, remote_addr).is_ok() && let Some(ref si) = sr.sender_info{
+                let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+                logger.info(&format!(
+                    "SR enviado: {} paquetes enviados, {} octetos | RR: recibidos={}, perdidos={}, jitter={}",
+                    si.packet_count,
+                    si.octet_count,
+                    tracker.receiver_stats.packets_received,
+                    tracker.receiver_stats.cumulative_lost(),
+                    tracker.receiver_stats.jitter as u32
+                ));
             }
         }
     }
@@ -1001,11 +996,9 @@ impl BidirectionalMediaPipeline {
                 tracker.process_incoming_rr(rtcp);
             }
         } else if rtcp.es_pli() {
-            if let Some(ssrc_media) = rtcp.ssrc_media {
-                if ssrc_media == local_ssrc {
-                    logger.info("PLI recibido para nuestro stream");
-                    let _ = pli_tx.send(());
-                }
+            if let Some(ssrc_media) = rtcp.ssrc_media && ssrc_media == local_ssrc{
+                logger.info("PLI recibido para nuestro stream");
+                let _ = pli_tx.send(());
             }
         } else if rtcp.es_bye() {
             logger.info(&format!("BYE recibido de {}", src_addr));

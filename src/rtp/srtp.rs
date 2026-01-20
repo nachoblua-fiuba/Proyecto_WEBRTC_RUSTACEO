@@ -273,12 +273,10 @@ impl SrtpContext {
             } else {
                 ((v as u64) << 16) | (seq as u64)
             }
+        } else if (s as i32 - seq as i32) > 32768 {
+            (((v + 1) as u64) << 16) | (seq as u64)
         } else {
-            if (s as i32 - seq as i32) > 32768 {
-                (((v + 1) as u64) << 16) | (seq as u64)
-            } else {
-                ((v as u64) << 16) | (seq as u64)
-            }
+            ((v as u64) << 16) | (seq as u64)
         }
     }
 

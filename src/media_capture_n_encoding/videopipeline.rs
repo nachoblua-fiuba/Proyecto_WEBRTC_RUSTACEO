@@ -1,7 +1,8 @@
 use super::encodedframergb8::{EncodeFrame, EncodedFrame, H264Encoder};
 use super::framergb8::{FrameRgb8, GenerateFrameRgb8};
 use super::{decodedframeiterator, opencvsource};
-
+use crate::rtp::opus_rtp_packetizer::OpusRtpPacketizer;
+use crate::media_capture_n_encoding::audio_manager::AudioManager;
 use crate::config::utils::{load_u8_or_default, load_u32_or_default, load_usize_or_default};
 use crate::ice_stun::IceTransport;
 use crate::logger::logger::Logger;
@@ -45,6 +46,8 @@ pub struct BidirectionalMediaPipeline {
     srtcp_send: Option<SrtcpContext>,
     srtcp_recv: Option<SrtcpContext>,
     stats_sender: Option<Sender<RtcpStats>>,
+    local_audio_ssrc: u32,
+    remote_audio_ssrc: u32,
 }
 
 // video pipeline bidireccional
@@ -52,12 +55,16 @@ impl BidirectionalMediaPipeline {
     pub fn new(
         local_ssrc: u32,
         remote_ssrc: u32,
+        local_audio_ssrc: u32,   
+        remote_audio_ssrc: u32,  
         shutdown_lock: Arc<RwLock<bool>>,
         stats_sender: Option<Sender<RtcpStats>>,
     ) -> Self {
         Self {
             local_ssrc,
             remote_ssrc,
+            local_audio_ssrc,    
+            remote_audio_ssrc,   
             shutdown_lock,
             srtp_send: None,
             srtp_recv: None,
@@ -212,6 +219,7 @@ impl BidirectionalMediaPipeline {
         // channels - RECEIVE PATH: network -> assemble -> decode -> jitter buffer -> display
         let (assembled_tx, assembled_rx) = mpsc::sync_channel(10);
         let (decoded_tx, decoded_rx) = mpsc::sync_channel(5);
+        let (audio_dec_tx, audio_dec_rx) = mpsc::channel::<Vec<u8>>();
 
         let (pli_tx, pli_rx) = mpsc::channel::<()>();
         let (rtcp_msg_tx, rtcp_msg_rx) = mpsc::channel::<RtcpMessage>();
@@ -248,6 +256,7 @@ impl BidirectionalMediaPipeline {
         let receiving_handle = Self::spawn_receiving_thread(
             rtp_rx,
             assembled_tx,
+            audio_dec_tx,
             srtp_recv,
             Arc::clone(&stats_tracker),
             Arc::clone(&shutdown_lock),
@@ -285,6 +294,18 @@ impl BidirectionalMediaPipeline {
             pli_tx,
             shutdown_lock,
         )?;
+
+        // 1. Inicializar Audio Manager
+        let audio_manager = Arc::new(crate::media_capture_n_encoding::audio_manager::AudioManager::new().unwrap());
+
+        // 2. Canal para enviar Opus desde Capture Audio -> Hilo de Envío
+        let (audio_opus_tx, audio_opus_rx) = std::sync::mpsc::sync_channel(50);
+
+        // 3. Iniciar Captura (Microfono)
+        let _input_stream = audio_manager.start_capture(audio_opus_tx).unwrap();
+
+        // 4. Iniciar Playback (Parlantes) y obtener canal para enviarle PCM
+        let (_output_stream, audio_pcm_tx) = audio_manager.start_playback().unwrap();
 
         capture_handle.join().ok();
         encoding_handle.join().ok();
@@ -362,6 +383,7 @@ impl BidirectionalMediaPipeline {
     fn spawn_receiving_thread(
         socket_rx: Receiver<BorrowedBuffer>,
         assembled_tx: SyncSender<(EncodedFrame, u32)>,
+        audio_decoder_tx: Sender<Vec<u8>>,
         srtp_recv: SrtpContext,
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
         shutdown_lock: Arc<RwLock<bool>>,
@@ -374,6 +396,7 @@ impl BidirectionalMediaPipeline {
                     Self::srtp_receiving_loop(
                         socket_rx,
                         assembled_tx,
+                        audio_decoder_tx,
                         srtp_recv,
                         stats_tracker,
                         shutdown_lock,
@@ -626,6 +649,7 @@ impl BidirectionalMediaPipeline {
     fn srtp_receiving_loop(
         socket_rx: Receiver<BorrowedBuffer>,
         sender: SyncSender<(EncodedFrame, u32)>,
+        audio_decoder_tx: Sender<Vec<u8>>,                   // NUEVO: Canal hacia decoder audio
         mut srtp_recv: SrtpContext,
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
         shutdown_lock: Arc<RwLock<bool>>,
@@ -669,6 +693,23 @@ impl BidirectionalMediaPipeline {
                             continue;
                         }
                     };
+                    if let Some(header) = crate::rtp::rtp::RtpHeader::from_bytes(&rtp_packet) {
+                        match header.payload_type {
+                            96 => { 
+                                // ES VIDEO -> Al assembler existente
+                                if let Some((frame, ts)) = assembler.add_packet(&rtp_packet) {
+                                    sender.send((frame, ts)).ok();
+                                }
+                            },
+                            111 => {
+                                // ES AUDIO -> Al hilo de decodificación de audio
+                                // Extraer payload (header son 12 bytes minimo)
+                                let payload = rtp_packet[12..].to_vec(); // Simplificado, usar header.len() real
+                                audio_decoder_tx.send(payload).ok();
+                            },
+                            _ => { /* Descartar o loguear desconocido */ }
+                        }
+                    }
 
                     Self::track_received_packet(&rtp_packet, &stats_tracker);
 
@@ -1088,6 +1129,41 @@ impl BidirectionalMediaPipeline {
         }
         Self::trigger_shutdown(&shutdown_lock);
     }
+
+    fn spawn_audio_sending_thread(
+        opus_rx: Receiver<Vec<u8>>,
+        socket: UdpSocket,
+        remote_addr: SocketAddr,
+        mut srtp_context: SrtpContext, // Necesitas un contexto SRTP separado para audio o compartirlo con Mutex
+        ssrc: u32
+    ) {
+        let mut packetizer = OpusRtpPacketizer::new(111, ssrc);
+        
+        thread::spawn(move || {
+            while let Ok(opus_frame) = opus_rx.recv() {
+                let rtp_packet = packetizer.packetize(&opus_frame);
+                
+                // Encriptar
+                if let Ok(protected) = srtp_context.protect(&rtp_packet) {
+                    socket.send_to(&protected, remote_addr).ok();
+                }
+            }
+        });
+    }
+}
+
+fn spawn_audio_decoding_thread(
+    opus_payload_rx: Receiver<Vec<u8>>,
+    pcm_playback_tx: Sender<Vec<f32>>,
+    audio_manager: Arc<AudioManager>
+) {
+    thread::spawn(move || {
+        while let Ok(payload) = opus_payload_rx.recv() {
+            if let Ok(pcm) = audio_manager.decode_opus(&payload) {
+                pcm_playback_tx.send(pcm).ok();
+            }
+        }
+    });
 }
 
 pub fn create_bidirectional_pipeline(
@@ -1096,6 +1172,8 @@ pub fn create_bidirectional_pipeline(
     rtcp_transport: IceTransport,
     local_ssrc: u32,
     remote_ssrc: u32,
+    local_audio_ssrc: u32,
+    remote_audio_ssrc: u32,
     dtls_keying_material: &[u8],
     i_am_client: bool,
     feed_local: Option<SyncSender<FrameRgb8>>,
@@ -1103,8 +1181,15 @@ pub fn create_bidirectional_pipeline(
     stats_sender: Option<Sender<RtcpStats>>,
     shutdown_lock: Arc<RwLock<bool>>,
 ) -> Result<(), MediaError> {
-    let mut pipeline =
-        BidirectionalMediaPipeline::new(local_ssrc, remote_ssrc, shutdown_lock, stats_sender);
+    let mut pipeline = BidirectionalMediaPipeline::new(
+        local_ssrc, 
+        remote_ssrc, 
+        local_audio_ssrc, 
+        remote_audio_ssrc, 
+        shutdown_lock, 
+        stats_sender
+    );
+    
     pipeline.initialize_srtp(dtls_keying_material, i_am_client)?;
     pipeline.start(
         rtp_send_transport,

@@ -125,6 +125,31 @@ fn generar_ssrc() -> u32 {
 pub fn create_media(identity: &Identity) -> Result<Vec<MediaDescription>, PeerError> {
     let mut medias = Vec::new();
 
+    // 1. AUDIO (SSRC Nuevo)
+    let audio_ssrc = generar_ssrc(); 
+    let audio_attrs = vec![
+        MediaAttribute::RtpMap {
+            payload: 111, // Dinámico para Opus
+            codec: "opus/48000/2".into(),
+        },
+        MediaAttribute::Ssrc {
+            id: audio_ssrc,
+            attribute: "cname".into(),
+            value: identity.get_id().to_string(),
+        },
+        // ... otros atributos necesarios
+    ];
+    
+    let audio = MediaDescription::new(
+        "audio".into(),
+        0,
+        "RTP/SAVPF".into(), // IMPORTANTE: SAVPF para SRTP
+        vec![111], 
+        audio_attrs
+    )?;
+    medias.push(audio);
+
+    // 2. VIDEO (Existente) 
     // Generar SSRC aleatorio
     let video_ssrc = generar_ssrc();
 

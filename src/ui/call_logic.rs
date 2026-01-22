@@ -92,14 +92,19 @@ pub fn initiate_call(peer: &mut Peer, callee_id: u64) -> Result<Option<CallSetup
 
     match transports {
         Some(transports) => {
-            let (rtp_transport, rtcp_transport) =
-                setup_secure_transports(transports, true, &logger)?;
-            let (ssrc_sender, ssrc_receiver) = get_ssrcs(peer)?;
+            let (rtp_transport, rtcp_transport) = setup_secure_transports(transports, true, &logger)?;
+            
+            // CAMBIO AQUI: Desempaquetar 4 valores
+            let (v_send, v_recv, a_send, a_recv) = get_ssrcs(peer)?;
+            
+            // CAMBIO AQUI: Pasar los 4 valores
             let setup = setup_pipelines(
                 rtp_transport,
                 rtcp_transport,
-                ssrc_sender,
-                ssrc_receiver,
+                v_send,
+                v_recv,
+                a_send,
+                a_recv,
                 true,
             )?;
             logger.info("[Logic] Llamada iniciada exitosamente");
@@ -122,21 +127,26 @@ pub fn accept_call(
     let caller = users.iter().find(|u| u.id == caller_id);
     match caller {
         Some(caller) if (caller.status == "connected" || caller.status == "busy") => {
+            // CORRECCIÓN AQUÍ:
             let transports = peer.join_videocall(caller_id).map_err(|e| {
                 logger.error(&format!("Error uniéndose a llamada: {:?}", e));
                 format!("Error joining call: {:?}", e)
-            })?;
+            })?; 
+            // Fin corrección
 
-            let (rtp_transport, rtcp_transport) =
-                setup_secure_transports(transports, false, &logger)?;
+            let (rtp_transport, rtcp_transport) = setup_secure_transports(transports, false, &logger)?;
 
-            let (ssrc_sender, ssrc_receiver) = get_ssrcs(peer)?;
+            // CAMBIO AQUI: Desempaquetar 4 valores
+            let (v_send, v_recv, a_send, a_recv) = get_ssrcs(peer)?;
 
+            // CAMBIO AQUI: Pasar los 4 valores
             let setup = setup_pipelines(
                 rtp_transport,
                 rtcp_transport,
-                ssrc_sender,
-                ssrc_receiver,
+                v_send,
+                v_recv,
+                a_send,
+                a_recv,
                 false,
             )?;
             logger.info("[Logic] Llamada aceptada exitosamente");
@@ -245,24 +255,25 @@ fn setup_secure_transports(
     Ok((rtp_transport, rtcp_transport))
 }
 
-fn get_ssrcs(peer: &Peer) -> Result<(u32, u32), String> {
+fn get_ssrcs(peer: &Peer) -> Result<(u32, u32, u32, u32), String> {
     let ssrcs_sender = peer.get_ssrc_sender();
     let ssrcs_receiver = peer.get_ssrc_receiver();
     let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
-
     if ssrcs_sender.is_empty() || ssrcs_receiver.is_empty() {
         logger.error("No hay SSRCs disponibles");
         return Err("No SSRCs available".into());
     }
-
-    let ssrc_sender = ssrcs_sender[0].id();
-    let ssrc_receiver = ssrcs_receiver[0].id();
+    // Asumimos orden: [0] es Video, [1] es Audio (según como los insertamos en create_media)
+    // Si no hay audio en el SDP, usamos 0.
+    let video_ssrc_sender = ssrcs_sender[0].id();
+    let audio_ssrc_sender = if ssrcs_sender.len() > 1 { ssrcs_sender[1].id() } else { 0 };
+    let video_ssrc_receiver = ssrcs_receiver[0].id();
+    let audio_ssrc_receiver = if ssrcs_receiver.len() > 1 { ssrcs_receiver[1].id() } else { 0 };
     logger.info(&format!(
-        "SSRCs obtenidos: sender={}, receiver={}",
-        ssrc_sender, ssrc_receiver
+        "SSRCs: VidSend={} VidRecv={} AudSend={} AudRecv={}",
+        video_ssrc_sender, video_ssrc_receiver, audio_ssrc_sender, audio_ssrc_receiver
     ));
-
-    Ok((ssrc_sender, ssrc_receiver))
+    Ok((video_ssrc_sender, video_ssrc_receiver, audio_ssrc_sender, audio_ssrc_receiver))
 }
 
 /// Setup de pipelines de video (sender y receiver)
@@ -271,6 +282,8 @@ fn setup_pipelines(
     rtcp_transport: IceTransport,
     ssrc_sender: u32,
     ssrc_receiver: u32,
+    audio_ssrc_sender: u32,
+    audio_ssrc_receiver: u32,
     is_caller: bool,
 ) -> Result<CallSetup, String> {
     let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
@@ -288,6 +301,8 @@ fn setup_pipelines(
     let mut pipeline = BidirectionalMediaPipeline::new(
         ssrc_sender,
         ssrc_receiver,
+        audio_ssrc_sender,   
+        audio_ssrc_receiver,
         Arc::clone(&shutdown),
         Some(stat_tx),
     );

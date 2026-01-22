@@ -8,3 +8,4 @@ pub mod framejitterbuffer;
 pub mod mediaerror;
 pub mod videopipeline;
 pub mod utils;
+pub mod audio_manager;

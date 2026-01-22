@@ -20,3 +20,7 @@ rustls-pemfile = "1.0"
 webpki = "0.22"
 lazy_static = "1.4"
 udp-dtls = "0.1.0"
+
+cpal = "0.15"
+opus = "0.3"
+rb = "0.4"

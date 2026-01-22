@@ -4,3 +4,4 @@ pub mod rtcp_stats;
 pub mod rtp;
 pub mod srtcp;
 pub mod srtp;
+pub mod opus_rtp_packetizer;

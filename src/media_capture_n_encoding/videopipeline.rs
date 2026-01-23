@@ -604,27 +604,58 @@ impl BidirectionalMediaPipeline {
         feed_local: Option<SyncSender<FrameRgb8>>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
+        let logger = Logger::new("BIDIR-CAPTURE", "media_call.log");
         let camera_index = load_usize_or_default("media", "camera_index", 0) as i32;
-        let mut source = opencvsource::OpencvSource::new(camera_index)
-            .map_err(|_| MediaError::CaptureError("no se pudo abrir la camara".to_string()))?;
+        
+        // 1. Intentar abrir la cámara, pero NO retornar error si falla.
+        let mut source_opt = match opencvsource::OpencvSource::new(camera_index) {
+            Ok(s) => {
+                logger.info(&format!("Cámara iniciada correctamente (index {})", camera_index));
+                Some(s)
+            },
+            Err(e) => {
+                logger.warn(&format!("No se pudo abrir la cámara: {:?}. Iniciando modo SOLO AUDIO (video en negro).", e));
+                None
+            }
+        };
+
+        // Crear un frame negro de respaldo (640x480 por defecto)
+        let dummy_width = 640;
+        let dummy_height = 480;
+        let dummy_data = vec![0u8; dummy_width * dummy_height * 3]; // Todo ceros (negro)
+        let dummy_frame = FrameRgb8::new(dummy_data, dummy_width, dummy_height)
+            .map_err(|e| MediaError::CaptureError(format!("Error creando dummy frame: {:?}", e)))?;
 
         loop {
             if Self::check_shutdown(&shutdown_lock) {
-                let logger = Logger::new("BIDIR-CAPTURE", "media_call.log");
                 logger.info("Shutdown");
                 break Ok(());
             }
 
-            let nuevo_frame = source.next_frame().map_err(|_| {
-                MediaError::CaptureError("no se pudo conseguir un nuevo frame".to_string())
-            })?;
+            let frame_to_send = if let Some(source) = source_opt.as_mut() {
+                // 2. Intentar leer frame real
+                match source.next_frame() {
+                    Ok(f) => f,
+                    Err(e) => {
+                        // Si falla la lectura de UN frame, logueamos y mandamos negro, no matamos la llamada
+                        // logger.warn("Fallo al leer frame de cámara, enviando frame negro."); 
+                        // (Comentado para no spammear logs si la cámara se desconecta)
+                        dummy_frame.clone()
+                    }
+                }
+            } else {
+                // Modo sin cámara: Simular 30 FPS (33ms)
+                std::thread::sleep(Duration::from_millis(33));
+                dummy_frame.clone()
+            };
 
+            // 3. Enviar frame (sea real o dummy)
             if let Some(ref sender) = feed_local {
-                sender.send(nuevo_frame.clone()).ok();
+                let _ = sender.try_send(frame_to_send.clone()); // try_send para no bloquear si la UI es lenta
             }
 
             if let Ok(mut writer) = buffer.write() {
-                *writer = Some(nuevo_frame);
+                *writer = Some(frame_to_send);
             }
         }
     }

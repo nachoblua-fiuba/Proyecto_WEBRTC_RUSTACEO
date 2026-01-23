@@ -46,7 +46,7 @@ pub struct BidirectionalMediaPipeline {
     // Contextos Video
     srtp_send: Option<SrtpContext>,
     srtp_recv: Option<SrtpContext>,
-    // Contextos Audio (NUEVOS)
+    // Contextos Audio (Separados)
     srtp_send_audio: Option<SrtpContext>,
     srtp_recv_audio: Option<SrtpContext>,
     // Contextos Control
@@ -76,8 +76,8 @@ impl BidirectionalMediaPipeline {
             shutdown_lock,
             srtp_send: None,
             srtp_recv: None,
-            srtp_send_audio: None, // Inicializar vacios
-            srtp_recv_audio: None, // Inicializar vacios
+            srtp_send_audio: None,
+            srtp_recv_audio: None,
             srtcp_send: None,
             srtcp_recv: None,
             stats_sender,
@@ -106,7 +106,8 @@ impl BidirectionalMediaPipeline {
         self.srtp_recv = Some(SrtpContext::new(recv_key, recv_salt, self.remote_ssrc));
 
         // Inicializar Contextos de AUDIO (usan SSRC de audio)
-        // Usan las mismas master keys, pero el contexto interno deriva claves de sesión únicas basadas en el SSRC
+        // Esto es vital: aunque las claves maestras sean las mismas, el contexto interno
+        // deriva claves de sesión únicas basadas en el SSRC.
         self.srtp_send_audio =
             Some(SrtpContext::new(send_key, send_salt, self.local_audio_ssrc));
         self.srtp_recv_audio =
@@ -193,35 +194,45 @@ impl BidirectionalMediaPipeline {
         })?;
 
         // ------------------------------------------------------------------
-        // CONFIGURACIÓN DE AUDIO (Hilos y Hardware)
+        // CONFIGURACIÓN DE AUDIO INTERACTIVA
         // ------------------------------------------------------------------
-        // 1. Inicializar Audio Manager
-        // Usamos Audio Manager con índices de config
-        AudioManager::list_devices(); // Loguea dispositivos disponibles
+        
+        println!("-----------------------------------------------------------");
+        println!("CONFIGURANDO AUDIO PARA LA LLAMADA...");
+        // Esto bloqueará la terminal hasta que el usuario elija
+        let (input_device, output_device) = match AudioManager::select_devices_interactive() {
+            Ok(devs) => devs,
+            Err(e) => {
+                println!("Error seleccionando audio: {}. Continuando sin audio.", e);
+                // Si falla la selección (ej. no hay mic), devolvemos error para que se vea, 
+                // o podríamos continuar con audio dummy. Aquí retornamos error para debug.
+                return Err(MediaError::CaptureError(e)); 
+            }
+        };
+
         let audio_manager = Arc::new(AudioManager::new().map_err(|e| MediaError::UnknownError(e))?);
 
-        // 2. Canales para audio
-        // Capture -> Sender Thread
+        // Canales para audio
         let (audio_opus_tx, audio_opus_rx) = std::sync::mpsc::sync_channel(50);
-        // Receiver Thread -> Decoder Thread
         let (audio_net_tx, audio_net_rx) = mpsc::channel::<Vec<u8>>();
 
-        // 3. Cargar índices y arrancar hardware
-        let input_idx = load_usize_or_default("media", "audio_input_device_index", 0);
-        let output_idx = load_usize_or_default("media", "audio_output_device_index", 0);
-
+        // Iniciar Streams con los dispositivos seleccionados
         let _input_stream = audio_manager
-            .start_capture(input_idx, audio_opus_tx)
+            .start_capture(input_device, audio_opus_tx)
             .map_err(|e| MediaError::CaptureError(e))?;
+            
         let _output_stream = audio_manager
-            .start_playback(output_idx)
+            .start_playback(output_device)
             .map_err(|e| MediaError::CaptureError(e))?;
+
+        println!("Audio iniciado correctamente.");
+        println!("-----------------------------------------------------------");
 
         // ------------------------------------------------------------------
         // CONFIGURACIÓN DE SOCKETS Y THREADS DE RED
         // ------------------------------------------------------------------
 
-        // CLONAR SOCKET PARA AUDIO *ANTES* DE MOVERLO AL MULTIPLEXER
+        // !!! CLONAR SOCKET PARA AUDIO *ANTES* DE MOVERLO AL MULTIPLEXER !!!
         let rtp_send_socket_audio = rtp_send_socket.try_clone().map_err(|_| {
             MediaError::CloningError("fallo al clonar socket para audio".to_string())
         })?;
@@ -233,7 +244,7 @@ impl BidirectionalMediaPipeline {
         // Mapeamos AMBOS SSRC remotos (audio y video) al canal RTP
         let map = std::collections::HashMap::from([
             (MessageType::SRTP(self.remote_ssrc), rtp_tx.clone()),       // Video SSRC
-            (MessageType::SRTP(self.remote_audio_ssrc), rtp_tx.clone()), // Audio SSRC -> Mismo canal, se separa en el loop
+            (MessageType::SRTP(self.remote_audio_ssrc), rtp_tx.clone()), // Audio SSRC -> Mismo canal
             (MessageType::SRTCP(self.remote_ssrc), rtcp_tx),
         ]);
         
@@ -312,7 +323,7 @@ impl BidirectionalMediaPipeline {
             assembled_tx,
             audio_net_tx, // Canal hacia el decoder de audio
             srtp_recv_video,
-            srtp_recv_audio, // Nuevo contexto
+            srtp_recv_audio, 
             Arc::clone(&stats_tracker),
             Arc::clone(&shutdown_lock),
         )?;
@@ -439,8 +450,8 @@ impl BidirectionalMediaPipeline {
         socket_rx: Receiver<BorrowedBuffer>,
         video_assembler_tx: SyncSender<(EncodedFrame, u32)>,
         audio_decoder_tx: Sender<Vec<u8>>,
-        srtp_recv_video: SrtpContext,
-        srtp_recv_audio: SrtpContext, // Nuevo contexto
+        mut srtp_recv_video: SrtpContext,
+        mut srtp_recv_audio: SrtpContext, 
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<thread::JoinHandle<()>, MediaError> {
@@ -582,7 +593,6 @@ impl BidirectionalMediaPipeline {
                 let logger = Logger::new("AUDIO-DECODER", "media_call.log");
                 logger.info("Hilo de decodificación de audio iniciado");
                 while let Ok(payload) = opus_payload_rx.recv() {
-                    // Usar push_opus_packet (que decodifica y mete al buffer)
                     audio_manager.push_opus_packet(&payload);
                 }
             })
@@ -751,7 +761,7 @@ impl BidirectionalMediaPipeline {
         video_assembler_tx: SyncSender<(EncodedFrame, u32)>,
         audio_decoder_tx: Sender<Vec<u8>>,
         mut srtp_recv_video: SrtpContext,
-        mut srtp_recv_audio: SrtpContext, // Nuevo contexto
+        mut srtp_recv_audio: SrtpContext,
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
@@ -790,14 +800,12 @@ impl BidirectionalMediaPipeline {
                     } else if pt == 111 {
                         srtp_recv_audio.unprotect(data)
                     } else {
-                        // Desconocido, intentar video por defecto o descartar
                         srtp_recv_video.unprotect(data)
                     };
 
                     let rtp_packet = match rtp_packet_res {
                         Ok(p) => p,
                         Err(_) => {
-                            // logger.debug(&format!("SRTP unprotect failed for PT {}", pt));
                             continue;
                         }
                     };
@@ -805,20 +813,19 @@ impl BidirectionalMediaPipeline {
                     if pt == 96 {
                         // VIDEO
                         if let Some((frame, ts)) = assembler.add_packet(&rtp_packet) {
-                            video_assembler_tx.send((frame, ts)).ok();
+                            if video_assembler_tx.send((frame, ts)).is_err() {
+                                logger.error("Decoder channel closed");
+                            }
                         }
                         Self::track_received_packet(&rtp_packet, &stats_tracker);
                     } else if pt == 111 {
                         // AUDIO
-                        // Header RTP es variable, pero minimo 12.
-                        // Asumimos 12 para simplificar Opus.
                         if rtp_packet.len() > 12 {
                             let payload = rtp_packet[12..].to_vec();
                             audio_decoder_tx.send(payload).ok();
                         }
                     }
 
-                    // Log stats every 5 seconds
                     if last_log.elapsed().as_secs() >= 5 {
                         logger.info(&format!("RTP RECV: processed={}", packets_processed));
                         last_log = Instant::now();
@@ -941,7 +948,7 @@ impl BidirectionalMediaPipeline {
         }
     }
 
-    /// handler RTCP unificado: envia SR con bloques RR periodicamente, recibe SR/RR, maneja solicitudes PLI y envio/recepcion de BYEs
+    /// handler RTCP unificado
     fn rtcp_handler_loop(
         socket_tx: Sender<Vec<u8>>,
         socket_rx: Receiver<BorrowedBuffer>,
@@ -1096,7 +1103,7 @@ impl BidirectionalMediaPipeline {
         }
     }
 
-    /// recibir y manejar paquetes RTCP entrantes. Retorna true si debe terminar el loop (BYE recibido)
+    /// recibir y manejar paquetes RTCP entrantes
     fn receive_and_handle_rtcp(
         socket_rx: &Receiver<BorrowedBuffer>,
         srtcp_recv: &mut SrtcpContext,
@@ -1133,7 +1140,7 @@ impl BidirectionalMediaPipeline {
         }
     }
 
-    /// manejar un paquete RTCP individual. Retorna true si se recibio BYE
+    /// manejar un paquete RTCP individual
     fn handle_rtcp_packet(
         rtcp: &Rtcp,
         stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,

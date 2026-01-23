@@ -1,116 +1,127 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use opus::{Application, Channels, Decoder, Encoder};
 use std::collections::VecDeque;
+use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
-use crate::logger::logger::Logger;
+
+// Configuración igual a tu prueba
+const SAMPLE_RATE: u32 = 48000;
+const FRAME_SIZE: usize = 480; // 10ms a 48kHz (baja latencia)
 
 pub struct AudioManager {
     encoder: Arc<Mutex<Encoder>>,
     decoder: Arc<Mutex<Decoder>>,
-    // Buffer para reproducción (Jitter Buffer simple)
     output_buffer: Arc<Mutex<VecDeque<f32>>>,
 }
 
 impl AudioManager {
     pub fn new() -> Result<Self, String> {
-        let sample_rate = 48000;
-        let channels = Channels::Mono;
+        // Inicializar Opus igual que en tu prueba
+        let encoder = Encoder::new(SAMPLE_RATE, Channels::Mono, Application::Voip)
+            .map_err(|e| format!("Error Opus Encoder: {}", e))?;
 
-        let encoder = Encoder::new(sample_rate, channels, Application::Voip)
-            .map_err(|e| format!("Error creando Opus Encoder: {}", e))?;
-
-        let decoder = Decoder::new(sample_rate, channels)
-            .map_err(|e| format!("Error creando Opus Decoder: {}", e))?;
+        let decoder = Decoder::new(SAMPLE_RATE, Channels::Mono)
+            .map_err(|e| format!("Error Opus Decoder: {}", e))?;
 
         Ok(Self {
             encoder: Arc::new(Mutex::new(encoder)),
             decoder: Arc::new(Mutex::new(decoder)),
-            output_buffer: Arc::new(Mutex::new(VecDeque::with_capacity(48000))), // 1 seg buffer
+            output_buffer: Arc::new(Mutex::new(VecDeque::with_capacity(SAMPLE_RATE as usize))),
         })
     }
 
-    /// Lista los dispositivos disponibles en el log para que el usuario sepa qué índice poner en app.conf
-    pub fn list_devices() {
-        let logger = Logger::new("AUDIO_DEVICES", "media_call.log");
+    /// Ésta es la función clave: Pregunta en la consola igual que tu prueba
+    pub fn select_devices_interactive() -> Result<(cpal::Device, cpal::Device), String> {
         let host = cpal::default_host();
 
-        logger.info("--- INPUT DEVICES ---");
-        if let Ok(devices) = host.input_devices() {
-            for (i, dev) in devices.enumerate() {
-                let name = dev.name().unwrap_or("Unknown".to_string());
-                logger.info(&format!("[{}] {}", i, name));
-            }
+        println!("\n=== CONFIGURACIÓN DE AUDIO (RoomRTC) ===");
+
+        // --- SELECCIÓN DE INPUT ---
+        println!("\nDispositivos de ENTRADA disponibles:");
+        let input_devices: Vec<_> = host.input_devices().map_err(|e| e.to_string())?.collect();
+        
+        if input_devices.is_empty() {
+            return Err("No se encontraron micrófonos".to_string());
         }
 
-        logger.info("--- OUTPUT DEVICES ---");
-        if let Ok(devices) = host.output_devices() {
-            for (i, dev) in devices.enumerate() {
-                let name = dev.name().unwrap_or("Unknown".to_string());
-                logger.info(&format!("[{}] {}", i, name));
-            }
+        for (i, device) in input_devices.iter().enumerate() {
+            println!("  [{}] {}", i, device.name().unwrap_or("Desconocido".to_string()));
         }
-    }
 
-    /// Helper para seleccionar dispositivo por índice
-    fn get_device(is_input: bool, index: usize) -> Result<cpal::Device, String> {
-        let host = cpal::default_host();
-        let mut devices = if is_input {
-            host.input_devices().map_err(|e| e.to_string())?
+        print!("\nSelecciona dispositivo de ENTRADA (número, o Enter para default): ");
+        io::stdout().flush().map_err(|e| e.to_string())?;
+        let mut input_choice = String::new();
+        io::stdin().read_line(&mut input_choice).map_err(|e| e.to_string())?;
+
+        let input_device = if input_choice.trim().is_empty() {
+            host.default_input_device().ok_or("No hay input default")?
         } else {
-            host.output_devices().map_err(|e| e.to_string())?
+            let idx: usize = input_choice.trim().parse().map_err(|_| "Índice inválido")?;
+            input_devices.into_iter().nth(idx).ok_or("Índice fuera de rango")?
         };
 
-        if let Some(device) = devices.nth(index) {
-            Ok(device)
-        } else {
-            // Si el índice falla, fallback al default
-            if is_input {
-                host.default_input_device().ok_or("No default input device".into())
-            } else {
-                host.default_output_device().ok_or("No default output device".into())
-            }
+        // --- SELECCIÓN DE OUTPUT ---
+        println!("\nDispositivos de SALIDA disponibles:");
+        let output_devices: Vec<_> = host.output_devices().map_err(|e| e.to_string())?.collect();
+        
+        if output_devices.is_empty() {
+            return Err("No se encontraron parlantes".to_string());
         }
+
+        for (i, device) in output_devices.iter().enumerate() {
+            println!("  [{}] {}", i, device.name().unwrap_or("Desconocido".to_string()));
+        }
+
+        print!("Selecciona dispositivo de SALIDA (número, o Enter para default): ");
+        io::stdout().flush().map_err(|e| e.to_string())?;
+        let mut output_choice = String::new();
+        io::stdin().read_line(&mut output_choice).map_err(|e| e.to_string())?;
+
+        let output_device = if output_choice.trim().is_empty() {
+            host.default_output_device().ok_or("No hay output default")?
+        } else {
+            let idx: usize = output_choice.trim().parse().map_err(|_| "Índice inválido")?;
+            output_devices.into_iter().nth(idx).ok_or("Índice fuera de rango")?
+        };
+
+        println!("\n✅ Audio Configurado:");
+        println!("   Input: {}", input_device.name().unwrap_or_default());
+        println!("   Output: {}", output_device.name().unwrap_or_default());
+        println!("----------------------------------------\n");
+
+        Ok((input_device, output_device))
     }
 
     pub fn start_capture(
         &self,
-        device_index: usize,
+        device: cpal::Device, // Recibe el dispositivo ya seleccionado
         opus_sender: std::sync::mpsc::SyncSender<Vec<u8>>,
     ) -> Result<cpal::Stream, String> {
-        let logger = Logger::new("AUDIO_CAPTURE", "media_call.log");
-        let device = Self::get_device(true, device_index)?;
-        let name = device.name().unwrap_or("Unknown".into());
-        logger.info(&format!("Usando dispositivo de entrada: {}", name));
-
-        // Configuración forzada a 48kHz si es posible, o default
-        let mut config: cpal::StreamConfig = device.default_input_config().map_err(|e| e.to_string())?.into();
-        // Intentar forzar 48000Hz y 1 canal si el dispositivo lo soporta, 
-        // pero por seguridad usamos la default y asumimos que CPAL hace el resampling o el OS.
-        // Lo importante es la logica de conversion de datos.
-        // NOTA: Para Opus, lo ideal es enviar chunks de 10ms (480 samples) o 20ms (960 samples).
-        
-        let encoder = self.encoder.clone();
-        let err_fn = |err| eprintln!("Error en audio input stream: {}", err);
-        
+        // Usar la config por defecto del dispositivo (esto soluciona el error de ALSA)
+        let config: cpal::StreamConfig = device.default_input_config().map_err(|e| e.to_string())?.into();
         let channels = config.channels as usize;
-        let mut pcm_buffer: Vec<i16> = Vec::with_capacity(960); // Buffer para acumular 20ms
+        let encoder = self.encoder.clone();
+
+        // Buffer interno igual a tu prueba
+        let mut pcm_buffer: Vec<i16> = Vec::with_capacity(FRAME_SIZE * channels);
 
         let stream = device.build_input_stream(
             &config,
             move |data: &[f32], _: &_| {
                 let mut enc = encoder.lock().unwrap();
-                
-                // Extraer canal mono y convertir a i16
-                for frame in data.chunks(channels) {
-                    if let Some(&sample) = frame.first() {
+
+                // Convertir f32 a i16
+                for chunk in data.chunks(channels) {
+                    if let Some(&sample) = chunk.first() { // Tomar solo el primer canal (Mono)
                         let s = (sample.clamp(-1.0, 1.0) * 32767.0) as i16;
                         pcm_buffer.push(s);
 
-                        // Cuando tenemos 960 samples (20ms a 48kHz), codificamos
-                        if pcm_buffer.len() == 960 {
+                        // Cuando llegamos al tamaño del frame (480 samples = 10ms)
+                        if pcm_buffer.len() == FRAME_SIZE {
                             match enc.encode_vec(&pcm_buffer, 4000) {
-                                Ok(encoded_bytes) => {
-                                    let _ = opus_sender.try_send(encoded_bytes);
+                                Ok(encoded) => {
+                                    // Enviar al hilo de red
+                                    let _ = opus_sender.try_send(encoded);
                                 },
                                 Err(e) => eprintln!("Opus encode error: {}", e),
                             }
@@ -119,7 +130,7 @@ impl AudioManager {
                     }
                 }
             },
-            err_fn,
+            |err| eprintln!("Error Input Stream: {}", err),
             None
         ).map_err(|e| e.to_string())?;
 
@@ -127,30 +138,34 @@ impl AudioManager {
         Ok(stream)
     }
 
-    pub fn start_playback(&self, device_index: usize) -> Result<cpal::Stream, String> {
-        let logger = Logger::new("AUDIO_PLAYBACK", "media_call.log");
-        let device = Self::get_device(false, device_index)?;
-        let name = device.name().unwrap_or("Unknown".into());
-        logger.info(&format!("Usando dispositivo de salida: {}", name));
-
+    pub fn start_playback(
+        &self, 
+        device: cpal::Device // Recibe el dispositivo ya seleccionado
+    ) -> Result<cpal::Stream, String> {
         let config: cpal::StreamConfig = device.default_output_config().map_err(|e| e.to_string())?.into();
         let channels = config.channels as usize;
-        
         let output_buffer = self.output_buffer.clone();
 
+        // Lógica de reproducción igual a tu prueba (con Jitter Buffer simple)
         let stream = device.build_output_stream(
             &config,
             move |data: &mut [f32], _: &_| {
                 let mut buffer = output_buffer.lock().unwrap();
                 
-                for frame in data.chunks_mut(channels) {
-                    let sample = buffer.pop_front().unwrap_or(0.0);
-                    for out_sample in frame.iter_mut() {
-                        *out_sample = sample; // Copiar mono a todos los canales
+                for chunk in data.chunks_mut(channels) {
+                    if let Some(sample) = buffer.pop_front() {
+                        for out_sample in chunk.iter_mut() {
+                            *out_sample = sample; // Duplicar mono a estéreo si hace falta
+                        }
+                    } else {
+                        // Silencio si no hay datos (Underrun)
+                        for out_sample in chunk.iter_mut() {
+                            *out_sample = 0.0;
+                        }
                     }
                 }
             },
-            |err| eprintln!("Error output audio: {}", err),
+            |err| eprintln!("Error Output Stream: {}", err),
             None
         ).map_err(|e| e.to_string())?;
 
@@ -158,24 +173,24 @@ impl AudioManager {
         Ok(stream)
     }
 
-    /// Recibe payload OPUS (desde la red), lo decodifica y lo mete al buffer de reproducción.
+    /// Recibe payload OPUS desde la red, decodifica y mete al buffer de salida
     pub fn push_opus_packet(&self, payload: &[u8]) {
         if let Ok(mut dec) = self.decoder.lock() {
-            let mut pcm_i16 = [0i16; 5760]; // Espacio suficiente (hasta 120ms)
+            let mut pcm_i16 = [0i16; 5760]; // Buffer grande
             
-            // Decodificar
-            // IMPORTANTE: Manejar Packet Loss (PLC) si payload está vacío (opcional)
+            // Decodificar igual a tu prueba
+            // Nota: Podrías implementar decode_plc aquí si payload.is_empty(), 
+            // pero por ahora usemos decode normal para igualar tu prueba.
             match dec.decode(payload, &mut pcm_i16, false) {
                 Ok(len) => {
                     let mut buffer = self.output_buffer.lock().unwrap();
-                    // Convertir i16 -> f32 y pushear al jitter buffer
                     for &s in &pcm_i16[..len] {
                         buffer.push_back(s as f32 / 32768.0);
                     }
                     
-                    // Límite de seguridad para evitar latencia infinita
-                    if buffer.len() > 48000 * 1 { // Max 1 segundo
-                         buffer.drain(0..4800); // Tirar 100ms viejos
+                    // Limitar tamaño del buffer para no acumular latencia infinita
+                    if buffer.len() > SAMPLE_RATE as usize { 
+                         buffer.drain(0..FRAME_SIZE); // Tirar un poco si se llena mucho
                     }
                 },
                 Err(e) => eprintln!("Error decoding Opus: {}", e),

@@ -628,9 +628,9 @@ impl BidirectionalMediaPipeline {
     }
 
     fn capture_loop(
-    buffer: Arc<RwLock<Option<FrameRgb8>>>,
-    feed_local: Option<SyncSender<FrameRgb8>>,
-    shutdown_lock: Arc<RwLock<bool>>,
+        buffer: Arc<RwLock<Option<FrameRgb8>>>,
+        feed_local: Option<SyncSender<FrameRgb8>>,
+        shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
         let logger = Logger::new("BIDIR-CAPTURE", "media_call.log");
         let camera_index = load_usize_or_default("media", "camera_index", 0) as i32;
@@ -639,20 +639,21 @@ impl BidirectionalMediaPipeline {
         
         let mut source_opt = match opencvsource::OpencvSource::new(camera_index) {
             Ok(s) => {
-                logger.info(&format!("Cámara iniciada (index {})", camera_index));
+                logger.info(&format!("Cámara iniciada correctamente (index {})", camera_index));
                 Some(s)
             },
             Err(e) => {
-                logger.warn(&format!("Modo SOLO AUDIO: {:?}", e));
+                logger.warn(&format!("No se pudo abrir la cámara: {:?}. Iniciando modo SOLO AUDIO (video en negro).", e));
                 None
             }
         };
 
-        let dummy_frame = {
-            let data = vec![0u8; 640 * 480 * 3];
-            FrameRgb8::new(data, 640, 480)
-                .map_err(|e| MediaError::CaptureError(format!("dummy frame: {:?}", e)))?
-        };
+        // Frame negro de respaldo
+        let dummy_width = 640;
+        let dummy_height = 480;
+        let dummy_data = vec![0u8; dummy_width * dummy_height * 3];
+        let dummy_frame = FrameRgb8::new(dummy_data, dummy_width, dummy_height)
+            .map_err(|e| MediaError::CaptureError(format!("Error creando dummy frame: {:?}", e)))?;
 
         let mut next_frame_time = Instant::now();
 
@@ -662,10 +663,15 @@ impl BidirectionalMediaPipeline {
                 break Ok(());
             }
 
-            let frame_start = Instant::now();
-
             let frame_to_send = if let Some(source) = source_opt.as_mut() {
-                source.next_frame().unwrap_or_else(|_| dummy_frame.clone())
+                // Intentar leer frame real
+                match source.next_frame() {
+                    Ok(f) => f,
+                    Err(_) => {
+                        // Si falla, usar dummy frame sin matar la llamada
+                        dummy_frame.clone()
+                    }
+                }
             } else {
                 dummy_frame.clone()
             };
@@ -678,13 +684,13 @@ impl BidirectionalMediaPipeline {
                 *writer = Some(frame_to_send);
             }
 
-            // Timing sin busy-wait
+            // Timing preciso sin busy-wait
             next_frame_time += frame_duration;
             let now = Instant::now();
             if next_frame_time > now {
                 sleep(next_frame_time - now);
             } else {
-                // Catch-up si se atrasa
+                // Catch-up si nos atrasamos
                 next_frame_time = now;
             }
         }
@@ -817,7 +823,6 @@ impl BidirectionalMediaPipeline {
         }
     }
 
-    // Loop de recepcion nuevo solo video
     fn video_receiving_loop(
         socket_rx: Receiver<BorrowedBuffer>,
         assembled_tx: SyncSender<(EncodedFrame, u32)>,
@@ -836,34 +841,62 @@ impl BidirectionalMediaPipeline {
         };
         let mut assembler = RtpFrameAssembler::new(config);
 
-        let logger = Logger::new("BIDIR-VIDEO-RECV", "media_call.log");
+        let logger = Logger::new("VIDEO-RECV", "media_call.log");
         let mut packets_processed = 0u64;
+        let mut srtp_failures = 0u64;
+        let mut decoder_send_failures = 0u64;
+        let mut last_log = Instant::now();
 
         loop {
             if Self::check_shutdown(&shutdown_lock) {
-                logger.info("shutdown");
+                logger.info(&format!(
+                    "shutdown - processed={} srtp_fails={} send_fails={}",
+                    packets_processed, srtp_failures, decoder_send_failures
+                ));
                 break Ok(());
             }
-
+            
             match socket_rx.recv() {
                 Ok(buf) => {
                     packets_processed += 1;
-                    let data = buf.get_data();
+                    
+                    // Desencriptar directamente (ya viene filtrado por demux)
+                    let rtp_packet = match srtp_recv.unprotect(buf.get_data()) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            srtp_failures += 1;
+                            if srtp_failures % 100 == 0 {
+                                logger.error(&format!(
+                                    "SRTP unprotect failed {} times! Last error: {:?}",
+                                    srtp_failures, e
+                                ));
+                            }
+                            continue;
+                        }
+                    };
 
-                    match srtp_recv.unprotect(data) {
-                        Ok(rtp_packet) => {
-                            Self::track_received_packet(&rtp_packet, &stats_tracker);
+                    Self::track_received_packet(&rtp_packet, &stats_tracker);
 
-                            if let Some((frame, ts)) = assembler.add_packet(&rtp_packet) {
-                                if assembled_tx.send((frame, ts)).is_err() {
-                                    logger.error("Decoder channel closed");
-                                    break Ok(());
-                                }
+                    if let Some((frame, ts)) = assembler.add_packet(&rtp_packet) {
+                        // try_send en vez de send para no bloquear
+                        if assembled_tx.try_send((frame, ts)).is_err() {
+                            decoder_send_failures += 1;
+                            if decoder_send_failures % 10 == 0 {
+                                logger.warn(&format!(
+                                    "Decoder channel full {} times, dropping frame",
+                                    decoder_send_failures
+                                ));
                             }
                         }
-                        Err(e) => {
-                            logger.warn(&format!("Error desencriptando video: {:?}", e));
-                        }
+                    }
+
+                    // Log stats every 5 seconds
+                    if last_log.elapsed().as_secs() >= 5 {
+                        logger.info(&format!(
+                            "VIDEO RECV: processed={} srtp_fails={} decoder_send_fails={}",
+                            packets_processed, srtp_failures, decoder_send_failures
+                        ));
+                        last_log = Instant::now();
                     }
                 }
                 Err(e) => {
@@ -874,42 +907,42 @@ impl BidirectionalMediaPipeline {
         }
     }
 
-    // Loop de recepcion nuevo solo Audio 
     fn audio_receiving_loop(
         socket_rx: Receiver<BorrowedBuffer>,
         audio_decoder_tx: Sender<Vec<u8>>,
         mut srtp_recv: SrtpContext,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
-        let logger = Logger::new("BIDIR-AUDIO-RECV", "media_call.log");
+        let logger = Logger::new("AUDIO-RECV", "media_call.log");
+        let mut packets_processed = 0u64;
+        let mut last_log = Instant::now();
 
         loop {
             if Self::check_shutdown(&shutdown_lock) {
+                logger.info(&format!("shutdown - processed={} packets", packets_processed));
                 break Ok(());
             }
 
             match socket_rx.recv() {
                 Ok(buf) => {
-                    let data = buf.get_data();
+                    packets_processed += 1;
 
-                    match srtp_recv.unprotect(data) {
-                        Ok(rtp_packet) => {
-                            // Header RTP = 12 bytes
-                            if rtp_packet.len() > 12 {
-                                let payload = rtp_packet[12..].to_vec();
-                                if audio_decoder_tx.send(payload).is_err() {
-                                    logger.error("Audio manager channel closed");
-                                    break Ok(());
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            logger.warn(&format!("Error desencriptando audio: {:?}", e));
-                        }
+                    let rtp_packet = match srtp_recv.unprotect(buf.get_data()) {
+                        Ok(p) => p,
+                        Err(_) => continue,
+                    };
+
+                    if rtp_packet.len() > 12 {
+                        let payload = rtp_packet[12..].to_vec();
+                        let _ = audio_decoder_tx.send(payload);
+                    }
+
+                    if last_log.elapsed().as_secs() >= 5 {
+                        logger.info(&format!("AUDIO RECV: processed={} packets", packets_processed));
+                        last_log = Instant::now();
                     }
                 }
                 Err(_) => {
-                    logger.info("Audio network channel closed");
                     break Ok(());
                 }
             }
@@ -1138,6 +1171,8 @@ impl BidirectionalMediaPipeline {
         let pli = Rtcp::nuevo_pli(local_ssrc, remote_ssrc);
         if let Ok(srtcp_bytes) = srtcp_send.protect(&pli.a_bytes()) {
             let _ = socket_tx.send(srtcp_bytes);
+            let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+            logger.info(&format!("PLI enviado a {:08X}", remote_ssrc));
         }
     }
 
@@ -1154,6 +1189,17 @@ impl BidirectionalMediaPipeline {
 
             if let Ok(srtcp_bytes) = srtcp_send.protect(&sr.a_bytes()) {
                 let _ = socket_tx.send(srtcp_bytes);
+                if let Some(ref si) = sr.sender_info {
+                    let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+                    logger.info(&format!(
+                        "SR enviado: {} paquetes enviados, {} octetos | RR: recibidos={}, perdidos={}, jitter={}",
+                        si.packet_count,
+                        si.octet_count,
+                        tracker.receiver_stats.packets_received,
+                        tracker.receiver_stats.cumulative_lost(),
+                        tracker.receiver_stats.jitter as u32
+                    ));
+                }
             }
         }
     }
@@ -1227,12 +1273,12 @@ impl BidirectionalMediaPipeline {
     ) -> bool {
         let logger = Logger::new("BIDIR-RTCP", "media_call.log");
         if rtcp.es_sr() {
-            logger.info(&format!("SR recibido"));
+            logger.info("SR recibido");
             if let Ok(mut tracker) = stats_tracker.lock() {
                 tracker.process_incoming_sr(rtcp);
             }
         } else if rtcp.es_rr() {
-            logger.info(&format!("RR recibido"));
+            logger.info("RR recibido");
             if let Ok(mut tracker) = stats_tracker.lock() {
                 tracker.process_incoming_rr(rtcp);
             }
@@ -1244,7 +1290,7 @@ impl BidirectionalMediaPipeline {
                 }
             }
         } else if rtcp.es_bye() {
-            logger.info(&format!("BYE recibido"));
+            logger.info("BYE recibido");
             Self::trigger_shutdown(shutdown_lock);
             return true;
         }

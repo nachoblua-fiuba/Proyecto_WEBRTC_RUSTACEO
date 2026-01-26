@@ -1,8 +1,5 @@
-use crate::ui::file_logic::{FileTransferState, FileTransferStatus, PendingFileRequest};
-use crate::sctp::file_transfer_message::UiEvent;
+use crate::ui::file_logic::{FileTransferState, FileTransferStatus};
 use eframe::egui;
-use std::path::PathBuf;
-
 pub fn show_file_transfer_window(
     ctx: &egui::Context,
     state: &mut FileTransferState,
@@ -249,12 +246,4 @@ fn show_pending_requests(
             }
         }
     }
-}
-
-fn handle_accept_file(request: &PendingFileRequest, path: PathBuf) {
-    // Esta función ya no es necesaria, la lógica se movió a show_pending_requests
-}
-
-fn handle_reject_file(request: &PendingFileRequest) {
-    // Esta función ya no es necesaria, la lógica se movió a show_pending_requests
 }

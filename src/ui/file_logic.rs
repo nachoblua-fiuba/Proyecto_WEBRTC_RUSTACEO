@@ -1,5 +1,4 @@
 use crate::sctp::file_transfer_message::UiEvent;
-use crate::sctp::writer_state::WriterInternalCommand;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
@@ -27,7 +26,7 @@ pub struct FileTransferState {
     pub incoming: HashMap<u16, IncomingFileInfo>,
     pub show_transfer_window: bool,
     pub pending_accept: Vec<PendingFileRequest>,
-    pub writer_cmd_tx: Option<Sender<WriterInternalCommand>>,
+    response_channels: HashMap<u16, Sender<UiEvent>>,
 }
 
 #[derive(Clone)]
@@ -52,7 +51,7 @@ impl Default for FileTransferState {
             incoming: HashMap::new(),
             show_transfer_window: false,
             pending_accept: Vec::new(),
-            writer_cmd_tx: None,
+            response_channels: HashMap::new(),
         }
     }
 }
@@ -67,9 +66,8 @@ impl FileTransferState {
         stream_id: u16,
         save_path: PathBuf,
     ) -> Result<(), String> {
-        if let Some(tx) = &self.writer_cmd_tx {
-            tx.send(WriterInternalCommand::AcceptTransfer {
-                stream_id,
+        if let Some(response_tx) = self.response_channels.get(&stream_id) {
+            response_tx.send(UiEvent::TransferAccepted {
                 path: save_path.clone(),
             }).map_err(|e| format!("Error enviando aceptación: {}", e))?;
             
@@ -82,17 +80,19 @@ impl FileTransferState {
                 };
             }
             
+            // Remover el canal una vez usado
+            self.response_channels.remove(&stream_id);
+            
             Ok(())
         } else {
-            Err("Writer command channel not initialized".to_string())
+            Err("No response channel found for this transfer".to_string())
         }
     }
     
     pub fn reject_file(&mut self, stream_id: u16) -> Result<(), String> {
-        if let Some(tx) = &self.writer_cmd_tx {
-            tx.send(WriterInternalCommand::RejectTransfer {
-                stream_id,
-            }).map_err(|e| format!("Error enviando rechazo: {}", e))?;
+        if let Some(response_tx) = self.response_channels.get(&stream_id) {
+            response_tx.send(UiEvent::TransferRejectedWriter)
+                .map_err(|e| format!("Error enviando rechazo: {}", e))?;
             
             self.pending_accept.retain(|req| req.stream_id != stream_id);
             
@@ -100,9 +100,12 @@ impl FileTransferState {
                 info.status = FileTransferStatus::Rejected;
             }
             
+            // Remover el canal una vez usado
+            self.response_channels.remove(&stream_id);
+            
             Ok(())
         } else {
-            Err("Writer command channel not initialized".to_string())
+            Err("No response channel found for this transfer".to_string())
         }
     }
 
@@ -179,8 +182,11 @@ impl FileTransferState {
                 file_name,
                 size,
                 stream_id,
-                ..
+                response_tx,
             } => {
+
+                self.response_channels.insert(stream_id, response_tx);
+
                 self.pending_accept.push(PendingFileRequest {
                     filename: file_name.clone(),
                     size,

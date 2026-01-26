@@ -61,8 +61,8 @@ pub struct ChatApp {
     //Archivos
     pub file: Option<PathBuf>,
     pub file_transfer_state: FileTransferState,
-    pub file_ui_tx: Option<mpsc::Sender<UiEvent>>,
-    pub file_ui_rx: Option<mpsc::Receiver<UiEvent>>,
+    pub file_tx: Option<mpsc::Sender<UiEvent>>,
+    pub file_rx: Option<mpsc::Receiver<UiEvent>>,
 }
 
 fn load_server() -> String {
@@ -106,8 +106,8 @@ impl Default for ChatApp {
             is_muted: false,
             file: None,
             file_transfer_state: FileTransferState::new(),
-            file_ui_tx: None,
-            file_ui_rx: None,
+            file_tx: None,
+            file_rx: None,
         }
     }
 }
@@ -357,7 +357,7 @@ impl ChatApp {
                         .pick_file()
                     {
                         self.file = Some(path.clone());
-                        if let Some(tx) = &self.file_ui_tx {
+                        if let Some(tx) = &self.file_tx {
                             let _ = tx.send(UiEvent::SendFile { path: path.clone() });
                         }
                         self.file_transfer_state.show_transfer_window = true;

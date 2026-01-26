@@ -33,9 +33,29 @@ pub fn setup_call(app: &mut ChatApp) {
     if let Some(receiver) = &app.call_setup_receiver {
         match receiver.try_recv() {
             Ok(Ok(Some(setup))) => {
+                // Extraer los canales de archivo del CallSetup antes de moverlo
+                let file_tx = setup.file_tx.clone();
+                let file_rx = setup.file_rx.as_ref().map(|_| ());
+                
                 app.call_setup = Some(setup);
+                
+                // Configurar los canales de transferencia de archivos en la app
+                if let Some(tx) = file_tx {
+                    app.file_tx = Some(tx);
+                }
+                
+                // Mover el receiver desde CallSetup a app
+                if file_rx.is_some() {
+                    if let Some(ref mut setup) = app.call_setup {
+                        app.file_rx = setup.file_rx.take();
+                    }
+                }
+                
                 app.call_setup_receiver = None;
                 app.state = AppState::InCall;
+                
+                let logger = SimpleLogger::new("UI_SETUP_CALL", "videocall.log");
+                logger.info("Llamada configurada con canales SCTP listos");
             }
             Ok(Ok(None)) => {
                 handle_no_call(app);
@@ -105,7 +125,7 @@ pub fn refresh_users(app: &mut ChatApp) {
 }
 
 pub fn process_file_events(app: &mut ChatApp) {
-    if let Some(rx) = &app.file_ui_rx {
+    if let Some(rx) = &app.file_rx {
         while let Ok(event) = rx.try_recv() {
             app.file_transfer_state.handle_ui_event(event);
         }

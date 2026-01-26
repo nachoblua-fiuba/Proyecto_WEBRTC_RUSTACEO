@@ -5,9 +5,12 @@ use crate::media_capture_n_encoding::videopipeline::BidirectionalMediaPipeline;
 use crate::peer::errors::PeerError;
 use crate::peer::peer_logic::Peer;
 use crate::rtp::rtcp_stats::RtcpStats;
-use std::sync::mpsc::{self, Receiver};
+use crate::user_storage::file;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, RwLock};
 use std::thread;
+use crate::sctp::file_transfer_message::UiEvent;
+use crate::ui::file_aux;
 
 #[derive(Debug, Clone)]
 pub struct UserInfo {
@@ -22,6 +25,8 @@ pub struct CallSetup {
     pub local_frame_rx: Receiver<FrameRgb8>,
     pub shutdown: Arc<RwLock<bool>>,
     pub stat_rx: Option<Receiver<RtcpStats>>,
+    pub file_tx: Option<Sender<UiEvent>>,
+    pub file_rx: Option<Receiver<UiEvent>>,
 }
 
 /// Conectar y hacer login
@@ -265,6 +270,7 @@ fn get_ssrcs(peer: &Peer) -> Result<(u32, u32), String> {
     Ok((ssrc_sender, ssrc_receiver))
 }
 
+
 /// Setup de pipelines de video (sender y receiver)
 fn setup_pipelines(
     rtp_transport: IceTransport,
@@ -306,17 +312,21 @@ fn setup_pipelines(
         })?;
     logger.info("[Logic] Claves SRTP inicializadas correctamente");
 
+    logger.info("[Logic] Inicializando SCTP para transferencia de archivos...");
+    let (file_tx, file_rx) = initialize_sctp_from_rtp(&rtp_transport, &logger)?;
+    logger.info("[Logic] SCTP inicializado correctamente");
+
     // Clonar el transport RTP para usar el mismo socket en send y recv
     let rtp_transport_clone = rtp_transport.clone();
 
     // Iniciar el pipeline en un thread separado
     thread::spawn(move || {
         if let Err(e) = pipeline.start(
-            rtp_transport,       // rtp_send_transport
-            rtp_transport_clone, // rtp_recv_transport (mismo socket)
+            rtp_transport,
+            rtp_transport_clone,
             rtcp_transport,
-            Some(local_frame_tx), // feed_local
-            remote_frame_tx,      // feed_remote
+            Some(local_frame_tx),
+            remote_frame_tx,
         ) {
             let logger = SimpleLogger::new("PIPELINE-THREAD", "videocall.log");
             logger.error(&format!("[PIPELINE-THREAD] Error: {:?}", e));
@@ -329,5 +339,32 @@ fn setup_pipelines(
         local_frame_rx,
         shutdown,
         stat_rx: Some(stat_rx),
+        file_tx: Some(file_tx),
+        file_rx: Some(file_rx),
     })
+}
+
+fn initialize_sctp_from_rtp(
+    rtp_transport: &IceTransport,
+    logger: &SimpleLogger,
+) -> Result<(Sender<UiEvent>, Receiver<UiEvent>), String> {
+    // Obtener direcciones RTP
+    let rtp_socket = rtp_transport.socket();
+    let rtp_local = rtp_socket.local_addr()
+        .map_err(|e| format!("Error obteniendo dirección local: {}", e))?;
+    let rtp_remote = *rtp_transport.remote_addr();
+    
+    // Derivar direcciones SCTP (puerto + 2)
+    let (sctp_local, sctp_remote) = file_aux::sctp_addresses_from_rtp(
+        rtp_local,
+        rtp_remote,
+    );
+    
+    logger.info(&format!(
+        "Direcciones SCTP: local={}, remote={}",
+        sctp_local, sctp_remote
+    ));
+    
+    // Inicializar SCTP usando las funciones helper
+    file_aux::initialize_sctp(sctp_local, sctp_remote, logger)
 }

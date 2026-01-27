@@ -33,24 +33,6 @@ pub fn setup_call(app: &mut ChatApp) {
     if let Some(receiver) = &app.call_setup_receiver {
         match receiver.try_recv() {
             Ok(Ok(Some(setup))) => {
-                // Extraer los canales de archivo del CallSetup antes de moverlo
-                let file_tx = setup.file_tx.clone();
-                let file_rx = setup.file_rx.as_ref().map(|_| ());
-                
-                app.call_setup = Some(setup);
-                
-                // Configurar los canales de transferencia de archivos en la app
-                if let Some(tx) = file_tx {
-                    app.file_tx = Some(tx);
-                }
-                
-                // Mover el receiver desde CallSetup a app
-                if file_rx.is_some() {
-                    if let Some(ref mut setup) = app.call_setup {
-                        app.file_rx = setup.file_rx.take();
-                    }
-                }
-                
                 app.call_setup_receiver = None;
                 app.state = AppState::InCall;
                 
@@ -121,17 +103,5 @@ pub fn refresh_users(app: &mut ChatApp) {
     {
         ui_logic::refresh_users(app);
         app.last_user_refresh = Instant::now();
-    }
-}
-
-pub fn process_file_events(app: &mut ChatApp) {
-    if let Some(rx) = &app.file_rx {
-        while let Ok(event) = rx.try_recv() {
-            app.file_transfer_state.handle_ui_event(event);
-        }
-    }
-    
-    if app.file_transfer_state.has_pending_requests() {
-        app.file_transfer_state.show_transfer_window = true;
     }
 }

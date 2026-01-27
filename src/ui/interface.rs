@@ -5,12 +5,8 @@ use crate::ui::call_logic::{CallSetup, UserInfo};
 use crate::ui::ui_logic;
 use crate::ui::update_logic;
 use eframe::egui;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
-use crate::ui::file_logic::FileTransferState;
-use crate::ui::file_interface;
-use crate::sctp::file_transfer_message::UiEvent;
 
 #[derive(Default, PartialEq)]
 pub enum AppState {
@@ -57,12 +53,6 @@ pub struct ChatApp {
     pub call_recieved_time: Option<Instant>,
 
     pub is_muted: bool,
-
-    //Archivos
-    pub file: Option<PathBuf>,
-    pub file_transfer_state: FileTransferState,
-    pub file_tx: Option<mpsc::Sender<UiEvent>>,
-    pub file_rx: Option<mpsc::Receiver<UiEvent>>,
 }
 
 fn load_server() -> String {
@@ -104,10 +94,6 @@ impl Default for ChatApp {
             latest_stats: None,
             call_recieved_time: None,
             is_muted: false,
-            file: None,
-            file_transfer_state: FileTransferState::new(),
-            file_tx: None,
-            file_rx: None,
         }
     }
 }
@@ -119,12 +105,6 @@ impl eframe::App for ChatApp {
         update_logic::receive_call(self);
         update_logic::handle_frame_update(self, ctx);
         update_logic::refresh_users(self);
-        update_logic::process_file_events(self);
-
-        file_interface::show_file_transfer_window(
-            ctx,
-            &mut self.file_transfer_state,
-        );
 
         ctx.request_repaint();
 
@@ -356,11 +336,6 @@ impl ChatApp {
                         .set_title("Seleccionar archivo")
                         .pick_file()
                     {
-                        self.file = Some(path.clone());
-                        if let Some(tx) = &self.file_tx {
-                            let _ = tx.send(UiEvent::SendFile { path: path.clone() });
-                        }
-                        self.file_transfer_state.show_transfer_window = true;
                     }
                 }
             });

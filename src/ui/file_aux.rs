@@ -66,38 +66,48 @@ pub fn initialize_sctp(
     // 7. Crear FileHandler
     let file_handler = FileHandler::new(cmd_tx.clone(), evt_rx, w2r_tx.clone(), w2r_rx);
     
-     // 8. Crear canales UI
-    let (ui_tx_reader, ui_rx_reader) = mpsc::channel::<UiEvent>();
-    let (ui_tx_writer, ui_rx_writer) = mpsc::channel::<UiEvent>();
-    let (ui_unified_tx, ui_unified_rx) = mpsc::channel::<UiEvent>();
-    
+    // 8. Crear canales UI unificados
+    // Un solo canal para que la UI envíe comandos (será clonado para ambos threads)
+    // Un solo canal para que ambos threads envíen eventos a la UI
+    let (ui_cmd_tx, ui_cmd_rx) = mpsc::channel::<UiEvent>();
+    let (ui_event_tx, ui_event_rx) = mpsc::channel::<UiEvent>();
+
     // 9. Extraer componentes del FileHandler
     let network_tx = file_handler.network_tx();
     let network_tx_writer = file_handler.network_tx();
     let (w2r_rx_moved, network_rx) = file_handler.take_receivers();
-    
-    // 10. Iniciar Reader thread - le pasamos ui_unified_tx como su ui_tx
+
+    // 10. Clonar canales para cada thread
+    let ui_cmd_rx_reader = ui_cmd_rx;  // Reader toma ownership del receiver
+    let ui_cmd_tx_writer = ui_cmd_tx.clone();  // Writer tendrá un sender clone si es necesario
+
+    // Crear un receiver "falso" para writer ya que no procesa comandos de UI directamente
+    // (solo procesa CancelFile, pero ese viene del reader via w2r)
+    let (_ui_dummy_tx, ui_dummy_rx) = mpsc::channel::<UiEvent>();
+
+    // 11. Iniciar Reader thread
     start_reader_thread(
         network_tx,
         w2r_rx_moved,
-        ui_rx_reader,
-        ui_unified_tx.clone(),  // ← Envía directamente al unificado
+        ui_cmd_rx_reader,  // ← Recibe del canal unificado
+        ui_event_tx.clone(),  // ← Envía al canal unificado de eventos
         logger,
     );
-    
-    // 11. Iniciar Writer thread - le pasamos ui_unified_tx como su ui_tx
+
+    // 12. Iniciar Writer thread
     start_writer_thread(
         network_rx,
         w2r_tx,
         network_tx_writer,
-        ui_unified_tx.clone(),  // ← Envía directamente al unificado
-        ui_rx_writer,
+        ui_event_tx.clone(),  // ← Envía al mismo canal unificado de eventos
+        ui_dummy_rx,  // Writer casi no procesa comandos de UI directamente
         logger,
     );
-    
+
     logger.info("Sistema SCTP inicializado exitosamente");
-    
-    Ok((ui_tx_reader, ui_unified_rx))
+    logger.info("Canales: UI envía por ui_cmd_tx, recibe por ui_event_rx");
+
+    Ok((ui_cmd_tx, ui_event_rx)) 
 }
 
 /// Crea direcciones SCTP derivadas de direcciones RTP (puerto + 2)

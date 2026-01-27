@@ -313,7 +313,7 @@ fn setup_pipelines(
     logger.info("[Logic] Claves SRTP inicializadas correctamente");
 
     logger.info("[Logic] Inicializando SCTP para transferencia de archivos...");
-    let (file_tx, file_rx) = initialize_sctp_from_rtp(&rtp_transport, &logger)?;
+    let (file_tx, file_rx) = initialize_sctp_from_rtp(&rtp_transport)?;
     logger.info("[Logic] SCTP inicializado correctamente");
 
     // Clonar el transport RTP para usar el mismo socket en send y recv
@@ -346,8 +346,8 @@ fn setup_pipelines(
 
 fn initialize_sctp_from_rtp(
     rtp_transport: &IceTransport,
-    logger: &SimpleLogger,
 ) -> Result<(Sender<UiEvent>, Receiver<UiEvent>), String> {
+    let logger = SimpleLogger::new("FILE_LOGIC", "file.log");
     // Obtener direcciones RTP
     let rtp_socket = rtp_transport.socket();
     let rtp_local = rtp_socket.local_addr()
@@ -366,5 +366,5 @@ fn initialize_sctp_from_rtp(
     ));
     
     // Inicializar SCTP usando las funciones helper
-    file_aux::initialize_sctp(sctp_local, sctp_remote, logger)
+    file_aux::initialize_sctp(sctp_local, sctp_remote, &logger)
 }

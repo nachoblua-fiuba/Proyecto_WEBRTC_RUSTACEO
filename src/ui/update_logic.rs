@@ -10,15 +10,15 @@ use std::time::{Duration, Instant};
 pub fn handle_call_timeout(app: &mut ChatApp) {
     if let Some(init_time) = app.call_recieved_time {
         let logger = SimpleLogger::new("UI_CALL_TIMEOUT", "videocall.log");
-        let timer_callee = load_int("peer", "timer_callee").unwrap_or(28);
+        let timer_callee = match load_int("peer", "timer_callee") {
+            Ok(timer_callee) => timer_callee,
+            Err(_) => 28,
+        };
         if init_time.elapsed() > Duration::from_secs(timer_callee) {
             logger.info("se acabo el tiempo, rechazando llamada");
             if let (Some(peer), Some(caller_id)) = (&app.peer, app.incoming_caller_id) {
-                let mut peer_lock = match peer.lock() {
-                    Ok(lock) => lock,
-                    Err(_) => return,
-                };
-                let _result = call_logic::send_timeout(&mut peer_lock, caller_id);
+                let mut peer_lock = peer.lock().unwrap();
+                let _result = call_logic::send_timeout(&mut *peer_lock, caller_id);
             }
             app.incoming_caller_id = None;
             app.incoming_caller_name = None;
@@ -33,11 +33,9 @@ pub fn setup_call(app: &mut ChatApp) {
     if let Some(receiver) = &app.call_setup_receiver {
         match receiver.try_recv() {
             Ok(Ok(Some(setup))) => {
+                app.call_setup = Some(setup);
                 app.call_setup_receiver = None;
                 app.state = AppState::InCall;
-                
-                let logger = SimpleLogger::new("UI_SETUP_CALL", "videocall.log");
-                logger.info("Llamada configurada con canales SCTP listos");
             }
             Ok(Ok(None)) => {
                 handle_no_call(app);
@@ -65,7 +63,7 @@ fn handle_no_call(app: &mut ChatApp) {
         let peer_clone = Arc::clone(peer);
         thread::spawn(move || {
             if let Ok(mut peer_lock) = peer_clone.lock() {
-                let _ = call_logic::hangup(&mut peer_lock);
+                let _ = call_logic::hangup(&mut *peer_lock);
             }
         });
     }
@@ -90,11 +88,12 @@ pub fn receive_call(app: &mut ChatApp) {
 }
 
 pub fn handle_frame_update(app: &mut ChatApp, ctx: &egui::Context) {
-    if app.state == AppState::InCall 
-        && let Some(setup) = app.call_setup.take() {
+    if app.state == AppState::InCall {
+        if let Some(setup) = app.call_setup.take() {
             ui_logic::update_video_frames(app, ctx, &setup);
             app.call_setup = Some(setup);
         }
+    }
 }
 
 pub fn refresh_users(app: &mut ChatApp) {

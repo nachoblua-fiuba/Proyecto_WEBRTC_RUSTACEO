@@ -50,10 +50,7 @@ pub fn handle_register(app: &mut ChatApp) {
 pub fn refresh_users(app: &mut ChatApp) {
     if let Some(peer) = &app.peer {
         let event_opt = {
-            let mut peer_lock = match peer.lock() {
-                Ok(lock) => lock,
-                Err(_) => return,
-            };
+            let mut peer_lock = peer.lock().unwrap();
             let _ = call_logic::get_users(&mut peer_lock);
             peer_lock.get_event_user_call()
         };
@@ -62,6 +59,7 @@ pub fn refresh_users(app: &mut ChatApp) {
             match event {
                 ProcessedEvent::Users(u) => {
                     let mut users_vec: Vec<UserInfo> = u
+                        .into_iter()
                         .into_iter()
                         .map(|(id, (name, status))| UserInfo { id, name, status })
                         .filter(|u| Some(u.id) != app.user_id)
@@ -78,7 +76,7 @@ pub fn refresh_users(app: &mut ChatApp) {
     }
 }
 
-fn sort_user(users_vec: &mut [UserInfo]) {
+fn sort_user(users_vec: &mut Vec<UserInfo>) {
     users_vec.sort_by(|user1, user2| {
         let priority1 = match user1.status.as_str() {
             "connected" => 0,
@@ -114,11 +112,8 @@ pub fn initiate_call(app: &mut ChatApp, callee_id: u64) {
         let peer_clone = Arc::clone(peer);
 
         thread::spawn(move || {
-            let mut peer_lock = match peer_clone.lock() {
-                Ok(lock) => lock,
-                Err(_) => return,
-            };
-            let result = call_logic::initiate_call(&mut peer_lock, callee_id);
+            let mut peer_lock = peer_clone.lock().unwrap();
+            let result = call_logic::initiate_call(&mut *peer_lock, callee_id);
             let _ = tx.send(result);
         });
 
@@ -129,11 +124,8 @@ pub fn initiate_call(app: &mut ChatApp, callee_id: u64) {
 
 pub fn logout(app: &mut ChatApp) {
     if let Some(peer) = &app.peer {
-        let mut peer_lock = match peer.lock() {
-                Ok(lock) => lock,
-                Err(_) => return,
-            };
-        let _ = call_logic::hangup(&mut peer_lock);
+        let mut peer_lock = peer.lock().unwrap();
+        let _ = call_logic::hangup(&mut *peer_lock);
     }
 
     // Reset completo
@@ -146,11 +138,8 @@ pub fn accept_incoming_call(app: &mut ChatApp) {
         let peer_clone = Arc::clone(peer);
         let users_clone = app.users.clone();
         thread::spawn(move || {
-            let mut peer_lock = match peer_clone.lock() {
-                Ok(lock) => lock,
-                Err(_) => return,
-            };
-            let result = call_logic::accept_call(&mut peer_lock, caller_id, users_clone);
+            let mut peer_lock = peer_clone.lock().unwrap();
+            let result = call_logic::accept_call(&mut *peer_lock, caller_id, users_clone);
             let _ = tx.send(result);
         });
 
@@ -164,12 +153,9 @@ pub fn accept_incoming_call(app: &mut ChatApp) {
 
 pub fn reject_incoming_call(app: &mut ChatApp) {
     if let (Some(peer), Some(caller_id)) = (&app.peer, app.incoming_caller_id) {
-        let mut peer_lock = match peer.lock() {
-                Ok(lock) => lock,
-                Err(_) => return,
-            };
+        let mut peer_lock = peer.lock().unwrap();
         let users_clone = app.users.clone();
-        let _result = call_logic::reject_call(&mut peer_lock, caller_id, users_clone);
+        let _result = call_logic::reject_call(&mut *peer_lock, caller_id, users_clone);
     }
     app.incoming_caller_id = None;
     app.incoming_caller_name = None;
@@ -241,10 +227,11 @@ fn update_local_frames(app: &mut ChatApp, ctx: &egui::Context, setup: &CallSetup
 
 pub fn end_call(app: &mut ChatApp) {
     // Señalar shutdown
-    if let Some(setup) = &app.call_setup
-        && let Ok(mut lock) = setup.shutdown.write() {
+    if let Some(setup) = &app.call_setup {
+        if let Ok(mut lock) = setup.shutdown.write() {
             *lock = true;
         }
+    }
 
     // Limpiar estado
     app.call_setup = None;
@@ -260,7 +247,8 @@ pub fn end_call(app: &mut ChatApp) {
 
         thread::spawn(move || {
             if let Ok(mut peer_lock) = peer_clone.lock() {
-                let _ = call_logic::hangup(&mut peer_lock);
+                let _ = call_logic::hangup(&mut *peer_lock);
+            } else {
             }
         });
     }

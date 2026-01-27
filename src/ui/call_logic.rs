@@ -69,7 +69,7 @@ pub fn register(
 
 /// Obtener lista de usuarios
 pub fn get_users(peer: &mut Peer) -> Result<(), PeerError> {
-    peer.get_users()?;
+    let _info = peer.get_users()?;
     Ok(())
 }
 
@@ -176,7 +176,7 @@ pub fn reject_call(peer: &mut Peer, caller_id: u64, users: Vec<UserInfo>) -> Res
 pub fn send_timeout(peer: &mut Peer, caller_id: u64) -> Result<(), String> {
     let logger = SimpleLogger::new("TIMEOUT LOGIC", "videocall.log");
     let _ = peer.send_timeout(caller_id);
-    logger.info("[Logic] Tiempo de espera finalizado");
+    logger.info(&format!("[Logic] Tiempo de espera finalizado"));
 
     Ok(())
 }
@@ -265,7 +265,6 @@ fn get_ssrcs(peer: &Peer) -> Result<(u32, u32), String> {
     Ok((ssrc_sender, ssrc_receiver))
 }
 
-
 /// Setup de pipelines de video (sender y receiver)
 fn setup_pipelines(
     rtp_transport: IceTransport,
@@ -313,11 +312,11 @@ fn setup_pipelines(
     // Iniciar el pipeline en un thread separado
     thread::spawn(move || {
         if let Err(e) = pipeline.start(
-            rtp_transport,
-            rtp_transport_clone,
+            rtp_transport,       // rtp_send_transport
+            rtp_transport_clone, // rtp_recv_transport (mismo socket)
             rtcp_transport,
-            Some(local_frame_tx),
-            remote_frame_tx,
+            Some(local_frame_tx), // feed_local
+            remote_frame_tx,      // feed_remote
         ) {
             let logger = SimpleLogger::new("PIPELINE-THREAD", "videocall.log");
             logger.error(&format!("[PIPELINE-THREAD] Error: {:?}", e));

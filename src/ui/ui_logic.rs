@@ -263,9 +263,35 @@ pub fn send_file(app: &mut ChatApp, path: PathBuf) {
     let logger = SimpleLogger::new("SEND_FILE", "videocall.log");
     
     logger.info(&format!("[SEND_FILE] Intentando enviar: {:?}", path));
+    logger.info(&format!("[SEND_FILE] Estado: sctp_manager={}, sctp_rx_reader={}, sctp_rx_writer={}", 
+        app.sctp_manager.is_some(),
+        app.sctp_rx_reader.is_some(),
+        app.sctp_rx_writer.is_some()
+    ));
     
     if let Some(ref sctp_manager) = app.sctp_manager {
         logger.info("[SEND_FILE] sctp_manager existe ✓");
+        
+        // Verificar que los receivers aún están conectados
+        if let Some(ref rx_reader) = app.sctp_rx_reader {
+            match rx_reader.try_recv() {
+                Ok(_) => logger.info("[SEND_FILE] Reader RX tiene mensajes"),
+                Err(std::sync::mpsc::TryRecvError::Empty) => logger.info("[SEND_FILE] Reader RX vacío pero VIVO ✓"),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    logger.error("[SEND_FILE] Reader RX está DESCONECTADO ✗ - thread murió");
+                }
+            }
+        }
+        
+        if let Some(ref rx_writer) = app.sctp_rx_writer {
+            match rx_writer.try_recv() {
+                Ok(_) => logger.info("[SEND_FILE] Writer RX tiene mensajes"),
+                Err(std::sync::mpsc::TryRecvError::Empty) => logger.info("[SEND_FILE] Writer RX vacío pero VIVO ✓"),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    logger.error("[SEND_FILE] Writer RX está DESCONECTADO ✗ - thread murió");
+                }
+            }
+        }
         
         if let Ok(metadata) = fs::metadata(&path) {
             let size = metadata.len();
@@ -282,10 +308,13 @@ pub fn send_file(app: &mut ChatApp, path: PathBuf) {
             app.file_transfer_manager.add_transfer(transfer);
             logger.info("[SEND_FILE] Transfer agregado a UI");
 
-            // CORREGIDO: SendFile va al READER thread, no al writer
+            // SendFile va al READER thread
             match sctp_manager.ui_tx_reader.send(UiEvent::SendFile { path: path.clone() }) {
                 Ok(_) => logger.info(&format!("[SEND_FILE] ✓ Comando enviado al READER thread: {:?}", path)),
-                Err(e) => logger.error(&format!("[SEND_FILE] ✗ Error enviando comando: {:?}", e)),
+                Err(e) => {
+                    logger.error(&format!("[SEND_FILE] ✗ Error enviando comando: {:?}", e));
+                    logger.error("[SEND_FILE] El thread READER está muerto - los canales SCTP se cerraron");
+                }
             }
         } else {
             logger.error(&format!("[SEND_FILE] ✗ No se pudo leer metadata de: {:?}", path));

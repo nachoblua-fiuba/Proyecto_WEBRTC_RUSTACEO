@@ -369,15 +369,51 @@ fn udp_loop(
     udp_to_sctp_tx: Sender<Vec<u8>>,
     sctp_to_udp_rx: Receiver<Vec<u8>>,
 ) {
+    let logger = SimpleLogger::new("UDP_LOOP", "videocall.log");
     let mut buf = vec![0u8; 64 * 1024];
+    logger.info("[UDP_LOOP] Iniciado");
     
-    while let Ok((n, _)) = socket.recv_from(&mut buf) {
-        let _ = udp_to_sctp_tx.send(buf[..n].to_vec());
-        
-        while let Ok(bytes) = sctp_to_udp_rx.try_recv() {
-            let _ = socket.send_to(&bytes, remote_addr);
+    loop {
+        // Intentar recibir datos UDP
+        match socket.recv_from(&mut buf) {
+            Ok((n, _)) => {
+                logger.debug(&format!("[UDP_LOOP] Recibidos {} bytes UDP", n));
+                if udp_to_sctp_tx.send(buf[..n].to_vec()).is_err() {
+                    logger.error("[UDP_LOOP] Canal UDP->SCTP cerrado, terminando");
+                    break;
+                }
+            }
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                // No hay datos disponibles, continuar
+            }
+            Err(e) => {
+                logger.error(&format!("[UDP_LOOP] Error recv: {:?}", e));
+                break;
+            }
         }
+        
+        // Intentar enviar datos desde SCTP
+        match sctp_to_udp_rx.try_recv() {
+            Ok(bytes) => {
+                logger.debug(&format!("[UDP_LOOP] Enviando {} bytes por UDP", bytes.len()));
+                if let Err(e) = socket.send_to(&bytes, remote_addr) {
+                    logger.error(&format!("[UDP_LOOP] Error send: {:?}", e));
+                }
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                // No hay datos para enviar, continuar
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                logger.error("[UDP_LOOP] Canal SCTP->UDP cerrado, terminando");
+                break;
+            }
+        }
+        
+        // Pequeño sleep para no saturar el CPU
+        std::thread::sleep(std::time::Duration::from_micros(100));
     }
+    
+    logger.info("[UDP_LOOP] Terminado");
 }
 
 /// Iniciar UDP loop para SCTP en thread separado

@@ -6,6 +6,11 @@ use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Instant;
+use crate::ui::file_interface::FileTransferItem;
+use crate::sctp::file_transfer_message::UiEvent;
+use std::fs;
+use std::path::PathBuf;
+
 
 pub fn handle_login(app: &mut ChatApp) {
     match call_logic::login(
@@ -252,4 +257,27 @@ pub fn end_call(app: &mut ChatApp) {
             }
         });
     }
+}
+
+pub fn send_file(app: &mut ChatApp, path: PathBuf) {
+    if let Some(ref sctp_manager) = app.sctp_manager {
+        if let Ok(metadata) = fs::metadata(&path) {
+            let size = metadata.len();
+            let stream_id = generate_stream_id(app);
+            
+            let transfer = FileTransferItem::new_outgoing(path.clone(), size, stream_id);
+            app.file_transfer_manager.add_transfer(transfer);
+            
+            let _ = sctp_manager.ui_tx_writer.send(UiEvent::SendFile { path });
+        }
+    }
+}
+
+fn generate_stream_id(app: &ChatApp) -> u16 {
+    let max_id = app.file_transfer_manager.transfers
+        .iter()
+        .map(|t| t.stream_id)
+        .max()
+        .unwrap_or(0);
+    max_id + 2
 }

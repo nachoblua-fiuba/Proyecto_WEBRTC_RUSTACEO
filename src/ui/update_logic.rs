@@ -3,9 +3,12 @@ use crate::logger::SimpleLogger;
 use crate::ui::call_logic;
 use crate::ui::interface::{AppState, ChatApp};
 use crate::ui::ui_logic;
+use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
+use crate::ui::file_interface::{FileTransferAction, FileTransferItem, FileTransferState};
+use crate::sctp::file_transfer_message::UiEvent;
 
 pub fn handle_call_timeout(app: &mut ChatApp) {
     if let Some(init_time) = app.call_recieved_time {
@@ -102,5 +105,118 @@ pub fn refresh_users(app: &mut ChatApp) {
     {
         ui_logic::refresh_users(app);
         app.last_user_refresh = Instant::now();
+    }
+}
+
+pub fn handle_file_transfer_events(app: &mut ChatApp) {
+    if app.state != AppState::InCall {
+        return;
+    }
+
+    let mut reader_events = Vec::new();
+    let mut writer_events = Vec::new();
+
+    if let Some(ref mut rx) = app.sctp_rx_reader {
+        while let Ok(event) = rx.try_recv() {
+            reader_events.push(event);
+        }
+    }
+
+    if let Some(ref mut rx) = app.sctp_rx_writer {
+        while let Ok(event) = rx.try_recv() {
+            writer_events.push(event);
+        }
+    }
+
+    for event in reader_events {
+        process_reader_event(app, event);
+    }
+
+    for event in writer_events {
+        process_writer_event(app, event);
+    }
+}
+
+fn process_reader_event(app: &mut ChatApp, event: UiEvent) {
+    match event {
+        UiEvent::TransferReceived { file_name, size, stream_id, response_tx} => {
+            let transfer = FileTransferItem::new_incoming(
+                file_name,
+                size as u64,
+                stream_id,
+                response_tx,
+            );
+            app.file_transfer_manager.add_transfer(transfer);
+        }
+        UiEvent::TransferCompleted { path: _ } => {
+            // Marcar como completado
+        }
+        UiEvent::TransferFailed { path: _ } => {
+            // Marcar como fallido
+        }
+        UiEvent::TransferCanceled { path: _ } => {
+            // Marcar como cancelado
+        }
+        _ => {}
+    }
+}
+
+fn process_writer_event(app: &mut ChatApp, event: UiEvent) {
+    match event {
+        UiEvent::TransferStarted { path: _, stream_id } => {
+            app.file_transfer_manager.update_progress(stream_id, 0);
+        }
+        UiEvent::TransferSending { path: _, stream_id, total_size: _, bytes_sent } => {
+            app.file_transfer_manager.update_progress(stream_id, bytes_sent);
+        }
+        UiEvent::TransferCompleted { path: _ } => {
+            // Marcar como completado
+        }
+        UiEvent::TransferFailed { path: _ } => {
+            // Marcar como fallido
+        }
+        UiEvent::TransferRejected { path: _ } => {
+            // Marcar como rechazado
+        }
+        UiEvent::TransferWaitingAccept { path: _ } => {
+            // Ya está esperando
+        }
+        _ => {}
+    }
+}
+
+pub fn handle_file_transfer_action(app: &mut ChatApp, action: FileTransferAction) {
+    if let Some(ref sctp_manager) = app.sctp_manager {
+        match action {
+            FileTransferAction::Accept(stream_id) => {
+                if let Some(response_tx) = app.file_transfer_manager.take_response_tx(stream_id) {
+                    let _ = response_tx.send(UiEvent::TransferAccepted {
+                        path: PathBuf::new(),
+                    });
+                }
+                app.file_transfer_manager.set_state(
+                    stream_id,
+                    FileTransferState::Receiving,
+                );
+            }
+            FileTransferAction::Reject(stream_id) => {
+                if let Some(response_tx) = app.file_transfer_manager.take_response_tx(stream_id) {
+                    let _ = response_tx.send(UiEvent::TransferRejectedWriter);
+                }
+                app.file_transfer_manager.set_state(
+                    stream_id,
+                    FileTransferState::Rejected,
+                );
+            }
+            FileTransferAction::Cancel(stream_id) => {
+                let _ = sctp_manager.ui_tx_writer.send(
+                    UiEvent::CancelFile { stream_id }
+                );
+                app.file_transfer_manager.set_state(
+                    stream_id,
+                    FileTransferState::Canceled,
+                );
+            }
+        }
     }
 }

@@ -1,0 +1,144 @@
+use crate::sctp::file_handler::FileHandler;
+use crate::sctp::file_transfer_message::UiEvent;
+use crate::sctp::network::network_loop;
+use crate::sctp::network_protocol::NetworkCommand;
+use crate::sctp::reader::reader_thread_main;
+use crate::sctp::writer::writer_thread_main;
+use crate::sctp::errors::FileHandlerError;
+use crate::config::utils::load_usize_or_default;
+use sctp_proto::{Association, ClientConfig, Endpoint, EndpointConfig};
+use std::net::SocketAddr;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
+use std::thread;
+
+pub type UdpRx = mpsc::Receiver<Vec<u8>>;
+pub type UdpTx = mpsc::Sender<Vec<u8>>;
+
+#[derive(Clone)]
+pub struct SctpManager {
+    pub ui_tx_reader: Sender<UiEvent>,
+    pub ui_tx_writer: Sender<UiEvent>,
+}
+
+impl SctpManager {
+    pub fn new() -> (Self, Receiver<UiEvent>, Receiver<UiEvent>) {
+        let (ui_tx_reader, ui_rx_reader) = mpsc::channel::<UiEvent>();
+        let (ui_tx_writer, ui_rx_writer) = mpsc::channel::<UiEvent>();
+
+        let manager = Self {
+            ui_tx_reader: ui_tx_reader.clone(),
+            ui_tx_writer: ui_tx_writer.clone(),
+        };
+
+        (manager, ui_rx_reader, ui_rx_writer)
+    }
+
+    pub fn start_sctp_connection(
+        local_addr: SocketAddr,
+        remote_addr: SocketAddr,
+        udp_rx: Receiver<Vec<u8>>,
+        udp_tx: Sender<Vec<u8>>,
+        ui_rx_reader: Receiver<UiEvent>,
+        ui_rx_writer: Receiver<UiEvent>,
+        ui_tx_reader_clone: Sender<UiEvent>,
+        ui_tx_writer_clone: Sender<UiEvent>,
+    ) -> Result<(), FileHandlerError<NetworkCommand>> {
+        let file_handler = start_connection(
+            local_addr,
+            remote_addr,
+            udp_rx,
+            udp_tx,
+        )?;
+
+        let network_tx = file_handler.network_tx();
+        let writer_to_reader_tx = file_handler.writer_to_reader_tx();
+        let network_tx_writer = file_handler.network_tx();
+
+        let (writer_to_reader_rx, network_rx) = file_handler.take_receivers();
+
+        thread::spawn(move || {
+            reader_thread_main(
+                network_tx,
+                writer_to_reader_rx,
+                ui_rx_reader,
+                ui_tx_reader_clone,
+            );
+        });
+
+        thread::spawn(move || {
+            writer_thread_main(
+                network_rx,
+                writer_to_reader_tx,
+                network_tx_writer,
+                ui_tx_writer_clone,
+                ui_rx_writer,
+            );
+        });
+
+        Ok(())
+    }
+}
+
+fn create_endpoint_and_association(
+    remote_addr: SocketAddr,
+) -> Result<(Endpoint, Association), FileHandlerError<NetworkCommand>> {
+    let endpoint_config = Arc::new(EndpointConfig::default());
+    let mut endpoint = Endpoint::new(endpoint_config, None);
+    let (_handle, association) = endpoint
+        .connect(ClientConfig::default(), remote_addr)
+        .map_err(|e| {
+            FileHandlerError::InitializationFailed(format!(
+                "failed to create association: {e:?}"
+            ))
+        })?;
+    Ok((endpoint, association))
+}
+
+fn start_connection(
+    local_addr: SocketAddr,
+    remote_addr: SocketAddr,
+    udp_rx: Receiver<Vec<u8>>,
+    udp_tx: Sender<Vec<u8>>,
+) -> Result<FileHandler, FileHandlerError<NetworkCommand>> {
+    let use_even_ids = local_addr < remote_addr;
+    let initial_stream_id = if use_even_ids { 0 } else { 1 };
+
+    let max_in_flight = load_usize_or_default(
+        "sctp",
+        "max_in_flight_chunks",
+        8,
+    );
+
+    let max_writer_chunks = load_usize_or_default(
+        "sctp",
+        "max_chunks_writer",
+        8,
+    );
+
+    let (endpoint, association) = create_endpoint_and_association(remote_addr)?;
+
+    let (cmd_tx, cmd_rx) = mpsc::sync_channel::<NetworkCommand>(max_in_flight);
+    let (evt_tx, evt_rx) = mpsc::sync_channel::<(u16, Vec<u8>)>(max_writer_chunks);
+    let (writer_to_reader_tx, writer_to_reader_rx) = 
+        mpsc::channel::<crate::sctp::file_transfer_message::FileTransferMessage>();
+
+    thread::spawn(move || {
+        network_loop(
+            endpoint,
+            association,
+            udp_rx,
+            udp_tx,
+            cmd_rx,
+            evt_tx,
+            initial_stream_id,
+        );
+    });
+
+    Ok(FileHandler::new(
+        cmd_tx,
+        evt_rx,
+        writer_to_reader_tx,
+        writer_to_reader_rx,
+    ))
+}

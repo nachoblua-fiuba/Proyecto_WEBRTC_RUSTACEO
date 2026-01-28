@@ -1,12 +1,15 @@
 use crate::config::utils::{load_int, load_string};
 use crate::peer::peer_logic::Peer;
 use crate::rtp::rtcp_stats::RtcpStats;
+use crate::sctp::file_transfer_message::UiEvent;
 use crate::ui::call_logic::{CallSetup, UserInfo};
 use crate::ui::ui_logic;
 use crate::ui::update_logic;
 use eframe::egui;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
+use crate::ui::file_interface::{FileTransferManager};
+use crate::ui::file_transfer_logic::SctpManager;
 
 #[derive(Default, PartialEq)]
 pub enum AppState {
@@ -53,6 +56,12 @@ pub struct ChatApp {
     pub call_recieved_time: Option<Instant>,
 
     pub is_muted: bool,
+
+    //Archivos
+    pub file_transfer_manager: FileTransferManager,
+    pub sctp_manager: Option<SctpManager>,
+    pub sctp_rx_reader: Option<mpsc::Receiver<UiEvent>>,
+    pub sctp_rx_writer: Option<mpsc::Receiver<UiEvent>>,
 }
 
 fn load_server() -> String {
@@ -94,6 +103,10 @@ impl Default for ChatApp {
             latest_stats: None,
             call_recieved_time: None,
             is_muted: false,
+            file_transfer_manager: FileTransferManager::default(),
+            sctp_manager: None,
+            sctp_rx_reader: None,
+            sctp_rx_writer: None,
         }
     }
 }
@@ -105,6 +118,10 @@ impl eframe::App for ChatApp {
         update_logic::receive_call(self);
         update_logic::handle_frame_update(self, ctx);
         update_logic::refresh_users(self);
+        update_logic::handle_file_transfer_events(self);
+        if let Some(action) = self.file_transfer_manager.show_ui(ctx) {
+            update_logic::handle_file_transfer_action(self, action);
+        }
 
         ctx.request_repaint();
 
@@ -324,20 +341,26 @@ impl ChatApp {
 
                 ui.add_space(10.0);
 
-                if ui.button("Colgar").clicked() {
-                    ui_logic::end_call(self);
-                }
-                let mute_text = if self.is_muted { "Unmute" } else { "Mute" };
-                if ui.button(mute_text).clicked() {
-                    self.is_muted = !self.is_muted;
-                }
-                if ui.button("Enviar archivo").clicked() {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .set_title("Seleccionar archivo")
-                        .pick_file()
-                    {
+                ui.horizontal(|ui| {
+                    if ui.button("Colgar").clicked() {
+                        ui_logic::end_call(self);
                     }
-                }
+                    let mute_text = if self.is_muted { "Unmute" } else { "Mute" };
+                    if ui.button(mute_text).clicked() {
+                        self.is_muted = !self.is_muted;
+                    }
+                    if ui.button("Enviar archivo").clicked() {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .set_title("Seleccionar archivo")
+                            .pick_file()
+                        {
+                            ui_logic::send_file(self, path);
+                        }
+                    }
+                    if ui.button("Ver transferencias").clicked() {
+                        self.file_transfer_manager.show_window = true;
+                    }
+                });
             });
         });
     }

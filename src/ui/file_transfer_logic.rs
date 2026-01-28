@@ -106,26 +106,50 @@ impl SctpManager {
         let (ui_tx_to_writer, ui_rx_from_ui_writer) = mpsc::channel::<UiEvent>();
         let (ui_tx_from_writer, ui_rx_to_ui_writer) = mpsc::channel::<UiEvent>();
 
-        // Spawn reader thread
+        eprintln!("🟡 [SCTP] Spawning reader thread...");
+        // Spawn reader thread con panic handler
         thread::spawn(move || {
-            reader_thread_main(
-                network_tx,
-                writer_to_reader_rx,
-                ui_rx_from_ui_reader,
-                ui_tx_from_reader,
-            );
+            use std::panic;
+            
+            let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+                eprintln!("🟡 [READER THREAD] Thread iniciado, entrando en main loop");
+                reader_thread_main(
+                    network_tx,
+                    writer_to_reader_rx,
+                    ui_rx_from_ui_reader,
+                    ui_tx_from_reader,
+                );
+            }));
+            
+            match result {
+                Ok(_) => eprintln!("🟡 [READER THREAD] Thread terminado normalmente"),
+                Err(e) => eprintln!("🔴 [READER THREAD] PANIC: {:?}", e),
+            }
         });
 
-        // Spawn writer thread
+        eprintln!("🟡 [SCTP] Spawning writer thread...");
+        // Spawn writer thread con panic handler
         thread::spawn(move || {
-            writer_thread_main(
-                network_rx,
-                writer_to_reader_tx,
-                network_tx_writer,
-                ui_tx_from_writer,
-                ui_rx_from_ui_writer,
-            );
+            use std::panic;
+            
+            let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+                eprintln!("🟡 [WRITER THREAD] Thread iniciado, entrando en main loop");
+                writer_thread_main(
+                    network_rx,
+                    writer_to_reader_tx,
+                    network_tx_writer,
+                    ui_tx_from_writer,
+                    ui_rx_from_ui_writer,
+                );
+            }));
+            
+            match result {
+                Ok(_) => eprintln!("🟡 [WRITER THREAD] Thread terminado normalmente"),
+                Err(e) => eprintln!("🔴 [WRITER THREAD] PANIC: {:?}", e),
+            }
         });
+        
+        eprintln!("🟢 [SCTP] Threads spawned, retornando canales");
 
         // Retornar los Senders para comandos y Receivers para eventos
         Ok((

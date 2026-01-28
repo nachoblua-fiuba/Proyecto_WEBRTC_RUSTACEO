@@ -2,7 +2,7 @@ use crate::logger::SimpleLogger;
 use crate::peer::authenticator::ProcessedEvent;
 use crate::ui::call_logic::{self, CallSetup, UserInfo};
 use crate::ui::interface::{AppState, ChatApp};
-use crate::ui::file_transfer_ui::FileTransferItem;
+use crate::ui::file_interface::FileTransferItem;
 use crate::sctp::file_transfer_message::UiEvent;
 use std::fs;
 use std::path::PathBuf;

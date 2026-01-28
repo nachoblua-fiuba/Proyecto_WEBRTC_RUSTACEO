@@ -150,7 +150,6 @@ pub fn build_candidate_from_parts(
         candidate_type,
         addr,
         priority,
-        rand::random(),
         related_ip,
         related_port,
     ))

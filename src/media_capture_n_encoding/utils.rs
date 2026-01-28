@@ -202,6 +202,22 @@ pub fn demultiplexing_function(data: &[u8]) -> Option<MessageType>{
         return None;
     }
     
+    let first_byte = data[0];
+    
+    // DTLS record detection (SCTP runs inside DTLS)
+    // DTLS content types: 20=ChangeCipherSpec, 21=Alert, 22=Handshake, 23=ApplicationData, 24=Heartbeat, 25=ACK
+    // DTLS version bytes follow (e.g., 0xFEFD for DTLS 1.2)
+    if first_byte >= 20 && first_byte <= 25 {
+        return Some(MessageType::SCTP);
+    }
+    
+    // STUN message detection (first byte 0x00 or 0x01 for binding request/response)
+    // STUN messages start with 0x00 or 0x01 in the first two bits
+    if (first_byte & 0xC0) == 0x00 {
+        // Could be STUN - route to SCTP handler for ICE
+        return Some(MessageType::SCTP);
+    }
+    
     // RFC 5761: Multiplexing RTP and RTCP on a single port
     // Use the second byte to distinguish between RTP and RTCP:
     // - RTCP packet types: 200-206 (SR, RR, SDES, BYE, APP, RTPFB, PSFB)

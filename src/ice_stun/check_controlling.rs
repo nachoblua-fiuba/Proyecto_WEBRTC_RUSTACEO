@@ -13,6 +13,12 @@ use std::net::UdpSocket;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub struct Credentials<'a> {
+    pub local_ufrag: &'a str,
+    pub remote_ufrag: &'a str,
+    pub password: &'a str,
+}
+
 pub fn build_stun_binding_request(
     local_ufrag: &str,
     remote_ufrag: &str,
@@ -107,16 +113,14 @@ pub fn stun_binding_request(
     use_candidate: bool,
     controlling: bool,
     timeout: Duration,
-    local_ufrag: &str,
-    remote_ufrag: &str,
-    _password: &str,
+    credentials: Credentials,
     local_priority: u32,
 ) -> Result<SocketAddr, IceError> {
     let logger = SimpleLogger::new("STUN_Binding", "ice.log");
 
     let req_bytes = build_stun_binding_request(
-        local_ufrag,
-        remote_ufrag,
+        credentials.local_ufrag,
+        credentials.remote_ufrag,
         local_priority,
         use_candidate,
         controlling,
@@ -308,14 +312,17 @@ fn try_pair_nomination(
         return Ok(None);
     }
 
+    let creds = Credentials {
+        local_ufrag,
+        remote_ufrag,
+        password,
+    };
     let transport = perform_nomination(
         &sock_ref,
         pair,
         remote,
         component_id,
-        local_ufrag,
-        remote_ufrag,
-        password,
+        creds,
         local_priority,
     )?;
 
@@ -350,15 +357,18 @@ fn perform_connectivity_checks(
                 context: Some(format!("set_read_timeout failed: {}", e)),
             })?;
 
+        let creds = Credentials {
+            local_ufrag,
+            remote_ufrag,
+            password,
+        };
         match stun_binding_request(
             sock_ref,
             remote,
             false,
             true,
             rto,
-            local_ufrag,
-            remote_ufrag,
-            password,
+            creds,
             local_priority,
         ) {
             Ok(_) => {
@@ -395,9 +405,7 @@ fn perform_nomination(
     pair: &mut CandidatePair,
     remote: SocketAddr,
     component_id: u8,
-    local_ufrag: &str,
-    remote_ufrag: &str,
-    password: &str,
+    creds: Credentials,
     local_priority: u32,
 ) -> Result<IceTransport, IceError> {
     let logger = SimpleLogger::new("ICE_Nomination", "ice.log");
@@ -417,12 +425,10 @@ fn perform_nomination(
     stun_binding_request(
         sock_ref,
         remote,
-        true, // use-candidate
-        true, // controlling
+        true, 
+        true,
         rto,
-        local_ufrag,
-        remote_ufrag,
-        password,
+        creds,
         local_priority,
     )
     .map_err(|e| {

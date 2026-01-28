@@ -108,8 +108,6 @@ pub fn create_reflexive_candidate(
         CandidateType::Reflexive,
         public_addr,
         host_candidate.socket().map(Arc::clone),
-        rand::random::<u64>(),
-        host_candidate.id().into(),
         Some(host_candidate.addr().ip()),
         Some(host_candidate.addr().port()),
     )
@@ -122,7 +120,6 @@ pub fn create_host_candidates_from_raw(
     for (ip_str, port, component, socket) in host_raw {
         let ip: IpAddr = ip_str.parse()?;
         let addr = SocketAddr::new(ip, port);
-        let id = rand::random::<u64>();
         let foundation = format!(
             "{}-{}-{}",
             CandidateType::Host.description(),
@@ -135,8 +132,6 @@ pub fn create_host_candidates_from_raw(
             CandidateType::Host,
             addr,
             Some(Arc::new(socket)),
-            id,
-            None,
             None,
             None,
         );

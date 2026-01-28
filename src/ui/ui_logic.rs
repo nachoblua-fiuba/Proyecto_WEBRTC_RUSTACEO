@@ -2,15 +2,14 @@ use crate::logger::SimpleLogger;
 use crate::peer::authenticator::ProcessedEvent;
 use crate::ui::call_logic::{self, CallSetup, UserInfo};
 use crate::ui::interface::{AppState, ChatApp};
+use crate::ui::file_transfer_ui::FileTransferItem;
+use crate::sctp::file_transfer_message::UiEvent;
+use std::fs;
+use std::path::PathBuf;
 use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Instant;
-use crate::ui::file_interface::FileTransferItem;
-use crate::sctp::file_transfer_message::UiEvent;
-use std::fs;
-use std::path::PathBuf;
-
 
 pub fn handle_login(app: &mut ChatApp) {
     match call_logic::login(
@@ -260,23 +259,46 @@ pub fn end_call(app: &mut ChatApp) {
 }
 
 pub fn send_file(app: &mut ChatApp, path: PathBuf) {
-    let logger = SimpleLogger::new("UI FILE", "ui_file.log");
-    logger.info(&format!("[FILE] '{}' quiere enviar el archivo '{:?}'", app.username, path));
+    use crate::logger::logger::SimpleLogger;
+    let logger = SimpleLogger::new("SEND_FILE", "videocall.log");
+    
+    logger.info(&format!("[SEND_FILE] Intentando enviar: {:?}", path));
+    
     if let Some(ref sctp_manager) = app.sctp_manager {
+        logger.info("[SEND_FILE] sctp_manager existe ✓");
+        
         if let Ok(metadata) = fs::metadata(&path) {
             let size = metadata.len();
             let stream_id = generate_stream_id(app);
             
-            let transfer = FileTransferItem::new_outgoing(path.clone(), size, stream_id);
+            logger.info(&format!("[SEND_FILE] Archivo: size={}, stream_id={}", size, stream_id));
+
+            let transfer = FileTransferItem::new_outgoing(
+                path.clone(),
+                size,
+                stream_id,
+            );
+
             app.file_transfer_manager.add_transfer(transfer);
-            
-            let _ = sctp_manager.ui_tx_writer.send(UiEvent::SendFile { path });
+            logger.info("[SEND_FILE] Transfer agregado a UI");
+
+            // CORREGIDO: SendFile va al READER thread, no al writer
+            match sctp_manager.ui_tx_reader.send(UiEvent::SendFile { path: path.clone() }) {
+                Ok(_) => logger.info(&format!("[SEND_FILE] ✓ Comando enviado al READER thread: {:?}", path)),
+                Err(e) => logger.error(&format!("[SEND_FILE] ✗ Error enviando comando: {:?}", e)),
+            }
+        } else {
+            logger.error(&format!("[SEND_FILE] ✗ No se pudo leer metadata de: {:?}", path));
         }
+    } else {
+        logger.error("[SEND_FILE] ✗ sctp_manager es None!");
     }
 }
 
 fn generate_stream_id(app: &ChatApp) -> u16 {
-    let max_id = app.file_transfer_manager.transfers
+    let max_id = app
+        .file_transfer_manager
+        .transfers
         .iter()
         .map(|t| t.stream_id)
         .max()

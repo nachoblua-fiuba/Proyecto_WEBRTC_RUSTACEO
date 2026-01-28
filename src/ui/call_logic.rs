@@ -5,9 +5,12 @@ use crate::media_capture_n_encoding::videopipeline::BidirectionalMediaPipeline;
 use crate::peer::errors::PeerError;
 use crate::peer::peer_logic::Peer;
 use crate::rtp::rtcp_stats::RtcpStats;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, RwLock};
 use std::thread;
+use std::net::{UdpSocket, SocketAddr};
+use crate::ui::file_transfer_logic::SctpManager;
+use crate::sctp::file_transfer_message::UiEvent;
 
 #[derive(Debug, Clone)]
 pub struct UserInfo {
@@ -22,6 +25,9 @@ pub struct CallSetup {
     pub local_frame_rx: Receiver<FrameRgb8>,
     pub shutdown: Arc<RwLock<bool>>,
     pub stat_rx: Option<Receiver<RtcpStats>>,
+    pub sctp_manager: Option<SctpManager>,
+    pub sctp_rx_reader: Option<Receiver<UiEvent>>,
+    pub sctp_rx_writer: Option<Receiver<UiEvent>>,
 }
 
 /// Conectar y hacer login
@@ -283,6 +289,52 @@ fn setup_pipelines(
     let (local_frame_tx, local_frame_rx) = mpsc::sync_channel(30);
     let (remote_frame_tx, remote_frame_rx) = mpsc::sync_channel(30);
     let (stat_tx, stat_rx) = mpsc::channel::<RtcpStats>();
+    
+    // Inicializar SCTP para transferencia de archivos
+    let (sctp_manager, sctp_rx_reader, sctp_rx_writer) = {
+        // TODO: Obtener direcciones reales del ICE transport
+        // Por ahora usar localhost con puertos fijos para pruebas
+        let local_port = if is_caller { 9001 } else { 9002 };
+        let remote_port = if is_caller { 9002 } else { 9001 };
+        let local_addr: SocketAddr = format!("127.0.0.1:{}", local_port).parse().unwrap();
+        let remote_addr: SocketAddr = format!("127.0.0.1:{}", remote_port).parse().unwrap();
+        
+        match prepare_sctp_for_call(local_addr, remote_addr) {
+            Ok((manager, rx_reader, rx_writer, udp_rx, udp_tx)) => {
+                // Clonar senders para threads
+                let ui_tx_reader_clone = manager.ui_tx_reader.clone();
+                let ui_tx_writer_clone = manager.ui_tx_writer.clone();
+                
+                // Iniciar SCTP connection
+                match SctpManager::start_sctp_connection(
+                    local_addr,
+                    remote_addr,
+                    udp_rx,
+                    udp_tx,
+                    rx_reader,
+                    rx_writer,
+                    ui_tx_reader_clone,
+                    ui_tx_writer_clone,
+                ) {
+                    Ok(_) => {
+                        logger.info("[SCTP] SCTP inicializado exitosamente");
+                        // Crear nuevos receivers para la UI
+                        let (_tx_r, rx_r) = mpsc::channel();
+                        let (_tx_w, rx_w) = mpsc::channel();
+                        (Some(manager), Some(rx_r), Some(rx_w))
+                    }
+                    Err(e) => {
+                        logger.error(&format!("[SCTP] Error iniciando SCTP: {:?}", e));
+                        (None, None, None)
+                    }
+                }
+            }
+            Err(e) => {
+                logger.error(&format!("[SCTP] Error preparando SCTP: {}", e));
+                (None, None, None)
+            }
+        }
+    };
 
     // Crear pipeline bidireccional
     let mut pipeline = BidirectionalMediaPipeline::new(
@@ -329,5 +381,70 @@ fn setup_pipelines(
         local_frame_rx,
         shutdown,
         stat_rx: Some(stat_rx),
+        sctp_manager,
+        sctp_rx_reader,
+        sctp_rx_writer,
     })
+}
+
+/// Iniciar UDP loop para SCTP
+fn udp_loop(
+    socket: UdpSocket,
+    remote_addr: SocketAddr,
+    udp_to_sctp_tx: Sender<Vec<u8>>,
+    sctp_to_udp_rx: Receiver<Vec<u8>>,
+) {
+    let mut buf = vec![0u8; 64 * 1024];
+    
+    while let Ok((n, _)) = socket.recv_from(&mut buf) {
+        let _ = udp_to_sctp_tx.send(buf[..n].to_vec());
+        
+        while let Ok(bytes) = sctp_to_udp_rx.try_recv() {
+            let _ = socket.send_to(&bytes, remote_addr);
+        }
+    }
+}
+
+/// Iniciar UDP loop para SCTP en thread separado
+pub fn start_udp_loop_for_sctp(
+    local_addr: SocketAddr,
+    remote_addr: SocketAddr,
+) -> Result<(Receiver<Vec<u8>>, Sender<Vec<u8>>), String> {
+    let socket = UdpSocket::bind(local_addr)
+        .map_err(|e| format!("Error binding UDP for SCTP: {:?}", e))?;
+    socket.set_nonblocking(true)
+        .map_err(|e| format!("Error setting nonblocking: {:?}", e))?;
+    
+    let (udp_to_sctp_tx, udp_to_sctp_rx) = mpsc::channel::<Vec<u8>>();
+    let (sctp_to_udp_tx, sctp_to_udp_rx) = mpsc::channel::<Vec<u8>>();
+    
+    thread::spawn(move || {
+        udp_loop(
+            socket,
+            remote_addr,
+            udp_to_sctp_tx,
+            sctp_to_udp_rx,
+        );
+    });
+    
+    Ok((udp_to_sctp_rx, sctp_to_udp_tx))
+}
+
+/// Preparar SCTP para transferencia de archivos (sin iniciar threads aún)
+pub fn prepare_sctp_for_call(
+    local_addr: SocketAddr,
+    remote_addr: SocketAddr,
+) -> Result<(SctpManager, Receiver<UiEvent>, Receiver<UiEvent>, Receiver<Vec<u8>>, Sender<Vec<u8>>), String> {
+    let logger = SimpleLogger::new("SCTP_PREP", "videocall.log");
+    logger.info(&format!("[SCTP] Preparando SCTP: local={}, remote={}", local_addr, remote_addr));
+    
+    // 1. Crear UDP loop
+    let (udp_rx, udp_tx) = start_udp_loop_for_sctp(local_addr, remote_addr)?;
+    
+    // 2. Crear SctpManager y receivers
+    let (sctp_manager, ui_rx_reader, ui_rx_writer) = SctpManager::new();
+    
+    logger.info("[SCTP] SCTP preparado - listo para iniciar");
+    
+    Ok((sctp_manager, ui_rx_reader, ui_rx_writer, udp_rx, udp_tx))
 }

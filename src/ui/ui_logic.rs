@@ -260,6 +260,8 @@ pub fn end_call(app: &mut ChatApp) {
 }
 
 pub fn send_file(app: &mut ChatApp, path: PathBuf) {
+    let logger = SimpleLogger::new("UI FILE", "ui_file.log");
+    logger.info(&format!("[FILE] '{}' quiere enviar el archivo '{:?}'", app.username, path));
     if let Some(ref sctp_manager) = app.sctp_manager {
         if let Ok(metadata) = fs::metadata(&path) {
             let size = metadata.len();

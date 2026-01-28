@@ -3,12 +3,12 @@ use crate::logger::SimpleLogger;
 use crate::ui::call_logic;
 use crate::ui::interface::{AppState, ChatApp};
 use crate::ui::ui_logic;
-use std::path::PathBuf;
+use crate::ui::file_interface::{FileTransferAction, FileTransferItem, FileTransferState};
+use crate::sctp::file_transfer_message::UiEvent;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
-use crate::ui::file_interface::{FileTransferAction, FileTransferItem, FileTransferState};
-use crate::sctp::file_transfer_message::UiEvent;
+use std::path::PathBuf;
 
 pub fn handle_call_timeout(app: &mut ChatApp) {
     if let Some(init_time) = app.call_recieved_time {
@@ -35,7 +35,12 @@ pub fn handle_call_timeout(app: &mut ChatApp) {
 pub fn setup_call(app: &mut ChatApp) {
     if let Some(receiver) = &app.call_setup_receiver {
         match receiver.try_recv() {
-            Ok(Ok(Some(setup))) => {
+            Ok(Ok(Some(mut setup))) => {
+                // Extraer SCTP del setup
+                app.sctp_manager = setup.sctp_manager.take();
+                app.sctp_rx_reader = setup.sctp_rx_reader.take();
+                app.sctp_rx_writer = setup.sctp_rx_writer.take();
+                
                 app.call_setup = Some(setup);
                 app.call_setup_receiver = None;
                 app.state = AppState::InCall;
@@ -139,12 +144,12 @@ pub fn handle_file_transfer_events(app: &mut ChatApp) {
 
 fn process_reader_event(app: &mut ChatApp, event: UiEvent) {
     match event {
-        UiEvent::TransferReceived { file_name, size, stream_id, response_tx} => {
+        UiEvent::TransferReceived { file_name, size, stream_id, response_tx } => {
             let transfer = FileTransferItem::new_incoming(
                 file_name,
                 size as u64,
                 stream_id,
-                response_tx,
+                response_tx,  // CAMBIADO: Ya no ignorar, sino pasar
             );
             app.file_transfer_manager.add_transfer(transfer);
         }
@@ -186,29 +191,29 @@ fn process_writer_event(app: &mut ChatApp, event: UiEvent) {
 }
 
 pub fn handle_file_transfer_action(app: &mut ChatApp, action: FileTransferAction) {
-    if let Some(ref sctp_manager) = app.sctp_manager {
-        match action {
-            FileTransferAction::Accept(stream_id) => {
-                if let Some(response_tx) = app.file_transfer_manager.take_response_tx(stream_id) {
-                    let _ = response_tx.send(UiEvent::TransferAccepted {
-                        path: PathBuf::new(),
-                    });
-                }
+    match action {
+        FileTransferAction::Accept(stream_id) => {
+            if let Some(response_tx) = app.file_transfer_manager.take_response_tx(stream_id) {
+                let _ = response_tx.send(UiEvent::TransferAccepted {
+                    path: PathBuf::new(),
+                });
                 app.file_transfer_manager.set_state(
                     stream_id,
                     FileTransferState::Receiving,
                 );
             }
-            FileTransferAction::Reject(stream_id) => {
-                if let Some(response_tx) = app.file_transfer_manager.take_response_tx(stream_id) {
-                    let _ = response_tx.send(UiEvent::TransferRejectedWriter);
-                }
+        }
+        FileTransferAction::Reject(stream_id) => {
+            if let Some(response_tx) = app.file_transfer_manager.take_response_tx(stream_id) {
+                let _ = response_tx.send(UiEvent::TransferRejectedWriter);
                 app.file_transfer_manager.set_state(
                     stream_id,
                     FileTransferState::Rejected,
                 );
             }
-            FileTransferAction::Cancel(stream_id) => {
+        }
+        FileTransferAction::Cancel(stream_id) => {
+            if let Some(ref sctp_manager) = app.sctp_manager {
                 let _ = sctp_manager.ui_tx_writer.send(
                     UiEvent::CancelFile { stream_id }
                 );

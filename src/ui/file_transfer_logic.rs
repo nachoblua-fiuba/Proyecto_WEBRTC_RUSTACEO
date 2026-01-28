@@ -78,6 +78,63 @@ impl SctpManager {
 
         Ok(())
     }
+    
+    /// Versión alternativa que crea nuevos canales para la UI
+    pub fn start_sctp_with_ui_channels(
+        local_addr: SocketAddr,
+        remote_addr: SocketAddr,
+        udp_rx: Receiver<Vec<u8>>,
+        udp_tx: Sender<Vec<u8>>,
+    ) -> Result<(Sender<UiEvent>, Receiver<UiEvent>, Sender<UiEvent>, Receiver<UiEvent>), FileHandlerError<NetworkCommand>> {
+        let file_handler = start_connection(
+            local_addr,
+            remote_addr,
+            udp_rx,
+            udp_tx,
+        )?;
+
+        let network_tx = file_handler.network_tx();
+        let writer_to_reader_tx = file_handler.writer_to_reader_tx();
+        let network_tx_writer = file_handler.network_tx();
+
+        let (writer_to_reader_rx, network_rx) = file_handler.take_receivers();
+
+        // Crear canales UI
+        let (ui_tx_to_reader, ui_rx_from_ui_reader) = mpsc::channel::<UiEvent>();
+        let (ui_tx_from_reader, ui_rx_to_ui_reader) = mpsc::channel::<UiEvent>();
+        
+        let (ui_tx_to_writer, ui_rx_from_ui_writer) = mpsc::channel::<UiEvent>();
+        let (ui_tx_from_writer, ui_rx_to_ui_writer) = mpsc::channel::<UiEvent>();
+
+        // Spawn reader thread
+        thread::spawn(move || {
+            reader_thread_main(
+                network_tx,
+                writer_to_reader_rx,
+                ui_rx_from_ui_reader,
+                ui_tx_from_reader,
+            );
+        });
+
+        // Spawn writer thread
+        thread::spawn(move || {
+            writer_thread_main(
+                network_rx,
+                writer_to_reader_tx,
+                network_tx_writer,
+                ui_tx_from_writer,
+                ui_rx_from_ui_writer,
+            );
+        });
+
+        // Retornar los Senders para comandos y Receivers para eventos
+        Ok((
+            ui_tx_to_reader,      // Para enviar comandos al reader
+            ui_rx_to_ui_reader,   // Para recibir eventos del reader
+            ui_tx_to_writer,      // Para enviar comandos al writer
+            ui_rx_to_ui_writer,   // Para recibir eventos del writer
+        ))
+    }
 }
 
 fn create_endpoint_and_association(

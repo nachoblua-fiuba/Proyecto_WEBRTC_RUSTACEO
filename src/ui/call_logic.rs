@@ -299,38 +299,13 @@ fn setup_pipelines(
         let local_addr: SocketAddr = format!("127.0.0.1:{}", local_port).parse().unwrap();
         let remote_addr: SocketAddr = format!("127.0.0.1:{}", remote_port).parse().unwrap();
         
-        match prepare_sctp_for_call(local_addr, remote_addr) {
-            Ok((manager, rx_reader, rx_writer, udp_rx, udp_tx)) => {
-                // Clonar senders para threads
-                let ui_tx_reader_clone = manager.ui_tx_reader.clone();
-                let ui_tx_writer_clone = manager.ui_tx_writer.clone();
-                
-                // Iniciar SCTP connection
-                match SctpManager::start_sctp_connection(
-                    local_addr,
-                    remote_addr,
-                    udp_rx,
-                    udp_tx,
-                    rx_reader,
-                    rx_writer,
-                    ui_tx_reader_clone,
-                    ui_tx_writer_clone,
-                ) {
-                    Ok(_) => {
-                        logger.info("[SCTP] SCTP inicializado exitosamente");
-                        // Crear nuevos receivers para la UI
-                        let (_tx_r, rx_r) = mpsc::channel();
-                        let (_tx_w, rx_w) = mpsc::channel();
-                        (Some(manager), Some(rx_r), Some(rx_w))
-                    }
-                    Err(e) => {
-                        logger.error(&format!("[SCTP] Error iniciando SCTP: {:?}", e));
-                        (None, None, None)
-                    }
-                }
+        match init_sctp_for_call(local_addr, remote_addr) {
+            Ok((manager, rx_reader, rx_writer)) => {
+                logger.info("[SCTP] SCTP inicializado exitosamente");
+                (Some(manager), Some(rx_reader), Some(rx_writer))
             }
             Err(e) => {
-                logger.error(&format!("[SCTP] Error preparando SCTP: {}", e));
+                logger.error(&format!("[SCTP] Error inicializando SCTP: {}", e));
                 (None, None, None)
             }
         }
@@ -430,21 +405,33 @@ pub fn start_udp_loop_for_sctp(
     Ok((udp_to_sctp_rx, sctp_to_udp_tx))
 }
 
-/// Preparar SCTP para transferencia de archivos (sin iniciar threads aún)
-pub fn prepare_sctp_for_call(
+/// Inicializar SCTP completamente y retornar canales conectados
+pub fn init_sctp_for_call(
     local_addr: SocketAddr,
     remote_addr: SocketAddr,
-) -> Result<(SctpManager, Receiver<UiEvent>, Receiver<UiEvent>, Receiver<Vec<u8>>, Sender<Vec<u8>>), String> {
-    let logger = SimpleLogger::new("SCTP_PREP", "videocall.log");
-    logger.info(&format!("[SCTP] Preparando SCTP: local={}, remote={}", local_addr, remote_addr));
+) -> Result<(SctpManager, Receiver<UiEvent>, Receiver<UiEvent>), String> {
+    let logger = SimpleLogger::new("SCTP_INIT", "videocall.log");
+    logger.info(&format!("[SCTP] Inicializando SCTP: local={}, remote={}", local_addr, remote_addr));
     
     // 1. Crear UDP loop
     let (udp_rx, udp_tx) = start_udp_loop_for_sctp(local_addr, remote_addr)?;
     
-    // 2. Crear SctpManager y receivers
-    let (sctp_manager, ui_rx_reader, ui_rx_writer) = SctpManager::new();
+    // 2. Iniciar SCTP con canales UI nuevos
+    let (ui_tx_to_reader, ui_rx_from_reader, ui_tx_to_writer, ui_rx_from_writer) = 
+        SctpManager::start_sctp_with_ui_channels(
+            local_addr,
+            remote_addr,
+            udp_rx,
+            udp_tx,
+        ).map_err(|e| format!("Error starting SCTP: {:?}", e))?;
     
-    logger.info("[SCTP] SCTP preparado - listo para iniciar");
+    // 3. Crear SctpManager con los senders correctos
+    let sctp_manager = SctpManager {
+        ui_tx_reader: ui_tx_to_reader,
+        ui_tx_writer: ui_tx_to_writer,
+    };
     
-    Ok((sctp_manager, ui_rx_reader, ui_rx_writer, udp_rx, udp_tx))
+    logger.info("[SCTP] SCTP inicializado exitosamente");
+    
+    Ok((sctp_manager, ui_rx_from_reader, ui_rx_from_writer))
 }

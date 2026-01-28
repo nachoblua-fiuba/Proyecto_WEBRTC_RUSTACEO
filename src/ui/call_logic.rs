@@ -292,12 +292,26 @@ fn setup_pipelines(
     
     // Inicializar SCTP para transferencia de archivos
     let (sctp_manager, sctp_rx_reader, sctp_rx_writer) = {
-        // TODO: Obtener direcciones reales del ICE transport
-        // Por ahora usar localhost con puertos fijos para pruebas
-        let local_port = if is_caller { 9001 } else { 9002 };
-        let remote_port = if is_caller { 9002 } else { 9001 };
-        let local_addr: SocketAddr = format!("127.0.0.1:{}", local_port).parse().unwrap();
-        let remote_addr: SocketAddr = format!("127.0.0.1:{}", remote_port).parse().unwrap();
+        // Obtener direcciones del ICE transport
+        let remote_addr_base = *rtp_transport.remote_addr();
+        let local_addr_base = match rtp_transport.socket().local_addr() {
+            Ok(addr) => addr,
+            Err(e) => {
+                logger.error(&format!("[SCTP] Error obteniendo dirección local: {}", e));
+                // Fallback a localhost si falla
+                "127.0.0.1:9001".parse().unwrap()
+            }
+        };
+        
+        // Crear direcciones SCTP usando IPs reales pero puertos diferentes
+        // Usamos puerto base + 2 para evitar conflictos con RTP/RTCP
+        let local_sctp_port = local_addr_base.port() + 2;
+        let remote_sctp_port = remote_addr_base.port() + 2;
+        
+        let local_addr = SocketAddr::new(local_addr_base.ip(), local_sctp_port);
+        let remote_addr = SocketAddr::new(remote_addr_base.ip(), remote_sctp_port);
+        
+        logger.info(&format!("[SCTP] Usando direcciones: local={}, remote={}", local_addr, remote_addr));
         
         match init_sctp_for_call(local_addr, remote_addr) {
             Ok((manager, rx_reader, rx_writer)) => {

@@ -3,6 +3,7 @@ use crate::sctp::file_transfer_message::UiEvent;
 use crate::sctp::network::network_loop;
 use crate::sctp::network_protocol::NetworkCommand;
 use crate::sctp::reader::reader_thread_main;
+use crate::sctp::streams::NetworkAddrs;
 use crate::sctp::writer::writer_thread_main;
 use crate::sctp::errors::FileHandlerError;
 use crate::config::utils::load_usize_or_default;
@@ -161,28 +162,6 @@ impl SctpManager {
     }
 }
 
-fn create_endpoint_and_association(
-    remote_addr: SocketAddr,
-) -> Result<(Endpoint, Association), FileHandlerError<NetworkCommand>> {
-    eprintln!("🟡 [SCTP] Creando endpoint y asociación para {}", remote_addr);
-    
-    let endpoint_config = Arc::new(EndpointConfig::default());
-    let mut endpoint = Endpoint::new(endpoint_config, None);
-    
-    // Simplemente conectar, sin delays ni lógica servidor/cliente
-    let (_handle, association) = endpoint
-        .connect(ClientConfig::default(), remote_addr)
-        .map_err(|e| {
-            eprintln!("🔴 [SCTP] Error creando asociación: {:?}", e);
-            FileHandlerError::InitializationFailed(format!(
-                "failed to create association: {e:?}"
-            ))
-        })?;
-    
-    eprintln!("🟢 [SCTP] Asociación creada exitosamente");
-    Ok((endpoint, association))
-}
-
 fn start_connection(
     local_addr: SocketAddr,
     remote_addr: SocketAddr,
@@ -192,52 +171,36 @@ fn start_connection(
     let use_even_ids = local_addr < remote_addr;
     let initial_stream_id = if use_even_ids { 0 } else { 1 };
     
-    let max_in_flight = load_usize_or_default(
-        "sctp",
-        "max_in_flight_chunks",
-        8,
-    );
-
-    let max_writer_chunks = load_usize_or_default(
-        "sctp",
-        "max_chunks_writer",
-        8,
-    );
-
-    let (endpoint, association) = create_endpoint_and_association(remote_addr)?;
-
-    let (cmd_tx, cmd_rx) = mpsc::sync_channel::<NetworkCommand>(max_in_flight);
-    let (evt_tx, evt_rx) = mpsc::sync_channel::<(u16, Vec<u8>)>(max_writer_chunks);
-    let (writer_to_reader_tx, writer_to_reader_rx) = 
-        mpsc::channel::<crate::sctp::file_transfer_message::FileTransferMessage>();
-
-    eprintln!("🟡 [SCTP] Spawning network thread...");
+    // Crear endpoint (sin asociación)
+    let endpoint_config = Arc::new(EndpointConfig::default());
+    let endpoint = Endpoint::new(endpoint_config, None);
+    
+    // NO crear asociación aquí - network_loop lo hará
+    let association = None;
+    
+    // Crear NetworkAddrs
+    let addrs = NetworkAddrs {
+        local_addr,
+        remote_addr,
+        local_ip: Some(local_addr.ip()),
+    };
+    
+    let (cmd_tx, cmd_rx) = mpsc::sync_channel::<NetworkCommand>(8);
+    let (evt_tx, evt_rx) = mpsc::sync_channel::<(u16, Vec<u8>)>(100);
+    let (writer_to_reader_tx, writer_to_reader_rx) = mpsc::channel();
+    
+    // Spawn network thread
     thread::spawn(move || {
-        use std::panic;
-        
-        let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-            eprintln!("🟡 [NETWORK THREAD] Thread iniciado, entrando en network_loop");
-            network_loop(
-                endpoint,
-                association,
-                udp_rx,
-                udp_tx,
-                cmd_rx,
-                evt_tx,
-                initial_stream_id,
-            );
-        }));
-        
-        match result {
-            Ok(_) => eprintln!("🟡 [NETWORK THREAD] Thread terminado normalmente"),
-            Err(e) => eprintln!("🔴 [NETWORK THREAD] PANIC: {:?}", e),
-        }
+        network_loop(
+            endpoint,
+            association,      // ← Option<Association> = None
+            (udp_rx, udp_tx), // ← Tupla
+            cmd_rx,
+            evt_tx,
+            initial_stream_id,
+            addrs,            // ← NetworkAddrs
+        );
     });
-
-    Ok(FileHandler::new(
-        cmd_tx,
-        evt_rx,
-        writer_to_reader_tx,
-        writer_to_reader_rx,
-    ))
+    
+    Ok(FileHandler::new(cmd_tx, evt_rx, writer_to_reader_tx, writer_to_reader_rx))
 }

@@ -259,8 +259,24 @@ pub fn handle_file_transfer_action(app: &mut ChatApp, action: FileTransferAction
         FileTransferAction::Accept(stream_id) => {
             eprintln!("✅ [UI-ACTION] Usuario aceptó transfer stream={}", stream_id);
             if let Some(response_tx) = app.file_transfer_manager.take_response_tx(stream_id) {
-                // Crear ruta donde guardar el archivo
-                let save_path = PathBuf::from(format!("/tmp/received_file_{}", stream_id));
+                // Crear carpeta downloads si no existe
+                let downloads_dir = PathBuf::from("./downloads");
+                if !downloads_dir.exists() {
+                    if let Err(e) = std::fs::create_dir_all(&downloads_dir) {
+                        eprintln!("🔴 [UI-ACTION] Error creando carpeta downloads: {:?}", e);
+                        return;
+                    }
+                }
+                
+                // Obtener el nombre del archivo del transfer
+                let filename = if let Some(transfer) = app.file_transfer_manager.find_by_stream_id(stream_id) {
+                    transfer.filename.clone()
+                } else {
+                    format!("received_file_{}", stream_id)
+                };
+                
+                let save_path = downloads_dir.join(filename);
+                eprintln!("✅ [UI-ACTION] Guardando en: {:?}", save_path);
                 
                 let _ = response_tx.send(UiEvent::TransferAccepted {
                     path: save_path,

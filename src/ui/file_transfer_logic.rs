@@ -163,48 +163,24 @@ impl SctpManager {
 
 fn create_endpoint_and_association(
     remote_addr: SocketAddr,
-    is_server: bool,
 ) -> Result<(Endpoint, Association), FileHandlerError<NetworkCommand>> {
-    eprintln!("🟡 [SCTP] Creando endpoint como {}", if is_server { "SERVER" } else { "CLIENT" });
+    eprintln!("🟡 [SCTP] Creando endpoint y asociación para {}", remote_addr);
     
     let endpoint_config = Arc::new(EndpointConfig::default());
     let mut endpoint = Endpoint::new(endpoint_config, None);
     
-    if is_server {
-        eprintln!("🟡 [SCTP] Modo SERVER - esperando conexión entrante de {}", remote_addr);
-        // En modo servidor, NO llamamos connect inmediatamente
-        // La asociación se creará cuando recibamos el INIT del cliente
-        // Por ahora, creamos un endpoint sin asociación establecida
-        
-        // PROBLEMA: sctp-proto no soporta bien el modo servidor puro
-        // Necesitamos usar el modo cliente para ambos pero con timing diferente
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        
-        let (_handle, association) = endpoint
-            .connect(ClientConfig::default(), remote_addr)
-            .map_err(|e| {
-                eprintln!("🔴 [SCTP] Error creando asociación: {:?}", e);
-                FileHandlerError::InitializationFailed(format!(
-                    "failed to create association: {e:?}"
-                ))
-            })?;
-        
-        eprintln!("🟢 [SCTP] Asociación creada exitosamente (servidor)");
-        Ok((endpoint, association))
-    } else {
-        eprintln!("🟡 [SCTP] Modo CLIENT - conectando a {}", remote_addr);
-        let (_handle, association) = endpoint
-            .connect(ClientConfig::default(), remote_addr)
-            .map_err(|e| {
-                eprintln!("🔴 [SCTP] Error creando asociación: {:?}", e);
-                FileHandlerError::InitializationFailed(format!(
-                    "failed to create association: {e:?}"
-                ))
-            })?;
-        
-        eprintln!("🟢 [SCTP] Asociación creada exitosamente (cliente)");
-        Ok((endpoint, association))
-    }
+    // Simplemente conectar, sin delays ni lógica servidor/cliente
+    let (_handle, association) = endpoint
+        .connect(ClientConfig::default(), remote_addr)
+        .map_err(|e| {
+            eprintln!("🔴 [SCTP] Error creando asociación: {:?}", e);
+            FileHandlerError::InitializationFailed(format!(
+                "failed to create association: {e:?}"
+            ))
+        })?;
+    
+    eprintln!("🟢 [SCTP] Asociación creada exitosamente");
+    Ok((endpoint, association))
 }
 
 fn start_connection(
@@ -216,9 +192,6 @@ fn start_connection(
     let use_even_ids = local_addr < remote_addr;
     let initial_stream_id = if use_even_ids { 0 } else { 1 };
     
-    // Determinar si somos servidor o cliente basándose en la comparación de direcciones
-    let is_server = local_addr > remote_addr;
-
     let max_in_flight = load_usize_or_default(
         "sctp",
         "max_in_flight_chunks",
@@ -231,7 +204,7 @@ fn start_connection(
         8,
     );
 
-    let (endpoint, association) = create_endpoint_and_association(remote_addr, is_server)?;
+    let (endpoint, association) = create_endpoint_and_association(remote_addr)?;
 
     let (cmd_tx, cmd_rx) = mpsc::sync_channel::<NetworkCommand>(max_in_flight);
     let (evt_tx, evt_rx) = mpsc::sync_channel::<(u16, Vec<u8>)>(max_writer_chunks);

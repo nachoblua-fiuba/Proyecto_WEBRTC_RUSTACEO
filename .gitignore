@@ -14,4 +14,8 @@ Cargo.lock
 *.pdb
 *.log
 
+*.zip
+
 clippy.txt
+
+downloads

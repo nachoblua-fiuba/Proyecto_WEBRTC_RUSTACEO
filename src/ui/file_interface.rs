@@ -187,12 +187,13 @@ impl FileTransferManager {
 
         egui::Window::new("Transferencia de Archivos")
             .open(&mut is_open)
-            .default_width(600.0)
-            .default_height(400.0)
+            .fixed_size([600.0, 400.0])   // ← Tamaño fijo
+            .resizable(false)              // ← NO redimensionable
+            .collapsible(false)            // ← NO colapsable
             .show(ctx, |ui| {
                 if self.transfers.is_empty() {
                     ui.vertical_centered(|ui| {
-                        ui.add_space(100.0);
+                        ui.add_space(150.0);
                         ui.label("No hay transferencias");
                     });
                 } else {
@@ -200,85 +201,86 @@ impl FileTransferManager {
                 }
             });
 
+        self.show_window = is_open;
         action
     }
 
     fn show_transfers_list(&mut self, ui: &mut egui::Ui) -> Option<FileTransferAction> {
         let mut action = None;
 
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for transfer in &self.transfers {
-                ui.group(|ui| {
-                    ui.set_min_width(550.0);
-
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.label(
-                                egui::RichText::new(&transfer.filename)
-                                    .strong()
-                                    .size(16.0),
-                            );
-
-                            ui.horizontal(|ui| {
-                                ui.label(format!(
-                                    "{} / {}",
-                                    transfer.formatted_transferred(),
-                                    transfer.formatted_size()
-                                ));
-
-                                ui.label("|");
-
-                                ui.colored_label(
-                                    transfer.state_color(),
-                                    transfer.state_text(),
+        egui::ScrollArea::vertical()
+            .auto_shrink([false; 2])  // ← NO encogerse automáticamente
+            .show(ui, |ui| {
+                for transfer in &self.transfers {
+                    ui.group(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    egui::RichText::new(&transfer.filename)
+                                        .strong()
+                                        .size(16.0),
                                 );
+
+                                ui.horizontal(|ui| {
+                                    ui.label(format!(
+                                        "{} / {}",
+                                        transfer.formatted_transferred(),
+                                        transfer.formatted_size()
+                                    ));
+
+                                    ui.label("|");
+
+                                    ui.colored_label(
+                                        transfer.state_color(),
+                                        transfer.state_text(),
+                                    );
+                                });
+
+                                if transfer.state == FileTransferState::Sending
+                                    || transfer.state == FileTransferState::Receiving
+                                {
+                                    let progress = transfer.progress_percentage() / 100.0;
+                                    let progress_bar = egui::ProgressBar::new(progress)
+                                        .show_percentage()
+                                        .animate(true);
+                                    ui.add(progress_bar);
+                                }
                             });
 
-                            if transfer.state == FileTransferState::Sending
-                                || transfer.state == FileTransferState::Receiving
-                            {
-                                let progress = transfer.progress_percentage() / 100.0;
-                                let progress_bar = egui::ProgressBar::new(progress)
-                                    .show_percentage()
-                                    .animate(true);
-                                ui.add(progress_bar);
-                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if transfer.is_incoming
+                                        && transfer.state == FileTransferState::WaitingAccept
+                                    {
+                                        if ui.button("Aceptar").clicked() {
+                                            action = Some(FileTransferAction::Accept(
+                                                transfer.stream_id,
+                                            ));
+                                        }
+                                        if ui.button("Rechazar").clicked() {
+                                            action = Some(FileTransferAction::Reject(
+                                                transfer.stream_id,
+                                            ));
+                                        }
+                                    } else if transfer.state == FileTransferState::Sending
+                                        || transfer.state == FileTransferState::Receiving
+                                        || transfer.state == FileTransferState::WaitingAccept
+                                    {
+                                        if ui.button("Cancelar").clicked() {
+                                            action = Some(FileTransferAction::Cancel(
+                                                transfer.stream_id,
+                                            ));
+                                        }
+                                    }
+                                },
+                            );
                         });
-
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                if transfer.is_incoming
-                                    && transfer.state == FileTransferState::WaitingAccept
-                                {
-                                    if ui.button("Aceptar").clicked() {
-                                        action = Some(FileTransferAction::Accept(
-                                            transfer.stream_id,
-                                        ));
-                                    }
-                                    if ui.button("Rechazar").clicked() {
-                                        action = Some(FileTransferAction::Reject(
-                                            transfer.stream_id,
-                                        ));
-                                    }
-                                } else if transfer.state == FileTransferState::Sending
-                                    || transfer.state == FileTransferState::Receiving
-                                    || transfer.state == FileTransferState::WaitingAccept
-                                {
-                                    if ui.button("Cancelar").clicked() {
-                                        action = Some(FileTransferAction::Cancel(
-                                            transfer.stream_id,
-                                        ));
-                                    }
-                                }
-                            },
-                        );
                     });
-                });
 
-                ui.add_space(5.0);
-            }
-        });
+                    ui.add_space(8.0);
+                }
+            });
 
         action
     }

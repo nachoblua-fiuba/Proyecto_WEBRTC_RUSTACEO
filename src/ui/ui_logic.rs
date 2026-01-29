@@ -242,6 +242,11 @@ pub fn end_call(app: &mut ChatApp) {
     app.remote_texture = None;
     app.local_texture = None;
     app.latest_stats = None;
+    app.file_transfer_manager.transfers.clear();
+    app.file_transfer_manager.show_window = false;
+    app.sctp_manager = None;
+    app.sctp_rx_reader = None;
+    app.sctp_rx_writer = None;
 
     app.state = AppState::UserList;
 

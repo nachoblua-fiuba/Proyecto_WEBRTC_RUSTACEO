@@ -73,6 +73,7 @@ pub fn parse_metadata_packet(data: &[u8]) -> Result<(String, u64), String> {
     Ok((filename, size))
 }
 
+#[derive(Debug)]
 pub enum UiEvent {
     TransferStarted {
         path: PathBuf,

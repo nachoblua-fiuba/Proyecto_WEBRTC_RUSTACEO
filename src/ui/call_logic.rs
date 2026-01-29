@@ -390,7 +390,8 @@ fn udp_loop(
     loop {
         // Intentar recibir datos UDP
         match socket.recv_from(&mut buf) {
-            Ok((n, _)) => {
+            Ok((n, from)) => {
+                eprintln!("📥 [UDP_LOOP] Recibidos {} bytes desde {}", n, from);
                 logger.debug(&format!("[UDP_LOOP] Recibidos {} bytes UDP", n));
                 if udp_to_sctp_tx.send(buf[..n].to_vec()).is_err() {
                     logger.error("[UDP_LOOP] Canal UDP->SCTP cerrado, terminando");
@@ -409,9 +410,12 @@ fn udp_loop(
         // Intentar enviar datos desde SCTP
         match sctp_to_udp_rx.try_recv() {
             Ok(bytes) => {
-                logger.debug(&format!("[UDP_LOOP] Enviando {} bytes por UDP", bytes.len()));
+                eprintln!("📤 [UDP_LOOP] Enviando {} bytes a {}", bytes.len(), remote_addr);
                 if let Err(e) = socket.send_to(&bytes, remote_addr) {
+                    eprintln!("🔴 [UDP_LOOP] Error send: {:?}", e);
                     logger.error(&format!("[UDP_LOOP] Error send: {:?}", e));
+                } else {
+                    eprintln!("✅ [UDP_LOOP] Enviado exitosamente");
                 }
             }
             Err(mpsc::TryRecvError::Empty) => {

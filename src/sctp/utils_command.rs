@@ -11,16 +11,20 @@ pub fn handle_open_stream(
     response_tx: Sender<Result<u16, FileHandlerError<()>>>,
 ) {
     let stream_id = *next_stream_id;
+    eprintln!("🟡 [OPEN_STREAM] Intentando abrir stream {}", stream_id);
+    
     *next_stream_id = next_stream_id.wrapping_add(2);
-
+    
     match association.open_stream(
         stream_id,
         PayloadProtocolIdentifier::Binary,
     ) {
         Ok(_stream) => {
+            eprintln!("✅ [OPEN_STREAM] Stream {} abierto exitosamente", stream_id);
             let _ = response_tx.send(Ok(stream_id));
         }
         Err(e) => {
+            eprintln!("🔴 [OPEN_STREAM] ERROR abriendo stream {}: {:?}", stream_id, e);
             let _ = response_tx.send(Err(e.into()));
         }
     }

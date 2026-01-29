@@ -6,8 +6,7 @@ use crate::sctp::reader::reader_thread_main;
 use crate::sctp::streams::NetworkAddrs;
 use crate::sctp::writer::writer_thread_main;
 use crate::sctp::errors::FileHandlerError;
-use crate::config::utils::load_usize_or_default;
-use sctp_proto::{Association, ClientConfig, Endpoint, EndpointConfig};
+use sctp_proto::{Endpoint, EndpointConfig, ServerConfig, TransportConfig};
 use std::net::SocketAddr;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
@@ -170,10 +169,20 @@ fn start_connection(
 ) -> Result<FileHandler, FileHandlerError<NetworkCommand>> {
     let use_even_ids = local_addr < remote_addr;
     let initial_stream_id = if use_even_ids { 0 } else { 1 };
+
+    let transport = TransportConfig::default()
+        .with_max_receive_buffer_size(2_000_000)
+        .with_max_message_size(2_000_000)
+        .with_max_num_outbound_streams(100)
+        .with_max_num_inbound_streams(100);
+    
+    // Configurar ServerConfig con el TransportConfig
+    let mut server_cfg = ServerConfig::default();
+    server_cfg.transport = Arc::new(transport);
     
     // Crear endpoint (sin asociación)
     let endpoint_config = Arc::new(EndpointConfig::default());
-    let endpoint = Endpoint::new(endpoint_config, None);
+    let endpoint = Endpoint::new(endpoint_config, Some(Arc::new(server_cfg)));
     
     // NO crear asociación aquí - network_loop lo hará
     let association = None;

@@ -182,23 +182,6 @@ impl BidirectionalMediaPipeline {
         let remote_rtp_addr = *rtp_send_transport.remote_addr();
         let remote_rtcp_addr = *rtcp_transport.remote_addr();
 
-        // clonar sockets
-        let rtp_send_socket = rtp_send_transport
-            .socket()
-            .try_clone()
-            .map_err(|_| MediaError::CloningError("fallo al clonar socket RTP send".to_string()))?;
-        let rtp_recv_socket = rtp_recv_transport
-            .socket()
-            .try_clone()
-            .map_err(|_| MediaError::CloningError("fallo al clonar socket RTP recv".to_string()))?;
-        let rtcp_send_socket = rtcp_transport
-            .socket()
-            .try_clone()
-            .map_err(|_| MediaError::CloningError("fallo al clonar socket RTCP".to_string()))?;
-        let rtcp_recv_socket = rtcp_transport.socket().try_clone().map_err(|_| {
-            MediaError::CloningError("fallo al clonar socket RTCP para recv".to_string())
-        })?;
-
         // ------------------------------------------------------------------
         // CONFIGURACIÓN DE AUDIO INTERACTIVA
         // ------------------------------------------------------------------
@@ -236,9 +219,7 @@ impl BidirectionalMediaPipeline {
         // ------------------------------------------------------------------
 
         // Clonamos el socket de envío para el hilo de Audio antes de moverlo
-        let rtp_send_socket_audio = rtp_send_socket.try_clone().map_err(|_| {
-            MediaError::CloningError("fallo al clonar socket para audio".to_string())
-        })?;
+        let rtp_send_socket_audio = rtp_send_tx.clone();
 
         // take contextos SRTP
         let srtp_send = self.srtp_send.take().unwrap();
@@ -564,7 +545,7 @@ impl BidirectionalMediaPipeline {
 
     fn spawn_audio_sending_thread(
         opus_rx: Receiver<Vec<u8>>,
-        socket: UdpSocket,
+        socket: Sender<Vec<u8>>,
         remote_addr: SocketAddr,
         mut srtp_context: SrtpContext,
         ssrc: u32,
@@ -581,7 +562,7 @@ impl BidirectionalMediaPipeline {
 
                     // Encriptar
                     if let Ok(protected) = srtp_context.protect(&rtp_packet) {
-                        socket.send_to(&protected, remote_addr).ok();
+                        socket.send(protected).ok();
                     }
                 }
             })

@@ -1,6 +1,7 @@
 use crate::ice_stun::{Component, IceTransport};
 use crate::logger::logger::SimpleLogger;
 use crate::media_capture_n_encoding::framergb8::FrameRgb8;
+use crate::media_capture_n_encoding::utils::{BorrowedBuffer, ConcurrentBufferPool, MessageType, ReaderDemultiplexerThread, UdpSocketSender, demultiplexing_function};
 use crate::media_capture_n_encoding::videopipeline::BidirectionalMediaPipeline;
 use crate::peer::errors::PeerError;
 use crate::peer::peer_logic::Peer;
@@ -302,10 +303,20 @@ fn setup_pipelines(
     let (rtcp_tx, rtcp_rx) = mpsc::channel::<BorrowedBuffer>();
     
     let map = std::collections::HashMap::from([
-        (MessageType::SRTP(self.remote_ssrc), rtp_video_tx),         // Video separado
-        (MessageType::SRTP(self.remote_audio_ssrc), rtp_audio_tx),   // Audio separado
-        (MessageType::SRTCP(self.remote_ssrc), rtcp_tx),
+        (MessageType::SRTP(ssrc_receiver), rtp_video_tx),         // Video separado
+        (MessageType::SRTP(audio_ssrc_receiver), rtp_audio_tx),   // Audio separado
+        (MessageType::SRTCP(ssrc_receiver), rtcp_tx),
     ]);
+
+    // clonar sockets
+    let rtp_send_socket = rtp_transport
+        .socket()
+        .try_clone()
+        .map_err(|_| "fallo al clonar socket RTP send".to_string())?;
+    let rtp_recv_socket = rtp_transport
+        .socket()
+        .try_clone()
+        .map_err(|_| "fallo al clonar socket RTP recv".to_string())?;
     
     let buffer_pool = ConcurrentBufferPool::new(2048, 1000);
     let _demux_thread = ReaderDemultiplexerThread::new(
@@ -315,6 +326,8 @@ fn setup_pipelines(
         rtp_recv_socket,
     );
 
+
+    let remote_rtp_addr = *rtp_transport.remote_addr();
     // Thread Multiplexadora
     let mux_thread = UdpSocketSender::new(
         rtp_send_socket,

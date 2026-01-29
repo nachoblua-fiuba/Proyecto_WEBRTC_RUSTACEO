@@ -292,24 +292,24 @@ fn setup_pipelines(
     
     // Inicializar SCTP para transferencia de archivos
     let (sctp_manager, sctp_rx_reader, sctp_rx_writer) = {
-        // Obtener direcciones del ICE transport
-        let remote_addr_base = *rtp_transport.remote_addr();
-        let local_addr_base = match rtp_transport.socket().local_addr() {
-            Ok(addr) => addr,
+        // Obtener IPs del ICE transport (pero NO los puertos)
+        let remote_ip = rtp_transport.remote_addr().ip();
+        let local_ip = match rtp_transport.socket().local_addr() {
+            Ok(addr) => addr.ip(),
             Err(e) => {
                 logger.error(&format!("[SCTP] Error obteniendo dirección local: {}", e));
-                // Fallback a localhost si falla
-                "127.0.0.1:9001".parse().unwrap()
+                // Fallback a cualquier IP disponible
+                std::net::IpAddr::V4(std::net::Ipv4Addr::new(0, 0, 0, 0))
             }
         };
         
-        // Crear direcciones SCTP usando IPs reales pero puertos diferentes
-        // Usamos puerto base + 2 para evitar conflictos con RTP/RTCP
-        let local_sctp_port = local_addr_base.port() + 2;
-        let remote_sctp_port = remote_addr_base.port() + 2;
+        // Usar puertos fijos y diferentes para SCTP
+        // Estos NO deben conflictuar con RTP/RTCP (que usan puertos dinámicos)
+        let local_sctp_port = if is_caller { 9001 } else { 9002 };
+        let remote_sctp_port = if is_caller { 9002 } else { 9001 };
         
-        let local_addr = SocketAddr::new(local_addr_base.ip(), local_sctp_port);
-        let remote_addr = SocketAddr::new(remote_addr_base.ip(), remote_sctp_port);
+        let local_addr = SocketAddr::new(local_ip, local_sctp_port);
+        let remote_addr = SocketAddr::new(remote_ip, remote_sctp_port);
         
         logger.info(&format!("[SCTP] Usando direcciones: local={}, remote={}", local_addr, remote_addr));
         
@@ -464,16 +464,27 @@ pub fn init_sctp_for_call(
     logger.info(&format!("[SCTP] Inicializando SCTP: local={}, remote={}", local_addr, remote_addr));
     
     // 1. Crear UDP loop
-    let (udp_rx, udp_tx) = start_udp_loop_for_sctp(local_addr, remote_addr)?;
+    logger.info(&format!("[SCTP] Intentando bind en {}", local_addr));
+    let (udp_rx, udp_tx) = start_udp_loop_for_sctp(local_addr, remote_addr)
+        .map_err(|e| {
+            logger.error(&format!("[SCTP] Error en UDP loop: {}", e));
+            e
+        })?;
+    
+    logger.info("[SCTP] UDP loop iniciado correctamente");
     
     // 2. Iniciar SCTP con canales UI nuevos
+    logger.info("[SCTP] Iniciando threads SCTP (reader, writer, network)...");
     let (ui_tx_to_reader, ui_rx_from_reader, ui_tx_to_writer, ui_rx_from_writer) = 
         SctpManager::start_sctp_with_ui_channels(
             local_addr,
             remote_addr,
             udp_rx,
             udp_tx,
-        ).map_err(|e| format!("Error starting SCTP: {:?}", e))?;
+        ).map_err(|e| {
+            logger.error(&format!("[SCTP] Error starting SCTP threads: {:?}", e));
+            format!("Error starting SCTP: {:?}", e)
+        })?;
     
     // 3. Crear SctpManager con los senders correctos
     let sctp_manager = SctpManager {
@@ -481,7 +492,7 @@ pub fn init_sctp_for_call(
         ui_tx_writer: ui_tx_to_writer,
     };
     
-    logger.info("[SCTP] SCTP inicializado exitosamente");
+    logger.info("[SCTP] SCTP inicializado exitosamente, todos los threads están corriendo");
     
     Ok((sctp_manager, ui_rx_from_reader, ui_rx_from_writer))
 }

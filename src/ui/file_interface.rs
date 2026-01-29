@@ -282,6 +282,15 @@ impl FileTransferManager {
 
         action
     }
+
+    pub fn find_by_path(&self, path: &std::path::Path) -> Option<u16> {
+        let filename = path.file_name()?.to_str()?;
+        
+        self.transfers
+            .iter()
+            .find(|t| t.filename == filename)
+            .map(|t| t.stream_id)
+    }
 }
 
 pub enum FileTransferAction {

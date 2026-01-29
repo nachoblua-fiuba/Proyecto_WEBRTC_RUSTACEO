@@ -144,58 +144,126 @@ pub fn handle_file_transfer_events(app: &mut ChatApp) {
 
 fn process_reader_event(app: &mut ChatApp, event: UiEvent) {
     match event {
-        UiEvent::TransferReceived { file_name, size, stream_id, response_tx } => {
-            let transfer = FileTransferItem::new_incoming(
-                file_name,
-                size as u64,
+        UiEvent::TransferStarted { path, stream_id } => {
+            eprintln!("📨 [UI-READER] Transfer iniciado: {:?}, stream={}", path, stream_id);
+            app.file_transfer_manager.set_state(
                 stream_id,
-                response_tx,  // CAMBIADO: Ya no ignorar, sino pasar
+                FileTransferState::Sending,
             );
-            app.file_transfer_manager.add_transfer(transfer);
         }
-        UiEvent::TransferCompleted { path: _ } => {
-            // Marcar como completado
+        UiEvent::TransferWaitingAccept { path } => {
+            eprintln!("📨 [UI-READER] Esperando aceptación: {:?}", path);
+            // El archivo está esperando que el peer acepte
         }
-        UiEvent::TransferFailed { path: _ } => {
-            // Marcar como fallido
+        UiEvent::TransferCompleted { path } => {
+            eprintln!("✅ [UI-READER] Transfer completado: {:?}", path);
+            // Buscar el stream_id correspondiente y marcar como completado
+            if let Some(stream_id) = app.file_transfer_manager.find_by_path(&path) {
+                app.file_transfer_manager.set_state(
+                    stream_id,
+                    FileTransferState::Completed,
+                );
+            }
         }
-        UiEvent::TransferCanceled { path: _ } => {
-            // Marcar como cancelado
+        UiEvent::TransferFailed { path } => {
+            eprintln!("❌ [UI-READER] Transfer fallido: {:?}", path);
+            if let Some(stream_id) = app.file_transfer_manager.find_by_path(&path) {
+                app.file_transfer_manager.set_state(
+                    stream_id,
+                    FileTransferState::Failed,
+                );
+            }
         }
-        _ => {}
+        UiEvent::TransferCanceled { path } => {
+            eprintln!("🚫 [UI-READER] Transfer cancelado: {:?}", path);
+            if let Some(stream_id) = app.file_transfer_manager.find_by_path(&path) {
+                app.file_transfer_manager.set_state(
+                    stream_id,
+                    FileTransferState::Canceled,
+                );
+            }
+        }
+        UiEvent::TransferRejected { path } => {
+            eprintln!("❌ [UI-READER] Transfer rechazado: {:?}", path);
+            if let Some(stream_id) = app.file_transfer_manager.find_by_path(&path) {
+                app.file_transfer_manager.set_state(
+                    stream_id,
+                    FileTransferState::Rejected,
+                );
+            }
+        }
+        _ => {
+            eprintln!("⚠️  [UI-READER] Evento no manejado: {:?}", event);
+        }
     }
 }
 
 fn process_writer_event(app: &mut ChatApp, event: UiEvent) {
     match event {
-        UiEvent::TransferStarted { path: _, stream_id } => {
-            app.file_transfer_manager.update_progress(stream_id, 0);
+        UiEvent::TransferReceived { file_name, size, stream_id, response_tx } => {
+            eprintln!("📨 [UI-WRITER] Solicitud de archivo recibida: {} ({} bytes), stream={}", 
+                     file_name, size, stream_id);
+            
+            let transfer = FileTransferItem::new_incoming(
+                file_name.clone(),
+                size as u64,
+                stream_id,
+                response_tx,
+            );
+            app.file_transfer_manager.add_transfer(transfer);
+            
+            // AUTO-ACEPTAR (puedes cambiar esto para mostrar un diálogo)
+            // Por ahora, acepta automáticamente para debugging
+            eprintln!("✅ [UI-WRITER] Auto-aceptando archivo: {}", file_name);
         }
-        UiEvent::TransferSending { path: _, stream_id, total_size: _, bytes_sent } => {
+        UiEvent::TransferSending { path, stream_id, total_size, bytes_sent } => {
+            eprintln!("📊 [UI-WRITER] Progreso: stream={}, {}/{} bytes", 
+                     stream_id, bytes_sent, total_size);
             app.file_transfer_manager.update_progress(stream_id, bytes_sent);
         }
-        UiEvent::TransferCompleted { path: _ } => {
-            // Marcar como completado
+        UiEvent::TransferCompleted { path } => {
+            eprintln!("✅ [UI-WRITER] Transfer completado (recepción): {:?}", path);
+            if let Some(stream_id) = app.file_transfer_manager.find_by_path(&path) {
+                app.file_transfer_manager.set_state(
+                    stream_id,
+                    FileTransferState::Completed,
+                );
+            }
         }
-        UiEvent::TransferFailed { path: _ } => {
-            // Marcar como fallido
+        UiEvent::TransferFailed { path } => {
+            eprintln!("❌ [UI-WRITER] Transfer fallido (recepción): {:?}", path);
+            if let Some(stream_id) = app.file_transfer_manager.find_by_path(&path) {
+                app.file_transfer_manager.set_state(
+                    stream_id,
+                    FileTransferState::Failed,
+                );
+            }
         }
-        UiEvent::TransferRejected { path: _ } => {
-            // Marcar como rechazado
+        UiEvent::TransferRejected { path } => {
+            eprintln!("❌ [UI-WRITER] Transfer rechazado (recepción): {:?}", path);
+            if let Some(stream_id) = app.file_transfer_manager.find_by_path(&path) {
+                app.file_transfer_manager.set_state(
+                    stream_id,
+                    FileTransferState::Rejected,
+                );
+            }
         }
-        UiEvent::TransferWaitingAccept { path: _ } => {
-            // Ya está esperando
+        _ => {
+            eprintln!("⚠️  [UI-WRITER] Evento no manejado: {:?}", event);
         }
-        _ => {}
     }
 }
 
 pub fn handle_file_transfer_action(app: &mut ChatApp, action: FileTransferAction) {
     match action {
         FileTransferAction::Accept(stream_id) => {
+            eprintln!("✅ [UI-ACTION] Usuario aceptó transfer stream={}", stream_id);
             if let Some(response_tx) = app.file_transfer_manager.take_response_tx(stream_id) {
+                // Crear ruta donde guardar el archivo
+                let save_path = PathBuf::from(format!("/tmp/received_file_{}", stream_id));
+                
                 let _ = response_tx.send(UiEvent::TransferAccepted {
-                    path: PathBuf::new(),
+                    path: save_path,
                 });
                 app.file_transfer_manager.set_state(
                     stream_id,
@@ -204,6 +272,7 @@ pub fn handle_file_transfer_action(app: &mut ChatApp, action: FileTransferAction
             }
         }
         FileTransferAction::Reject(stream_id) => {
+            eprintln!("❌ [UI-ACTION] Usuario rechazó transfer stream={}", stream_id);
             if let Some(response_tx) = app.file_transfer_manager.take_response_tx(stream_id) {
                 let _ = response_tx.send(UiEvent::TransferRejectedWriter);
                 app.file_transfer_manager.set_state(
@@ -213,6 +282,7 @@ pub fn handle_file_transfer_action(app: &mut ChatApp, action: FileTransferAction
             }
         }
         FileTransferAction::Cancel(stream_id) => {
+            eprintln!("🚫 [UI-ACTION] Usuario canceló transfer stream={}", stream_id);
             if let Some(ref sctp_manager) = app.sctp_manager {
                 let _ = sctp_manager.ui_tx_writer.send(
                     UiEvent::CancelFile { stream_id }

@@ -14,8 +14,6 @@ mod integration_tests {
     use std::thread;
     use roomrtc::media_capture_n_encoding::utils::BorrowedBuffer;
 
-/// Creates a BorrowedBuffer from Vec<u8> for testing
-    /// Uses a dummy return channel since we don't need pooling in tests
     fn vec_to_borrowed_buffer(data: Vec<u8>) -> BorrowedBuffer {
         let (return_tx, _return_rx) = mpsc::channel();
         let len = data.len();
@@ -24,11 +22,8 @@ mod integration_tests {
         buf
     }
 
-    /// Adapter that converts Vec<u8> sender to produce BorrowedBuffer on receiver
     struct MockUdpAdapter {
-        /// Sender that accepts Vec<u8> (what the "sending" peer uses)
         tx: Sender<Vec<u8>>,
-        /// Receiver that produces BorrowedBuffer (what network_loop expects)
         rx: Receiver<BorrowedBuffer>,
     }
 
@@ -37,7 +32,6 @@ mod integration_tests {
             let (vec_tx, vec_rx) = mpsc::channel::<Vec<u8>>();
             let (buf_tx, buf_rx) = mpsc::channel::<BorrowedBuffer>();
             
-            // Spawn adapter thread that converts Vec<u8> -> BorrowedBuffer
             thread::spawn(move || {
                 while let Ok(data) = vec_rx.recv() {
                     let borrowed = vec_to_borrowed_buffer(data);
@@ -68,34 +62,20 @@ mod integration_tests {
             }
         }
 
-        /// Returns ((peer1_out_tx, peer1_in_rx), (peer2_out_tx, peer2_in_rx))
-        /// peer1_out_tx sends to peer2_in_rx (cross-wired)
         fn split(self) -> (
             (Sender<Vec<u8>>, Receiver<BorrowedBuffer>),
             (Sender<Vec<u8>>, Receiver<BorrowedBuffer>),
         ) {
-            // Cross-wire: peer1's TX goes to peer2's RX and vice versa
-            // peer1_adapter.tx -> data goes OUT from peer1
-            // peer2_adapter.rx -> data comes IN to peer2
-            // So we need to create new adapters with cross-wiring
             
             let adapter1 = MockUdpAdapter::new();
             let adapter2 = MockUdpAdapter::new();
             
-            // peer1 sends via adapter1.tx, peer2 receives via... we need cross-wire
-            // Actually simpler: just create two independent adapters
-            // and the caller cross-wires them in create_test_connection
-            
-            // For proper cross-wiring, we need:
-            // peer1 sends -> peer2 receives
-            // peer2 sends -> peer1 receives
             
             let (p1_to_p2_tx, p1_to_p2_vec_rx) = mpsc::channel::<Vec<u8>>();
             let (p2_to_p1_tx, p2_to_p1_vec_rx) = mpsc::channel::<Vec<u8>>();
             let (p1_in_buf_tx, p1_in_rx) = mpsc::channel::<BorrowedBuffer>();
             let (p2_in_buf_tx, p2_in_rx) = mpsc::channel::<BorrowedBuffer>();
             
-            // Adapter: p2_to_p1_vec_rx -> p1_in_buf_tx (peer1 receives from peer2)
             thread::spawn(move || {
                 while let Ok(data) = p2_to_p1_vec_rx.recv() {
                     let borrowed = vec_to_borrowed_buffer(data);
@@ -105,7 +85,6 @@ mod integration_tests {
                 }
             });
             
-            // Adapter: p1_to_p2_vec_rx -> p2_in_buf_tx (peer2 receives from peer1)
             thread::spawn(move || {
                 while let Ok(data) = p1_to_p2_vec_rx.recv() {
                     let borrowed = vec_to_borrowed_buffer(data);
@@ -116,8 +95,8 @@ mod integration_tests {
             });
             
             (
-                (p1_to_p2_tx, p1_in_rx),  // peer1: sends to peer2, receives from peer2
-                (p2_to_p1_tx, p2_in_rx),  // peer2: sends to peer1, receives from peer1
+                (p1_to_p2_tx, p1_in_rx),
+                (p2_to_p1_tx, p2_in_rx),  
             )
         }
     }

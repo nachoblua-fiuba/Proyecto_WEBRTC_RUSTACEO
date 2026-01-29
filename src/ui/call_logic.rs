@@ -297,6 +297,34 @@ fn setup_pipelines(
     let (remote_frame_tx, remote_frame_rx) = mpsc::sync_channel(30);
     let (stat_tx, stat_rx) = mpsc::channel::<RtcpStats>();
 
+    let (rtp_video_tx, rtp_video_rx) = mpsc::channel::<BorrowedBuffer>();
+    let (rtp_audio_tx, rtp_audio_rx) = mpsc::channel::<BorrowedBuffer>();
+    let (rtcp_tx, rtcp_rx) = mpsc::channel::<BorrowedBuffer>();
+    
+    let map = std::collections::HashMap::from([
+        (MessageType::SRTP(self.remote_ssrc), rtp_video_tx),         // Video separado
+        (MessageType::SRTP(self.remote_audio_ssrc), rtp_audio_tx),   // Audio separado
+        (MessageType::SRTCP(self.remote_ssrc), rtcp_tx),
+    ]);
+    
+    let buffer_pool = ConcurrentBufferPool::new(2048, 1000);
+    let _demux_thread = ReaderDemultiplexerThread::new(
+        buffer_pool,
+        map,
+        demultiplexing_function,
+        rtp_recv_socket,
+    );
+
+    // Thread Multiplexadora
+    let mux_thread = UdpSocketSender::new(
+        rtp_send_socket,
+        remote_rtp_addr,
+    );
+
+    let rtp_send_tx = mux_thread.request_sender();
+    let rtcp_send_tx = mux_thread.request_sender();
+
+    
     // Crear pipeline bidireccional
     let mut pipeline = BidirectionalMediaPipeline::new(
         ssrc_sender,
@@ -332,6 +360,11 @@ fn setup_pipelines(
             rtcp_transport,
             Some(local_frame_tx), // feed_local
             remote_frame_tx,      // feed_remote
+            rtp_video_rx,
+            rtp_audio_rx,
+            rtcp_rx,
+            rtp_send_tx,
+            rtcp_send_tx,
         ) {
             let logger = SimpleLogger::new("PIPELINE-THREAD", "videocall.log");
             logger.error(&format!("[PIPELINE-THREAD] Error: {:?}", e));

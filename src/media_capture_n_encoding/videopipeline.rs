@@ -161,6 +161,11 @@ impl BidirectionalMediaPipeline {
         rtcp_transport: IceTransport,
         feed_local: Option<SyncSender<FrameRgb8>>,
         feed_remote: SyncSender<FrameRgb8>,
+        rtp_video_rx: Receiver<BorrowedBuffer>,
+        rtp_audio_rx: Receiver<BorrowedBuffer>,
+        rtcp_rx: Receiver<BorrowedBuffer>,
+        rtp_send_tx: Sender<Vec<u8>>,
+        rtcp_send_tx: Sender<Vec<u8>>,
     ) -> Result<(), MediaError> {
         if self.srtp_send.is_none()
             || self.srtp_recv.is_none()
@@ -249,34 +254,6 @@ impl BidirectionalMediaPipeline {
             self.remote_ssrc,
             self.stats_sender.clone(),
         )));
-
-        // CANALES SEPARADOS PARA VIDEO Y AUDIO
-        let (rtp_video_tx, rtp_video_rx) = mpsc::channel::<BorrowedBuffer>();
-        let (rtp_audio_tx, rtp_audio_rx) = mpsc::channel::<BorrowedBuffer>();
-        let (rtcp_tx, rtcp_rx) = mpsc::channel::<BorrowedBuffer>();
-        
-        let map = std::collections::HashMap::from([
-            (MessageType::SRTP(self.remote_ssrc), rtp_video_tx),         // Video separado
-            (MessageType::SRTP(self.remote_audio_ssrc), rtp_audio_tx),   // Audio separado
-            (MessageType::SRTCP(self.remote_ssrc), rtcp_tx),
-        ]);
-        
-        let buffer_pool = ConcurrentBufferPool::new(2048, 1000);
-        let _demux_thread = ReaderDemultiplexerThread::new(
-            buffer_pool,
-            map,
-            demultiplexing_function,
-            rtp_recv_socket,
-        );
-
-        // Thread Multiplexadora
-        let mux_thread = UdpSocketSender::new(
-            rtp_send_socket,
-            remote_rtp_addr,
-        );
-
-        let rtp_send_tx = mux_thread.request_sender();
-        let rtcp_send_tx = mux_thread.request_sender();
 
         // channels - SEND PATH: capture -> encode -> send
         let buffer = Arc::new(RwLock::new(None::<FrameRgb8>));
@@ -1345,6 +1322,11 @@ pub fn create_bidirectional_pipeline(
     feed_remote: SyncSender<FrameRgb8>,
     stats_sender: Option<Sender<RtcpStats>>,
     shutdown_lock: Arc<RwLock<bool>>,
+    rtp_video_rx: Receiver<BorrowedBuffer>,
+    rtp_audio_rx: Receiver<BorrowedBuffer>,
+    rtcp_rx: Receiver<BorrowedBuffer>,
+    rtp_send_tx: Sender<Vec<u8>>,
+    rtcp_send_tx: Sender<Vec<u8>>,
 ) -> Result<(), MediaError> {
     let mut pipeline = BidirectionalMediaPipeline::new(
         local_ssrc,
@@ -1361,5 +1343,10 @@ pub fn create_bidirectional_pipeline(
         rtcp_transport,
         feed_local,
         feed_remote,
+        rtp_video_rx,
+        rtp_audio_rx,
+        rtcp_rx,
+        rtp_send_tx,
+        rtcp_send_tx,
     )
 }

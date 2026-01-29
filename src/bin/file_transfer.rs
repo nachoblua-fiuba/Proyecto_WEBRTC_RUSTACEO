@@ -11,7 +11,8 @@ use roomrtc::sctp::file_transfer_message::FileTransferMessage;
 use roomrtc::sctp::writer::writer_thread_main;
 
 use sctp_proto::{
-    Association, ClientConfig, Endpoint, EndpointConfig,
+    Association, Endpoint, EndpointConfig, ServerConfig,
+    TransportConfig,
 };
 use roomrtc::config::utils::load_usize_or_default;
 use roomrtc::sctp::reader::reader_thread_main;
@@ -23,20 +24,28 @@ pub type UdpTx = mpsc::Sender<Vec<u8>>;
 
 pub type UdpLoopChannels = (UdpRx, UdpTx);
 pub type UdpLoopResult = Result<UdpLoopChannels, FileHandlerError<NetworkCommand>>;
+use roomrtc::sctp::streams::NetworkAddrs;
 
-fn create_endpoint_and_association(
-    remote_addr: SocketAddr,
-) -> Result<(Endpoint, Association), FileHandlerError<NetworkCommand>> {
+fn create_optimized_transport() -> TransportConfig {
+        TransportConfig::default()
+            .with_max_receive_buffer_size(2_000_000)
+            .with_max_message_size(2_000_000)
+            .with_max_num_outbound_streams(100)
+            .with_max_num_inbound_streams(100)
+}
+
+fn create_endpoint_and_association() -> (Endpoint, Option<Association>) {
+    // Crear ServerConfig con transport optimizado
+    let mut server_cfg = ServerConfig::default();
+    server_cfg.transport = Arc::new(create_optimized_transport());
+    
+    // Crear endpoint
     let endpoint_config = Arc::new(EndpointConfig::default());
-    let mut endpoint = Endpoint::new(endpoint_config, None);
-    let (_handle, association) = endpoint
-        .connect(ClientConfig::default(), remote_addr)
-        .map_err(|e| {
-            FileHandlerError::InitializationFailed(format!(
-                "failed to create association: {e:?}"
-            ))
-        })?;
-    Ok((endpoint, association))
+    let endpoint = Endpoint::new(endpoint_config, Some(Arc::new(server_cfg)));
+    
+    let association: Option<Association> = None;
+
+    (endpoint, association)
 }
 
 pub fn start_connection(
@@ -60,21 +69,28 @@ pub fn start_connection(
         "max_chunks_writer",
         8,
     );
-    let (endpoint, association) = create_endpoint_and_association(remote_addr)?;
+
+    let (endpoint, association) = create_endpoint_and_association();
 
     let (cmd_tx, cmd_rx) = mpsc::sync_channel::<NetworkCommand>(max_in_flight);
     let (evt_tx, evt_rx) = mpsc::sync_channel::<(u16, Vec<u8>)>(max_writer_chunks);  
     let (writer_to_reader_tx, writer_to_reader_rx) = mpsc::channel::<FileTransferMessage>();
-
+    let udp_channels = (udp_rx, udp_tx);
+    let addrs = NetworkAddrs {
+        local_ip: Some(local_addr.ip()),
+        remote_addr: remote_addr,
+        local_addr,
+    };
+    
     std::thread::spawn(move || {
         network_loop(
             endpoint,
             association,
-            udp_rx,
-            udp_tx,
+            udp_channels,
             cmd_rx,
             evt_tx,
             initial_stream_id,
+            addrs,
         );
     });
 

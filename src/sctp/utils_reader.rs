@@ -72,8 +72,15 @@ pub fn cancel_transfer(
         Some(s) => s,
         None => return,
     };
+    
+    let cancel_type = load_u8_or_default("sctp", "file_message_type_cancel", 0x14);
 
-    let _ = stream.stop_tx().send(load_u8_or_default("sctp", "file_message_type_cancel", 0x14));
+    let _ = stream.stop_tx().send(1);
+    
+    let _ = network_tx.send(NetworkCommand::WriteStream {
+            stream_id,
+            data: vec![cancel_type]
+        });
 
     let _ = network_tx.send(NetworkCommand::CloseStream {
         stream_id,

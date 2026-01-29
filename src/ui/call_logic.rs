@@ -23,6 +23,8 @@ pub struct CallSetup {
     pub local_frame_rx: Receiver<FrameRgb8>,
     pub shutdown: Arc<RwLock<bool>>,
     pub stat_rx: Option<Receiver<RtcpStats>>,
+    pub demux_thread: ReaderDemultiplexerThread,
+    pub mux_thread: UdpSocketSender,
 }
 
 /// Conectar y hacer login
@@ -319,7 +321,7 @@ fn setup_pipelines(
         .map_err(|_| "fallo al clonar socket RTP recv".to_string())?;
     
     let buffer_pool = ConcurrentBufferPool::new(2048, 1000);
-    let _demux_thread = ReaderDemultiplexerThread::new(
+    let demux_thread = ReaderDemultiplexerThread::new(
         buffer_pool,
         map,
         demultiplexing_function,
@@ -390,5 +392,8 @@ fn setup_pipelines(
         local_frame_rx,
         shutdown,
         stat_rx: Some(stat_rx),
+        demux_thread,
+        mux_thread,
+
     })
 }

@@ -1,12 +1,15 @@
-use crate::config::utils::load_string;
+use crate::config::utils::{load_int, load_string};
 use crate::peer::peer_logic::Peer;
 use crate::rtp::rtcp_stats::RtcpStats;
+use crate::sctp::file_transfer_message::UiEvent;
 use crate::ui::call_logic::{CallSetup, UserInfo};
 use crate::ui::ui_logic;
 use crate::ui::update_logic;
 use eframe::egui;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
+use crate::ui::file_interface::{FileTransferManager};
+use crate::ui::file_transfer_logic::SctpManager;
 
 #[derive(Default, PartialEq)]
 pub enum AppState {
@@ -51,22 +54,38 @@ pub struct ChatApp {
 
     pub latest_stats: Option<RtcpStats>,
     pub call_recieved_time: Option<Instant>,
+
+    pub is_muted: bool,
+
+    //Archivos
+    pub file_transfer_manager: FileTransferManager,
+    pub sctp_manager: Option<SctpManager>,
+    pub sctp_rx_reader: Option<mpsc::Receiver<UiEvent>>,
+    pub sctp_rx_writer: Option<mpsc::Receiver<UiEvent>>,
+}
+
+fn load_server() -> String {
+    match load_string("ui", "server_ip") {
+        Ok(ip) => ip,
+        Err(_) => "192.168.1.50".to_string(),
+    }
+}
+
+fn load_port() -> u16 {
+    match load_int("ui", "server_port") {
+        Ok(port) => port as u16,
+        Err(_) => 9000,
+    }
 }
 
 impl Default for ChatApp {
     fn default() -> Self {
-        fn load_server() -> String {
-            match load_string("ui", "server_ip") {
-                Ok(ip) => ip,
-                Err(_) => "192.168.1.50".to_string(),
-            }
-        }
         Self {
             state: AppState::Login,
             server_ip: load_server(),
-            server_port: 9000,
-            username: "Mateo".to_string(), //String::new(),
-            password: "1234".to_string(),  //String::new(),
+            server_port: load_port(),
+            username: String::new(),
+            password: String::new(),
             error_message: None,
             success_message: None,
             show_register: false,
@@ -83,6 +102,11 @@ impl Default for ChatApp {
             local_texture: None,
             latest_stats: None,
             call_recieved_time: None,
+            is_muted: false,
+            file_transfer_manager: FileTransferManager::default(),
+            sctp_manager: None,
+            sctp_rx_reader: None,
+            sctp_rx_writer: None,
         }
     }
 }
@@ -94,6 +118,10 @@ impl eframe::App for ChatApp {
         update_logic::receive_call(self);
         update_logic::handle_frame_update(self, ctx);
         update_logic::refresh_users(self);
+        update_logic::handle_file_transfer_events(self);
+        if let Some(action) = self.file_transfer_manager.show_ui(ctx) {
+            update_logic::handle_file_transfer_action(self, action);
+        }
 
         ctx.request_repaint();
 
@@ -313,9 +341,26 @@ impl ChatApp {
 
                 ui.add_space(10.0);
 
-                if ui.button("Colgar").clicked() {
-                    ui_logic::end_call(self);
-                }
+                ui.horizontal(|ui| {
+                    if ui.button("Colgar").clicked() {
+                        ui_logic::end_call(self);
+                    }
+                    let mute_text = if self.is_muted { "Unmute" } else { "Mute" };
+                    if ui.button(mute_text).clicked() {
+                        self.is_muted = !self.is_muted;
+                    }
+                    if ui.button("Enviar archivo").clicked() {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .set_title("Seleccionar archivo")
+                            .pick_file()
+                        {
+                            ui_logic::send_file(self, path);
+                        }
+                    }
+                    if ui.button("Ver transferencias").clicked() {
+                        self.file_transfer_manager.show_window = true;
+                    }
+                });
             });
         });
     }

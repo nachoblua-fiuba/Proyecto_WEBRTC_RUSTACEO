@@ -114,7 +114,7 @@ impl ReaderDemultiplexerThread{
         mut buffer_pool: ConcurrentBufferPool,
         map: std::collections::HashMap<MessageType, std::sync::mpsc::Sender<BorrowedBuffer>>,
         demultiplexing_function: fn(&[u8]) -> Option<MessageType>,
-        mut reader: UdpSocket,
+        reader: UdpSocket,
     ) -> Self{
         let shutdown_signal = Arc::new(RwLock::new(false));
         let shutdown_signal_clone = shutdown_signal.clone();

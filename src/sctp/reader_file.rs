@@ -11,6 +11,7 @@ use std::path::Path;
 
 
 fn open_file_for_reading(path: &PathBuf) -> Result<File, std::io::Error> {
+    println!("🟡🟡Entro a open file🟡🟡");
     File::open(path)
 }
 

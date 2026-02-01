@@ -2,6 +2,10 @@ use crate::logger::SimpleLogger;
 use crate::peer::authenticator::ProcessedEvent;
 use crate::ui::call_logic::{self, CallSetup, UserInfo};
 use crate::ui::interface::{AppState, ChatApp};
+use crate::ui::file_interface::FileTransferItem;
+use crate::sctp::file_transfer_message::UiEvent;
+use std::fs;
+use std::path::PathBuf;
 use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -251,6 +255,11 @@ pub fn end_call(app: &mut ChatApp) {
     app.remote_texture = None;
     app.local_texture = None;
     app.latest_stats = None;
+    app.file_transfer_manager.transfers.clear();
+    app.file_transfer_manager.show_window = false;
+    app.sctp_manager = None;
+    app.sctp_rx_reader = None;
+    app.sctp_rx_writer = None;
 
     app.state = AppState::UserList;
 
@@ -264,4 +273,81 @@ pub fn end_call(app: &mut ChatApp) {
             }
         });
     }
+}
+
+pub fn send_file(app: &mut ChatApp, path: PathBuf) {
+    use crate::logger::logger::SimpleLogger;
+    let logger = SimpleLogger::new("SEND_FILE", "videocall.log");
+    
+    logger.info(&format!("[SEND_FILE] Intentando enviar: {:?}", path));
+    logger.info(&format!("[SEND_FILE] Estado: sctp_manager={}, sctp_rx_reader={}, sctp_rx_writer={}", 
+        app.sctp_manager.is_some(),
+        app.sctp_rx_reader.is_some(),
+        app.sctp_rx_writer.is_some()
+    ));
+    
+    if let Some(ref sctp_manager) = app.sctp_manager {
+        logger.info("[SEND_FILE] sctp_manager existe ✓");
+        
+        // Verificar que los receivers aún están conectados
+        if let Some(ref rx_reader) = app.sctp_rx_reader {
+            match rx_reader.try_recv() {
+                Ok(_) => logger.info("[SEND_FILE] Reader RX tiene mensajes"),
+                Err(std::sync::mpsc::TryRecvError::Empty) => logger.info("[SEND_FILE] Reader RX vacío pero VIVO ✓"),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    logger.error("[SEND_FILE] Reader RX está DESCONECTADO ✗ - thread murió");
+                }
+            }
+        }
+        
+        if let Some(ref rx_writer) = app.sctp_rx_writer {
+            match rx_writer.try_recv() {
+                Ok(_) => logger.info("[SEND_FILE] Writer RX tiene mensajes"),
+                Err(std::sync::mpsc::TryRecvError::Empty) => logger.info("[SEND_FILE] Writer RX vacío pero VIVO ✓"),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    logger.error("[SEND_FILE] Writer RX está DESCONECTADO ✗ - thread murió");
+                }
+            }
+        }
+        
+        if let Ok(metadata) = fs::metadata(&path) {
+            let size = metadata.len();
+            let stream_id = generate_stream_id(app);
+            
+            logger.info(&format!("[SEND_FILE] Archivo: size={}, stream_id={}", size, stream_id));
+
+            let transfer = FileTransferItem::new_outgoing(
+                path.clone(),
+                size,
+                stream_id,
+            );
+
+            app.file_transfer_manager.add_transfer(transfer);
+            logger.info("[SEND_FILE] Transfer agregado a UI");
+
+            // SendFile va al READER thread
+            match sctp_manager.ui_tx_reader.send(UiEvent::SendFile { path: path.clone() }) {
+                Ok(_) => logger.info(&format!("[SEND_FILE] ✓ Comando enviado al READER thread: {:?}", path)),
+                Err(e) => {
+                    logger.error(&format!("[SEND_FILE] ✗ Error enviando comando: {:?}", e));
+                    logger.error("[SEND_FILE] El thread READER está muerto - los canales SCTP se cerraron");
+                }
+            }
+        } else {
+            logger.error(&format!("[SEND_FILE] ✗ No se pudo leer metadata de: {:?}", path));
+        }
+    } else {
+        logger.error("[SEND_FILE] ✗ sctp_manager es None!");
+    }
+}
+
+fn generate_stream_id(app: &ChatApp) -> u16 {
+    let max_id = app
+        .file_transfer_manager
+        .transfers
+        .iter()
+        .map(|t| t.stream_id)
+        .max()
+        .unwrap_or(0);
+    max_id + 2
 }

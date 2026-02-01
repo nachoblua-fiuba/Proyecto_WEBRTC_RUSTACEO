@@ -1,3 +1,4 @@
+use crate::media_capture_n_encoding::utils::BorrowedBuffer;
 use crate::sctp::file_handler::FileHandler;
 use crate::sctp::file_transfer_message::UiEvent;
 use crate::sctp::network::network_loop;
@@ -37,7 +38,7 @@ impl SctpManager {
     pub fn start_sctp_connection(
         local_addr: SocketAddr,
         remote_addr: SocketAddr,
-        udp_rx: Receiver<Vec<u8>>,
+        udp_rx: Receiver<BorrowedBuffer>,
         udp_tx: Sender<Vec<u8>>,
         ui_rx_reader: Receiver<UiEvent>,
         ui_rx_writer: Receiver<UiEvent>,
@@ -83,7 +84,7 @@ impl SctpManager {
     pub fn start_sctp_with_ui_channels(
         local_addr: SocketAddr,
         remote_addr: SocketAddr,
-        udp_rx: Receiver<Vec<u8>>,
+        udp_rx: Receiver<BorrowedBuffer>,
         udp_tx: Sender<Vec<u8>>,
     ) -> Result<(Sender<UiEvent>, Receiver<UiEvent>, Sender<UiEvent>, Receiver<UiEvent>), FileHandlerError<NetworkCommand>> {
         let file_handler = start_connection(
@@ -164,7 +165,7 @@ impl SctpManager {
 fn start_connection(
     local_addr: SocketAddr,
     remote_addr: SocketAddr,
-    udp_rx: Receiver<Vec<u8>>,
+    udp_rx: Receiver<BorrowedBuffer>,
     udp_tx: Sender<Vec<u8>>,
 ) -> Result<FileHandler, FileHandlerError<NetworkCommand>> {
     let use_even_ids = local_addr < remote_addr;

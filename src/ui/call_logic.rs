@@ -310,14 +310,15 @@ fn setup_pipelines(
     let (rtp_video_tx, rtp_video_rx) = mpsc::channel::<BorrowedBuffer>();
     let (rtp_audio_tx, rtp_audio_rx) = mpsc::channel::<BorrowedBuffer>();
     let (rtcp_tx, rtcp_rx) = mpsc::channel::<BorrowedBuffer>();
-    let (sctp_rx_tx, sctp_rx_from_demux) = mpsc::channel::<BorrowedBuffer>(); // Canal para SCTP desde demux
+    
+    let (sctp_rx_tx, sctp_rx) = mpsc::channel::<BorrowedBuffer>();
     
     // Mapa de demultiplexación: separa video, audio, control Y SCTP
     let map = std::collections::HashMap::from([
         (MessageType::SRTP(ssrc_receiver), rtp_video_tx),         // Video
         (MessageType::SRTP(audio_ssrc_receiver), rtp_audio_tx),   // Audio
         (MessageType::SRTCP(ssrc_receiver), rtcp_tx),             // Control
-        (MessageType::SCTP, sctp_rx_tx),                          // SCTP en mismo socket!
+        (MessageType::SCTP, sctp_rx_tx),                          // ← Usa el sender directamente
     ]);
 
     // clonar sockets
@@ -337,7 +338,6 @@ fn setup_pipelines(
         demultiplexing_function,
         rtp_recv_socket,
     );
-
 
     let remote_rtp_addr = *rtp_transport.remote_addr();
     // Thread Multiplexadora
@@ -372,23 +372,10 @@ fn setup_pipelines(
         
         logger.info(&format!("[SCTP] Inicializando SCTP en socket compartido: local={}, remote={}", local_addr, remote_addr));
         
-        // Canales para SCTP (Vec<u8> como espera SCTP)
+        // ============================================================================
+        // CAMBIO: Solo un canal para salida de SCTP
+        // ============================================================================
         let (sctp_to_network_tx, sctp_to_network_rx) = mpsc::channel::<Vec<u8>>();
-        let (network_to_sctp_tx, network_to_sctp_rx) = mpsc::channel::<Vec<u8>>();
-        
-        // Thread adaptador RX: BorrowedBuffer → Vec<u8> (recepción desde demux)
-        let logger_rx = logger.clone();
-        thread::spawn(move || {
-            logger_rx.info("[SCTP-ADAPTER-RX] Thread de conversión iniciado");
-            while let Ok(borrowed) = sctp_rx_from_demux.recv() {
-                let vec = borrowed.get_data().to_vec();
-                if network_to_sctp_tx.send(vec).is_err() {
-                    logger_rx.error("[SCTP-ADAPTER-RX] Canal cerrado, terminando");
-                    break;
-                }
-            }
-            logger_rx.info("[SCTP-ADAPTER-RX] Thread terminado");
-        });
         
         // Thread adaptador TX: Vec<u8> → envío por mux (transmisión hacia red)
         let logger_tx = logger.clone();
@@ -403,8 +390,10 @@ fn setup_pipelines(
             logger_tx.info("[SCTP-ADAPTER-TX] Thread terminado");
         });
         
-        // Iniciar SCTP con los canales adaptados
-        match init_sctp_shared_socket(local_addr, remote_addr, network_to_sctp_rx, sctp_to_network_tx) {
+        // ============================================================================
+        // CAMBIO: Pasar sctp_rx directamente (el que viene del demux)
+        // ============================================================================
+        match init_sctp_shared_socket(local_addr, remote_addr, sctp_rx, sctp_to_network_tx) {
             Ok((manager, rx_reader, rx_writer)) => {
                 logger.info("[SCTP] SCTP inicializado exitosamente en socket compartido");
                 (Some(manager), Some(rx_reader), Some(rx_writer))
@@ -473,7 +462,6 @@ fn setup_pipelines(
         sctp_rx_writer,
         demux_thread,
         mux_thread,
-
     })
 }
 
@@ -485,7 +473,7 @@ fn setup_pipelines(
 fn init_sctp_shared_socket(
     local_addr: SocketAddr,
     remote_addr: SocketAddr,
-    udp_rx: Receiver<Vec<u8>>,
+    udp_rx: Receiver<BorrowedBuffer>,
     udp_tx: Sender<Vec<u8>>,
 ) -> Result<(SctpManager, Receiver<UiEvent>, Receiver<UiEvent>), String> {
     let logger = SimpleLogger::new("SCTP_INIT", "videocall.log");

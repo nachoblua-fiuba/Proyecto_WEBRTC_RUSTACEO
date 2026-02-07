@@ -20,16 +20,18 @@ pub type UdpTx = mpsc::Sender<Vec<u8>>;
 pub struct SctpManager {
     pub ui_tx_reader: Sender<UiEvent>,
     pub ui_tx_writer: Sender<UiEvent>,
+    pub even_ids: bool,
 }
 
 impl SctpManager {
-    pub fn new() -> (Self, Receiver<UiEvent>, Receiver<UiEvent>) {
+    pub fn new(even_ids: bool) -> (Self, Receiver<UiEvent>, Receiver<UiEvent>) {
         let (ui_tx_reader, ui_rx_reader) = mpsc::channel::<UiEvent>();
         let (ui_tx_writer, ui_rx_writer) = mpsc::channel::<UiEvent>();
 
         let manager = Self {
             ui_tx_reader: ui_tx_reader.clone(),
             ui_tx_writer: ui_tx_writer.clone(),
+            even_ids,
         };
 
         (manager, ui_rx_reader, ui_rx_writer)

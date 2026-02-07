@@ -154,15 +154,12 @@ fn process_reader_event(app: &mut ChatApp, event: UiEvent) {
             eprintln!("📨 [UI-READER] Esperando aceptación: {:?}", path);
             // El archivo está esperando que el peer acepte
         }
-        UiEvent::TransferCompleted { path } => {
-            eprintln!("✅ [UI-READER] Transfer completado: {:?}", path);
-            // Buscar el stream_id correspondiente y marcar como completado
-            if let Some(stream_id) = app.file_transfer_manager.find_by_path(&path) {
-                app.file_transfer_manager.set_state(
-                    stream_id,
-                    FileTransferState::Completed,
-                );
-            }
+        UiEvent::TransferCompleted { path, stream_id } => {
+            eprintln!("✅ [UI-READER] Transfer completado: {:?}, stream={}", path, stream_id);
+            app.file_transfer_manager.set_state(
+                stream_id,
+                FileTransferState::Completed,
+            );
         }
         UiEvent::TransferFailed { path } => {
             eprintln!("❌ [UI-READER] Transfer fallido: {:?}", path);
@@ -216,11 +213,9 @@ fn process_writer_event(app: &mut ChatApp, event: UiEvent) {
                      stream_id, bytes_sent, total_size);
             app.file_transfer_manager.update_progress(stream_id, bytes_sent);
         }
-        UiEvent::TransferCompleted { path } => {
-            eprintln!("✅ [UI-WRITER] Transfer completado: {:?}", path);
-            if let Some(stream_id) = app.file_transfer_manager.find_by_path(&path) {
-                app.file_transfer_manager.set_state(stream_id, FileTransferState::Completed);
-            }
+        UiEvent::TransferCompleted { path, stream_id } => {
+            eprintln!("✅ [UI-WRITER] Transfer completado: {:?}, stream={}", path, stream_id);
+            app.file_transfer_manager.set_state(stream_id, FileTransferState::Completed);
         }
         UiEvent::TransferFailed { path } => {
             eprintln!("❌ [UI-WRITER] Transfer fallido: {:?}", path);
@@ -255,6 +250,11 @@ pub fn handle_file_transfer_action(app: &mut ChatApp, action: FileTransferAction
                 
                 let save_path = downloads_dir.join(filename);
                 eprintln!("✅ [UI-ACTION] Guardando en: {:?}", save_path);
+                
+                // Actualizar el path en el FileTransferItem
+                if let Some(transfer) = app.file_transfer_manager.find_by_stream_id_mut(stream_id) {
+                    transfer.path = Some(save_path.clone());
+                }
                 
                 let _ = response_tx.send(UiEvent::TransferAccepted {
                     path: save_path,

@@ -342,12 +342,27 @@ pub fn send_file(app: &mut ChatApp, path: PathBuf) {
 }
 
 fn generate_stream_id(app: &ChatApp) -> u16 {
-    let max_id = app
+    let even_ids = app.sctp_manager
+        .as_ref()
+        .map(|m| m.even_ids)
+        .unwrap_or(true);
+    
+    let base_id = if even_ids { 0 } else { 1 };
+    
+    let our_streams: Vec<u16> = app
         .file_transfer_manager
         .transfers
         .iter()
+        .filter(|t| !t.is_incoming)
+        .filter(|t| t.stream_id % 2 == base_id % 2)
         .map(|t| t.stream_id)
-        .max()
-        .unwrap_or(0);
-    max_id + 2
+        .collect();
+    
+    let next_id = if our_streams.is_empty() {
+        base_id
+    } else {
+        our_streams.iter().max().unwrap() + 2
+    };
+    
+    next_id
 }

@@ -180,7 +180,7 @@ impl FileWriter {
 
             if is_complete {
                 incoming.file.flush()?;
-                self.active_files.remove(&stream_id);
+                // NO removemos el archivo aquí - se hará después de enviar el evento
             }
 
             Ok(is_complete)
@@ -214,6 +214,12 @@ impl FileWriter {
 
     pub fn get_incoming_mut(&mut self, stream_id: u16) -> Option<&mut IncomingFile> {
         self.active_files.get_mut(&stream_id)
+    }
+
+    /// Limpia un archivo completado del HashMap
+    /// Se debe llamar DESPUÉS de enviar UiEvent::TransferCompleted
+    pub fn cleanup_completed(&mut self, stream_id: u16) {
+        self.active_files.remove(&stream_id);
     }
 
 }

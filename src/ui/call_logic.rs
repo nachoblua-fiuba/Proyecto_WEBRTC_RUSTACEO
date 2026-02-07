@@ -498,6 +498,7 @@ fn init_sctp_shared_socket(
     let sctp_manager = SctpManager {
         ui_tx_reader: ui_tx_to_reader,
         ui_tx_writer: ui_tx_to_writer,
+        even_ids: local_addr < remote_addr,
     };
     
     logger.info("[SCTP] SCTP inicializado exitosamente en socket compartido");

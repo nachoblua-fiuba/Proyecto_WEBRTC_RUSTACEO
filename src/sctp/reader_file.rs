@@ -96,7 +96,8 @@ fn finalize_transfer(
         Ok(_) => {
             close_stream(network_tx, stream_id);
             let _ = ui_tx.send(UiEvent::TransferCompleted { 
-                path: path.to_path_buf()
+                path: path.to_path_buf(),
+                stream_id,
             });
         }
         Err(_) => {

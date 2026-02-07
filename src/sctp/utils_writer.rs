@@ -52,28 +52,42 @@ fn parse_chunk_packet(data: &[u8]) -> Option<(u64, Vec<u8>)> {
 fn handle_chunk_ok(
     stream_id: u16,
     is_complete: bool,
-    file_writer: &FileWriter,
+    file_writer: &mut FileWriter,
     ui_tx: &Sender<UiEvent>,
 ) {
-    if let Some(incoming) = file_writer.get_incoming(stream_id) {
+    // Primero extraemos toda la información que necesitamos
+    let file_info = file_writer.get_incoming(stream_id).map(|incoming| {
+        (
+            incoming.path().to_path_buf(),
+            incoming.total_size(),
+            incoming.received_size(),
+        )
+    });
+
+    if let Some((path, total_size, bytes_sent)) = file_info {
+        // Enviamos el evento de progreso
         let _ = ui_tx.send(UiEvent::TransferSending {
-            path: incoming.path().to_path_buf(),
+            path: path.clone(),
             stream_id,
-            total_size: incoming.total_size(),
-            bytes_sent: incoming.received_size(),
+            total_size,
+            bytes_sent,
         });
 
+        // Si está completo, enviamos el evento de completitud y limpiamos
         if is_complete {
             let _ = ui_tx.send(UiEvent::TransferCompleted {
-                path: incoming.path().to_path_buf(),
+                path,
+                stream_id,
             });
+            // Ahora podemos limpiar el archivo del HashMap
+            file_writer.cleanup_completed(stream_id);
         }
     }
 }
 
 fn handle_chunk_err(
     stream_id: u16,
-    file_writer: &FileWriter,
+    file_writer: &mut FileWriter,
     ui_tx: &Sender<UiEvent>,
     writer_to_reader_tx: &Sender<FileTransferMessage>,
 ) {

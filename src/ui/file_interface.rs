@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use crate::sctp::file_transfer_message::UiEvent;
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum FileTransferState {
     WaitingAccept,
     Sending,
@@ -140,21 +140,34 @@ impl FileTransferManager {
         bytes_transferred: u64,
     ) {
         if let Some(transfer) = self.find_by_stream_id_mut(stream_id) {
+            eprintln!("📊 [FileTransferManager] Actualizando progreso stream {}: {}/{} bytes ({:.1}%)", 
+                     stream_id, bytes_transferred, transfer.size, 
+                     (bytes_transferred as f64 / transfer.size as f64) * 100.0);
             transfer.bytes_transferred = bytes_transferred;
             if transfer.started_at.is_none() {
                 transfer.started_at = Some(Instant::now());
                 if transfer.is_incoming {
+                    eprintln!("🔄 [FileTransferManager] Iniciando transferencia incoming, cambiando a Receiving");
                     transfer.state = FileTransferState::Receiving;
                 } else {
+                    eprintln!("🔄 [FileTransferManager] Iniciando transferencia outgoing, cambiando a Sending");
                     transfer.state = FileTransferState::Sending;
                 }
             }
+        } else {
+            eprintln!("⚠️  [FileTransferManager] No se encontró transfer con stream_id {} para actualizar progreso", stream_id);
         }
     }
 
     pub fn set_state(&mut self, stream_id: u16, state: FileTransferState) {
         if let Some(transfer) = self.find_by_stream_id_mut(stream_id) {
+            eprintln!("🔄 [FileTransferManager] Cambiando estado de stream {} de {:?} a {:?}", 
+                     stream_id, transfer.state, state);
             transfer.state = state;
+        } else {
+            eprintln!("⚠️  [FileTransferManager] No se encontró transfer con stream_id {}", stream_id);
+            eprintln!("   Transfers actuales: {:?}", 
+                     self.transfers.iter().map(|t| (t.stream_id, &t.state)).collect::<Vec<_>>());
         }
     }
 

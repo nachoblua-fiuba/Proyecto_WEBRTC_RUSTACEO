@@ -87,6 +87,7 @@ pub enum UiEvent {
     },
     TransferCompleted {
         path: PathBuf,
+        stream_id: u16,
     },
 
     SendFile {

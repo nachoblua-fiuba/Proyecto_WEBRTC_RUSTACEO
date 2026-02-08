@@ -145,6 +145,21 @@ fn process_reader_event(app: &mut ChatApp, event: UiEvent) {
     match event {
         UiEvent::TransferStarted { path, stream_id } => {
             eprintln!("📨 [UI-READER] Transfer iniciado: {:?}, stream={}", path, stream_id);
+            
+            // ✅ Buscar el transfer con ID temporal (u16::MAX) y actualizarlo con el ID real de SCTP
+            let updated = if let Some(transfer) = app.file_transfer_manager.transfers.iter_mut()
+                .find(|t| !t.is_incoming && t.stream_id == u16::MAX && t.path.as_ref() == Some(&path)) {
+                eprintln!("📨 [UI-READER] Actualizando stream_id temporal {} → {}", u16::MAX, stream_id);
+                transfer.stream_id = stream_id;
+                true
+            } else {
+                false
+            };
+            
+            if !updated {
+                eprintln!("⚠️  [UI-READER] No se encontró transfer con ID temporal para {:?}", path);
+            }
+            
             app.file_transfer_manager.set_state(
                 stream_id,
                 FileTransferState::Sending,

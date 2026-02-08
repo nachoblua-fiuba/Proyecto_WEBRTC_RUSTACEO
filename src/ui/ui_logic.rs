@@ -280,52 +280,27 @@ pub fn send_file(app: &mut ChatApp, path: PathBuf) {
     let logger = SimpleLogger::new("SEND_FILE", "videocall.log");
     
     logger.info(&format!("[SEND_FILE] Intentando enviar: {:?}", path));
-    logger.info(&format!("[SEND_FILE] Estado: sctp_manager={}, sctp_rx_reader={}, sctp_rx_writer={}", 
-        app.sctp_manager.is_some(),
-        app.sctp_rx_reader.is_some(),
-        app.sctp_rx_writer.is_some()
-    ));
     
     if let Some(ref sctp_manager) = app.sctp_manager {
-        logger.info("[SEND_FILE] sctp_manager existe ✓");
-        
-        // Verificar que los receivers aún están conectados
-        if let Some(ref rx_reader) = app.sctp_rx_reader {
-            match rx_reader.try_recv() {
-                Ok(_) => logger.info("[SEND_FILE] Reader RX tiene mensajes"),
-                Err(std::sync::mpsc::TryRecvError::Empty) => logger.info("[SEND_FILE] Reader RX vacío pero VIVO ✓"),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    logger.error("[SEND_FILE] Reader RX está DESCONECTADO ✗ - thread murió");
-                }
-            }
-        }
-        
-        if let Some(ref rx_writer) = app.sctp_rx_writer {
-            match rx_writer.try_recv() {
-                Ok(_) => logger.info("[SEND_FILE] Writer RX tiene mensajes"),
-                Err(std::sync::mpsc::TryRecvError::Empty) => logger.info("[SEND_FILE] Writer RX vacío pero VIVO ✓"),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    logger.error("[SEND_FILE] Writer RX está DESCONECTADO ✗ - thread murió");
-                }
-            }
-        }
-        
         if let Ok(metadata) = fs::metadata(&path) {
             let size = metadata.len();
-            let stream_id = generate_stream_id(app);
             
-            logger.info(&format!("[SEND_FILE] Archivo: size={}, stream_id={}", size, stream_id));
+            // ✅ NO generamos stream_id aquí - SCTP lo hará
+            // Usamos u16::MAX como marcador temporal
+            let temp_stream_id = u16::MAX;
+            
+            logger.info(&format!("[SEND_FILE] Archivo: size={}, esperando stream_id de SCTP...", size));
 
             let transfer = FileTransferItem::new_outgoing(
                 path.clone(),
                 size,
-                stream_id,
+                temp_stream_id,  // ← ID temporal
             );
 
             app.file_transfer_manager.add_transfer(transfer);
-            logger.info("[SEND_FILE] Transfer agregado a UI");
+            logger.info("[SEND_FILE] Transfer agregado a UI con ID temporal");
 
-            // SendFile va al READER thread
+            // SendFile NO incluye stream_id - SCTP lo generará
             match sctp_manager.ui_tx_reader.send(UiEvent::SendFile { path: path.clone() }) {
                 Ok(_) => logger.info(&format!("[SEND_FILE] ✓ Comando enviado al READER thread: {:?}", path)),
                 Err(e) => {
@@ -339,33 +314,4 @@ pub fn send_file(app: &mut ChatApp, path: PathBuf) {
     } else {
         logger.error("[SEND_FILE] ✗ sctp_manager es None!");
     }
-}
-
-fn generate_stream_id(app: &ChatApp) -> u16 {
-    let even_ids = app.sctp_manager
-        .as_ref()
-        .map(|m| m.even_ids)
-        .unwrap_or(true);
-    
-    let base_id = if even_ids { 0 } else { 1 };
-    
-    let our_streams: Vec<u16> = app
-        .file_transfer_manager
-        .transfers
-        .iter()
-        .filter(|t| !t.is_incoming)
-        .filter(|t| t.stream_id % 2 == base_id % 2)
-        .map(|t| t.stream_id)
-        .collect();
-    
-    let next_id = if our_streams.is_empty() {
-        base_id
-    } else {
-        our_streams.iter().max().unwrap() + 2
-    };
-    
-    eprintln!("🔢 [STREAM_ID] even_ids={}, base={}, our_streams={:?}, next={}", 
-             even_ids, base_id, our_streams, next_id);
-    
-    next_id
 }

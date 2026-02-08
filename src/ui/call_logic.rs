@@ -484,7 +484,7 @@ fn init_sctp_shared_socket(
     
     // Iniciar SCTP con canales (no socket)
     logger.info("[SCTP] Iniciando threads SCTP (reader, writer, network)...");
-    let (ui_tx_to_reader, ui_rx_from_reader, ui_tx_to_writer, ui_rx_from_writer) = 
+    let (sctp_manager, ui_rx_from_reader, ui_rx_from_writer) = 
         SctpManager::start_sctp_with_ui_channels(
             local_addr,
             remote_addr,
@@ -494,14 +494,8 @@ fn init_sctp_shared_socket(
             logger.error(&format!("[SCTP] Error starting SCTP threads: {:?}", e));
             format!("Error starting SCTP: {:?}", e)
         })?;
-    
-    let sctp_manager = SctpManager {
-        ui_tx_reader: ui_tx_to_reader,
-        ui_tx_writer: ui_tx_to_writer,
-        even_ids: local_addr < remote_addr,
-    };
-    
-    logger.info("[SCTP] SCTP inicializado exitosamente en socket compartido");
-    
+
+    logger.info(&format!("[SCTP] SCTP inicializado - even_ids={}", sctp_manager.even_ids));
+
     Ok((sctp_manager, ui_rx_from_reader, ui_rx_from_writer))
 }

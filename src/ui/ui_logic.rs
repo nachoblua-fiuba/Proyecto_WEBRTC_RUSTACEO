@@ -364,5 +364,8 @@ fn generate_stream_id(app: &ChatApp) -> u16 {
         our_streams.iter().max().unwrap() + 2
     };
     
+    eprintln!("🔢 [STREAM_ID] even_ids={}, base={}, our_streams={:?}, next={}", 
+             even_ids, base_id, our_streams, next_id);
+    
     next_id
 }

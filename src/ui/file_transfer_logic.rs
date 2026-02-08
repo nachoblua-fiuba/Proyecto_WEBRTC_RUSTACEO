@@ -82,13 +82,14 @@ impl SctpManager {
         Ok(())
     }
     
-    /// Versión alternativa que crea nuevos canales para la UI
     pub fn start_sctp_with_ui_channels(
         local_addr: SocketAddr,
         remote_addr: SocketAddr,
         udp_rx: Receiver<BorrowedBuffer>,
         udp_tx: Sender<Vec<u8>>,
-    ) -> Result<(Sender<UiEvent>, Receiver<UiEvent>, Sender<UiEvent>, Receiver<UiEvent>), FileHandlerError<NetworkCommand>> {
+    ) -> Result<(SctpManager, Receiver<UiEvent>, Receiver<UiEvent>), FileHandlerError<NetworkCommand>> {
+        let even_ids = local_addr < remote_addr;  // ✅ Calcular aquí
+        
         let file_handler = start_connection(
             local_addr,
             remote_addr,
@@ -152,15 +153,16 @@ impl SctpManager {
             }
         });
         
-        eprintln!("🟢 [SCTP] Threads spawned, retornando canales");
+        eprintln!("🟢 [SCTP] Threads spawned, creando SctpManager con even_ids={}", even_ids);
 
-        // Retornar los Senders para comandos y Receivers para eventos
-        Ok((
-            ui_tx_to_reader,      // Para enviar comandos al reader
-            ui_rx_to_ui_reader,   // Para recibir eventos del reader
-            ui_tx_to_writer,      // Para enviar comandos al writer
-            ui_rx_to_ui_writer,   // Para recibir eventos del writer
-        ))
+        // ✅ Crear y retornar el SctpManager con even_ids
+        let manager = SctpManager {
+            ui_tx_reader: ui_tx_to_reader,
+            ui_tx_writer: ui_tx_to_writer,
+            even_ids,
+        };
+
+        Ok((manager, ui_rx_to_ui_reader, ui_rx_to_ui_writer))
     }
 }
 

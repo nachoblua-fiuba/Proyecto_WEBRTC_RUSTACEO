@@ -1125,7 +1125,10 @@ impl BidirectionalMediaPipeline {
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
         let logger = Logger::new("BIDIR-RTCP", "media_call.log");
-        logger.info("handler RTCP iniciado para SR/RR bidireccional (video y audio) con A/V sync");
+        logger.info(&format!(
+            "handler RTCP iniciado - local_video={:08X}, remote_video={:08X}, local_audio={:08X}, remote_audio={:08X}",
+            local_ssrc, remote_ssrc, local_audio_ssrc, remote_audio_ssrc
+        ));
 
         let sr_interval_secs = load_usize_or_default("rtcp", "sr_interval_secs", 5) as u64;
         let stats_report_interval_secs =
@@ -1427,7 +1430,10 @@ impl BidirectionalMediaPipeline {
                         );
                     }
                 } else {
-                    logger.info(&format!("SR recibido de SSRC desconocido: {:08X}", ssrc));
+                    logger.info(&format!(
+                        "SR recibido de SSRC desconocido: {:08X} (expected video={:08X} or audio={:08X})",
+                        ssrc, remote_video_ssrc, remote_audio_ssrc
+                    ));
                 }
             }
         } else if rtcp.es_rr() {

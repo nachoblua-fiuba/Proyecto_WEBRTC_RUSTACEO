@@ -79,6 +79,12 @@ pub struct AVSyncManager {
     audio_start_time: Option<Instant>,
     /// First audio NTP time received
     first_audio_ntp: Option<f64>,
+    /// Last known audio RTP timestamp being played
+    last_audio_rtp: Option<u32>,
+    /// When we received the last audio RTP update
+    last_audio_rtp_time: Option<Instant>,
+    /// Debug mode - just log, don't affect playback
+    debug_only: bool,
 }
 
 impl AVSyncManager {
@@ -91,17 +97,29 @@ impl AVSyncManager {
             audio_playout_ntp: None,
             audio_start_time: None,
             first_audio_ntp: None,
+            last_audio_rtp: None,
+            last_audio_rtp_time: None,
+            debug_only: true, // START IN DEBUG MODE - just log, don't affect playback
         }
+    }
+    
+    /// Enable or disable debug-only mode (when true, always returns Play)
+    pub fn set_debug_only(&mut self, debug: bool) {
+        self.debug_only = debug;
     }
 
     /// Update the video sync mapping from an incoming SR
     pub fn update_video_mapping(&mut self, ntp_timestamp: u64, rtp_timestamp: u32) {
         let logger = Logger::new("AVSYNC", "media_call.log");
+        let ntp_secs = {
+            let seconds = (ntp_timestamp >> 32) as f64;
+            let fraction = (ntp_timestamp & 0xFFFFFFFF) as f64 / (1u64 << 32) as f64;
+            seconds + fraction
+        };
         self.video_mapping = Some(SyncMapping::new(ntp_timestamp, rtp_timestamp, VIDEO_CLOCK_RATE));
         logger.info(&format!(
-            "Video mapping updated: NTP={:.3}s, RTP={}",
-            self.video_mapping.as_ref().unwrap().ntp_to_seconds(),
-            rtp_timestamp
+            "VIDEO SR received: NTP=0x{:016X} ({:.3}s), RTP={}",
+            ntp_timestamp, ntp_secs, rtp_timestamp
         ));
         self.check_sync_ready();
     }
@@ -109,12 +127,25 @@ impl AVSyncManager {
     /// Update the audio sync mapping from an incoming SR
     pub fn update_audio_mapping(&mut self, ntp_timestamp: u64, rtp_timestamp: u32) {
         let logger = Logger::new("AVSYNC", "media_call.log");
+        let ntp_secs = {
+            let seconds = (ntp_timestamp >> 32) as f64;
+            let fraction = (ntp_timestamp & 0xFFFFFFFF) as f64 / (1u64 << 32) as f64;
+            seconds + fraction
+        };
         self.audio_mapping = Some(SyncMapping::new(ntp_timestamp, rtp_timestamp, AUDIO_CLOCK_RATE));
         logger.info(&format!(
-            "Audio mapping updated: NTP={:.3}s, RTP={}",
-            self.audio_mapping.as_ref().unwrap().ntp_to_seconds(),
-            rtp_timestamp
+            "AUDIO SR received: NTP=0x{:016X} ({:.3}s), RTP={}",
+            ntp_timestamp, ntp_secs, rtp_timestamp
         ));
+        
+        // IMPORTANT: When we get an audio SR, also initialize audio playout tracking
+        // This assumes audio is being played as it arrives (which is typical)
+        if self.first_audio_ntp.is_none() {
+            self.first_audio_ntp = Some(ntp_secs);
+            self.audio_start_time = Some(Instant::now());
+            logger.info(&format!("Audio playout tracking initialized at NTP={:.3}s", ntp_secs));
+        }
+        
         self.check_sync_ready();
     }
 
@@ -192,10 +223,25 @@ impl AVSyncManager {
     /// Determine if a video frame should be displayed, waited, or dropped
     /// based on audio sync
     pub fn get_sync_decision(&self, video_rtp_timestamp: u32) -> SyncDecision {
+        let logger = Logger::new("AVSYNC", "media_call.log");
+        
         // If sync isn't ready, just play the video
         if !self.sync_ready {
+            logger.debug(&format!(
+                "Sync not ready - video_mapping: {}, audio_mapping: {}",
+                self.video_mapping.is_some(),
+                self.audio_mapping.is_some()
+            ));
             return SyncDecision::Play;
         }
+
+        let video_ntp = self.video_rtp_to_ntp(video_rtp_timestamp);
+        let audio_ntp = self.get_current_audio_ntp();
+        
+        logger.debug(&format!(
+            "SYNC DEBUG: video_rtp={}, video_ntp={:?}, audio_ntp={:?}, first_audio_ntp={:?}",
+            video_rtp_timestamp, video_ntp, audio_ntp, self.first_audio_ntp
+        ));
 
         match self.calculate_video_sync_offset(video_rtp_timestamp) {
             Some(offset) => {
@@ -205,15 +251,32 @@ impl AVSyncManager {
                 const MAX_AHEAD_MS: f64 = 40.0;   // If video is >40ms ahead, wait
                 const MAX_BEHIND_MS: f64 = -80.0; // If video is >80ms behind, drop
                 
-                if offset_ms > MAX_AHEAD_MS {
+                let decision = if offset_ms > MAX_AHEAD_MS {
                     SyncDecision::Wait((offset_ms - MAX_AHEAD_MS) as u64)
                 } else if offset_ms < MAX_BEHIND_MS {
                     SyncDecision::Drop
                 } else {
                     SyncDecision::Play
+                };
+                
+                // Log every decision for debugging
+                logger.debug(&format!(
+                    "SYNC DECISION: offset={:.1}ms -> {:?}{}",
+                    offset_ms, decision,
+                    if self.debug_only { " (DEBUG_ONLY - returning Play)" } else { "" }
+                ));
+                
+                // In debug mode, always return Play to not affect playback
+                if self.debug_only {
+                    return SyncDecision::Play;
                 }
+                
+                decision
             }
-            None => SyncDecision::Play, // No sync data, just play
+            None => {
+                logger.debug("No sync offset available, playing");
+                SyncDecision::Play // No sync data, just play
+            }
         }
     }
 

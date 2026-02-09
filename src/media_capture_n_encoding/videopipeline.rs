@@ -52,9 +52,14 @@ pub struct BidirectionalMediaPipeline {
     srtp_send_audio: Option<SrtpContext>,
     srtp_recv_audio: Option<SrtpContext>,
 
-    // Contextos Control
+    // Contextos Control (Video)
     srtcp_send: Option<SrtcpContext>,
     srtcp_recv: Option<SrtcpContext>,
+    
+    // Contextos Control (Audio)
+    srtcp_send_audio: Option<SrtcpContext>,
+    srtcp_recv_audio: Option<SrtcpContext>,
+    
     stats_sender: Option<Sender<RtcpStats>>,
 
     // SSRCs Audio
@@ -84,6 +89,8 @@ impl BidirectionalMediaPipeline {
             srtp_recv_audio: None,
             srtcp_send: None,
             srtcp_recv: None,
+            srtcp_send_audio: None,
+            srtcp_recv_audio: None,
             stats_sender,
         }
     }
@@ -113,11 +120,15 @@ impl BidirectionalMediaPipeline {
         self.srtp_send_audio = Some(SrtpContext::new(send_key, send_salt, self.local_audio_ssrc));
         self.srtp_recv_audio = Some(SrtpContext::new(recv_key, recv_salt, self.remote_audio_ssrc));
 
-        // Inicializar Contextos de CONTROL
+        // Inicializar Contextos de CONTROL (Video)
         self.srtcp_send = Some(SrtcpContext::new(send_key, send_salt, self.local_ssrc));
         self.srtcp_recv = Some(SrtcpContext::new(recv_key, recv_salt, self.remote_ssrc));
 
-        logger.info("SRTP/SRTCP inicializado con exito");
+        // Inicializar Contextos de CONTROL (Audio)
+        self.srtcp_send_audio = Some(SrtcpContext::new(send_key, send_salt, self.local_audio_ssrc));
+        self.srtcp_recv_audio = Some(SrtcpContext::new(recv_key, recv_salt, self.remote_audio_ssrc));
+
+        logger.info("SRTP/SRTCP inicializado con exito (video y audio)");
         Ok(())
     }
 
@@ -173,6 +184,8 @@ impl BidirectionalMediaPipeline {
             || self.srtp_recv_audio.is_none()
             || self.srtcp_send.is_none()
             || self.srtcp_recv.is_none()
+            || self.srtcp_send_audio.is_none()
+            || self.srtcp_recv_audio.is_none()
         {
             return Err(MediaError::CryptoError(
                 "SRTP no inicializado. Llamar a initialize_srtp() primero".to_string(),
@@ -228,12 +241,21 @@ impl BidirectionalMediaPipeline {
         let srtp_recv_audio = self.srtp_recv_audio.take().unwrap();
         let srtcp_send = self.srtcp_send.take().unwrap();
         let srtcp_recv = self.srtcp_recv.take().unwrap();
+        let srtcp_send_audio = self.srtcp_send_audio.take().unwrap();
+        let srtcp_recv_audio = self.srtcp_recv_audio.take().unwrap();
 
-        // tracker de stats compartido
+        // tracker de stats compartido (Video)
         let stats_tracker = Arc::new(Mutex::new(RtcpStatsTracker::new(
             self.local_ssrc,
             self.remote_ssrc,
             self.stats_sender.clone(),
+        )));
+
+        // tracker de stats compartido (Audio)
+        let audio_stats_tracker = Arc::new(Mutex::new(RtcpStatsTracker::new(
+            self.local_audio_ssrc,
+            self.remote_audio_ssrc,
+            None, // Audio stats no se envían por el canal de stats por ahora
         )));
 
         // channels - SEND PATH: capture -> encode -> send
@@ -291,6 +313,7 @@ impl BidirectionalMediaPipeline {
             rtp_audio_rx,
             audio_net_tx,
             srtp_recv_audio,
+            Arc::clone(&audio_stats_tracker),
             Arc::clone(&shutdown_lock),
         )?;
 
@@ -319,9 +342,14 @@ impl BidirectionalMediaPipeline {
             remote_rtcp_addr,
             local_ssrc,
             remote_ssrc,
+            local_audio_ssrc,
+            self.remote_audio_ssrc,
             srtcp_send,
             srtcp_recv,
+            srtcp_send_audio,
+            srtcp_recv_audio,
             Arc::clone(&stats_tracker),
+            Arc::clone(&audio_stats_tracker),
             rtcp_msg_rx,
             pli_tx,
             shutdown_lock,
@@ -334,6 +362,7 @@ impl BidirectionalMediaPipeline {
             remote_rtp_addr,
             srtp_send_audio,
             local_audio_ssrc,
+            Arc::clone(&audio_stats_tracker),
         );
 
         Self::spawn_audio_decoding_thread(audio_net_rx, audio_manager);
@@ -442,6 +471,7 @@ impl BidirectionalMediaPipeline {
         socket_rx: Receiver<BorrowedBuffer>,
         audio_decoder_tx: Sender<Vec<u8>>,
         srtp_recv: SrtpContext,
+        audio_stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<thread::JoinHandle<()>, MediaError> {
         let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
@@ -453,6 +483,7 @@ impl BidirectionalMediaPipeline {
                         socket_rx,
                         audio_decoder_tx,
                         srtp_recv,
+                        audio_stats_tracker,
                         shutdown_lock,
                     )
                 });
@@ -511,9 +542,14 @@ impl BidirectionalMediaPipeline {
         remote_addr: SocketAddr,
         local_ssrc: u32,
         remote_ssrc: u32,
+        local_audio_ssrc: u32,
+        remote_audio_ssrc: u32,
         srtcp_send: SrtcpContext,
         srtcp_recv: SrtcpContext,
+        srtcp_send_audio: SrtcpContext,
+        srtcp_recv_audio: SrtcpContext,
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
+        audio_stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
         rtcp_msg_rx: Receiver<RtcpMessage>,
         pli_tx: Sender<()>,
         shutdown_lock: Arc<RwLock<bool>>,
@@ -529,9 +565,14 @@ impl BidirectionalMediaPipeline {
                         remote_addr,
                         local_ssrc,
                         remote_ssrc,
+                        local_audio_ssrc,
+                        remote_audio_ssrc,
                         srtcp_send,
                         srtcp_recv,
+                        srtcp_send_audio,
+                        srtcp_recv_audio,
                         stats_tracker,
+                        audio_stats_tracker,
                         rtcp_msg_rx,
                         pli_tx,
                         shutdown_lock,
@@ -549,6 +590,7 @@ impl BidirectionalMediaPipeline {
         remote_addr: SocketAddr,
         mut srtp_context: SrtpContext,
         ssrc: u32,
+        audio_stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
     ) {
         let mut packetizer = OpusRtpPacketizer::new(111, ssrc);
 
@@ -557,13 +599,24 @@ impl BidirectionalMediaPipeline {
             .spawn(move || {
                 let logger = Logger::new("AUDIO-SENDER", "media_call.log");
                 logger.info("Hilo de envío de audio iniciado");
+                let mut timestamp: u32 = 0;
+                let timestamp_increment: u32 = 960; // 48kHz / 50 packets per second = 960 samples
+                
                 while let Ok(opus_frame) = opus_rx.recv() {
                     let rtp_packet = packetizer.packetize(&opus_frame);
+                    let packet_size = rtp_packet.len();
 
                     // Encriptar
                     if let Ok(protected) = srtp_context.protect(&rtp_packet) {
                         socket.send(protected).ok();
+                        
+                        // Trackear paquete enviado para RTCP SR
+                        if let Ok(mut tracker) = audio_stats_tracker.lock() {
+                            tracker.record_sent_packet(timestamp, packet_size);
+                        }
                     }
+                    
+                    timestamp = timestamp.wrapping_add(timestamp_increment);
                 }
             })
             .ok();
@@ -869,6 +922,7 @@ impl BidirectionalMediaPipeline {
         socket_rx: Receiver<BorrowedBuffer>,
         audio_decoder_tx: Sender<Vec<u8>>,
         mut srtp_recv: SrtpContext,
+        audio_stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
         let logger = Logger::new("AUDIO-RECV", "media_call.log");
@@ -889,6 +943,9 @@ impl BidirectionalMediaPipeline {
                         Ok(p) => p,
                         Err(_) => continue,
                     };
+
+                    // Trackear paquete recibido para RTCP RR (audio)
+                    Self::track_received_packet(&rtp_packet, &audio_stats_tracker);
 
                     if rtp_packet.len() > 12 {
                         let payload = rtp_packet[12..].to_vec();
@@ -1023,15 +1080,20 @@ impl BidirectionalMediaPipeline {
         remote_rtcp_addr: SocketAddr,
         local_ssrc: u32,
         remote_ssrc: u32,
+        local_audio_ssrc: u32,
+        remote_audio_ssrc: u32,
         mut srtcp_send: SrtcpContext,
         mut srtcp_recv: SrtcpContext,
+        mut srtcp_send_audio: SrtcpContext,
+        mut srtcp_recv_audio: SrtcpContext,
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
+        audio_stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
         rtcp_msg_rx: Receiver<RtcpMessage>,
         pli_tx: Sender<()>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
         let logger = Logger::new("BIDIR-RTCP", "media_call.log");
-        logger.info("handler RTCP iniciado para SR/RR bidireccional");
+        logger.info("handler RTCP iniciado para SR/RR bidireccional (video y audio)");
 
         let sr_interval_secs = load_usize_or_default("rtcp", "sr_interval_secs", 5) as u64;
         let stats_report_interval_secs =
@@ -1049,15 +1111,16 @@ impl BidirectionalMediaPipeline {
 
         loop {
             if Self::check_shutdown(&shutdown_lock) {
-                logger.info("shutdown, enviando BYE");
+                logger.info("shutdown, enviando BYE (video y audio)");
                 Self::send_bye(&socket_tx, remote_rtcp_addr, local_ssrc, &mut srtcp_send);
+                Self::send_bye(&socket_tx, remote_rtcp_addr, local_audio_ssrc, &mut srtcp_send_audio);
                 break Ok(());
             }
 
             // procesar mensajes internos
             Self::process_rtcp_messages(&rtcp_msg_rx, &mut pending_pli, &mut current_timestamp);
 
-            // enviar PLI si fue solicitado
+            // enviar PLI si fue solicitado (solo video)
             if pending_pli {
                 Self::send_pli(
                     &socket_tx,
@@ -1069,8 +1132,9 @@ impl BidirectionalMediaPipeline {
                 pending_pli = false;
             }
 
-            // enviar SR periodico con bloque RR
+            // enviar SR periodico con bloque RR (Video)
             if last_sr_time.elapsed() >= sr_interval {
+                // Video SR
                 Self::send_sr(
                     &socket_tx,
                     remote_rtcp_addr,
@@ -1078,12 +1142,22 @@ impl BidirectionalMediaPipeline {
                     &stats_tracker,
                     &mut srtcp_send,
                 );
+                
+                // Audio SR (inmediatamente después del video SR)
+                Self::send_audio_sr(
+                    &socket_tx,
+                    remote_rtcp_addr,
+                    &audio_stats_tracker,
+                    &mut srtcp_send_audio,
+                );
+                
                 last_sr_time = Instant::now();
             }
 
             // snapshot de estadisticas periodico para monitoreo
             if last_stats_report.elapsed() >= stats_report_interval {
                 Self::log_stats_report(&stats_tracker);
+                Self::log_audio_stats_report(&audio_stats_tracker);
                 last_stats_report = Instant::now();
             }
 
@@ -1180,7 +1254,45 @@ impl BidirectionalMediaPipeline {
         if let Ok(tracker) = stats_tracker.lock() {
             let stats = tracker.snapshot_and_report();
             let logger = Logger::new("BIDIR-RTCP", "media_call.log");
-            logger.info(&format!("reporte de estadisticas:\n{}", stats));
+            logger.info(&format!("reporte de estadisticas VIDEO:\n{}", stats));
+        }
+    }
+
+    /// loguear reporte de estadisticas de audio
+    fn log_audio_stats_report(audio_stats_tracker: &Arc<Mutex<RtcpStatsTracker>>) {
+        if let Ok(tracker) = audio_stats_tracker.lock() {
+            let stats = tracker.snapshot_and_report();
+            let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+            logger.info(&format!("reporte de estadisticas AUDIO:\n{}", stats));
+        }
+    }
+
+    /// enviar SR (Sender Report) de audio
+    fn send_audio_sr(
+        socket_tx: &Sender<Vec<u8>>,
+        remote_addr: SocketAddr,
+        audio_stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
+        srtcp_send_audio: &mut SrtcpContext,
+    ) {
+        if let Ok(mut tracker) = audio_stats_tracker.lock() {
+            // Obtener el timestamp actual del tracker de audio
+            let current_audio_timestamp = tracker.sender_stats.last_rtp_timestamp;
+            let sr = tracker.generate_sr(current_audio_timestamp);
+
+            if let Ok(srtcp_bytes) = srtcp_send_audio.protect(&sr.a_bytes()) {
+                let _ = socket_tx.send(srtcp_bytes);
+                if let Some(ref si) = sr.sender_info {
+                    let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+                    logger.info(&format!(
+                        "AUDIO SR enviado: {} paquetes enviados, {} octetos | RR: recibidos={}, perdidos={}, jitter={}",
+                        si.packet_count,
+                        si.octet_count,
+                        tracker.receiver_stats.packets_received,
+                        tracker.receiver_stats.cumulative_lost(),
+                        tracker.receiver_stats.jitter as u32
+                    ));
+                }
+            }
         }
     }
 

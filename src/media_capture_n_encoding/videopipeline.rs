@@ -1200,6 +1200,7 @@ impl BidirectionalMediaPipeline {
             if Self::receive_and_handle_rtcp(
                 &socket_rx,
                 &mut srtcp_recv,
+                &mut srtcp_recv_audio,
                 &stats_tracker,
                 &audio_stats_tracker,
                 &avsync,
@@ -1251,12 +1252,11 @@ impl BidirectionalMediaPipeline {
     fn send_sr(
         socket_tx: &Sender<Vec<u8>>,
         _remote_addr: SocketAddr,
-        _current_timestamp: u32, // deprecated, use tracker's last_rtp_timestamp
+        _current_timestamp: u32,
         stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
         srtcp_send: &mut SrtcpContext,
     ) {
         if let Ok(mut tracker) = stats_tracker.lock() {
-            // Use the last RTP timestamp recorded by the tracker
             let sr = tracker.generate_sr_auto();
 
             if let Ok(srtcp_bytes) = srtcp_send.protect(&sr.a_bytes()) {
@@ -1340,6 +1340,7 @@ impl BidirectionalMediaPipeline {
     fn receive_and_handle_rtcp(
         socket_rx: &Receiver<BorrowedBuffer>,
         srtcp_recv: &mut SrtcpContext,
+        srtcp_recv_audio: &mut SrtcpContext,
         stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
         audio_stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
         avsync: &SharedAVSync,
@@ -1348,13 +1349,20 @@ impl BidirectionalMediaPipeline {
         pli_tx: &Sender<()>,
         local_ssrc: u32,
         shutdown_lock: &Arc<RwLock<bool>>,
-        buf: &mut [u8],
+        _buf: &mut [u8],
     ) -> bool {
         match socket_rx.try_recv() {
             Ok(buf) => {
+                // Try to decrypt with video context first, then audio context
                 let rtcp_bytes = match srtcp_recv.unprotect(buf.get_data()) {
                     Ok(b) => b,
-                    Err(_) => return false,
+                    Err(_) => {
+                        // Video decrypt failed, try audio context
+                        match srtcp_recv_audio.unprotect(buf.get_data()) {
+                            Ok(b) => b,
+                            Err(_) => return false, // Both failed
+                        }
+                    }
                 };
 
                 match Rtcp::desde_bytes(&rtcp_bytes) {

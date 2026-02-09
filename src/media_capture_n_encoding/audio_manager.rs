@@ -188,9 +188,11 @@ impl AudioManager {
                         buffer.push_back(s as f32 / 32768.0);
                     }
                     
-                    // Limitar tamaño del buffer para no acumular latencia infinita
-                    if buffer.len() > SAMPLE_RATE as usize { 
-                         buffer.drain(0..FRAME_SIZE); // Tirar un poco si se llena mucho
+                    // Limitar tamaño del buffer para no acumular latencia
+                    // Max ~150ms buffer (7200 samples at 48kHz) to match video latency
+                    const MAX_AUDIO_BUFFER: usize = 7200;
+                    while buffer.len() > MAX_AUDIO_BUFFER {
+                        buffer.pop_front(); // Drop oldest samples
                     }
                 },
                 Err(e) => eprintln!("Error decoding Opus: {}", e),

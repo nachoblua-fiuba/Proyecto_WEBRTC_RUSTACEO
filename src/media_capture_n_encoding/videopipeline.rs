@@ -259,8 +259,8 @@ impl BidirectionalMediaPipeline {
         )));
 
         // channels - SEND PATH: capture -> encode -> send
-        let buffer = Arc::new(RwLock::new(None::<FrameRgb8>));
-        let (encoded_tx, encoded_rx) = mpsc::sync_channel(0);
+        let buffer = Arc::new(RwLock::new(None::<(FrameRgb8, u32)>));
+        let (encoded_tx, encoded_rx) = mpsc::sync_channel::<(EncodedFrame, u32)>(0);
         let (ready_tx, ready_rx) = mpsc::sync_channel(0);
 
         // channels - RECEIVE PATH: network -> assemble -> decode -> jitter buffer -> display
@@ -380,7 +380,7 @@ impl BidirectionalMediaPipeline {
     }
 
     fn spawn_capture_thread(
-        buffer: Arc<RwLock<Option<FrameRgb8>>>,
+        buffer: Arc<RwLock<Option<(FrameRgb8, u32)>>>,
         feed_local: Option<SyncSender<FrameRgb8>>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<thread::JoinHandle<()>, MediaError> {
@@ -396,8 +396,8 @@ impl BidirectionalMediaPipeline {
     }
 
     fn spawn_encoding_thread(
-        buffer: Arc<RwLock<Option<FrameRgb8>>>,
-        encoded_tx: SyncSender<EncodedFrame>,
+        buffer: Arc<RwLock<Option<(FrameRgb8, u32)>>>,
+        encoded_tx: SyncSender<(EncodedFrame, u32)>,
         ready_rx: Receiver<()>,
         pli_rx: Receiver<()>,
         shutdown_lock: Arc<RwLock<bool>>,
@@ -414,7 +414,7 @@ impl BidirectionalMediaPipeline {
     }
 
     fn spawn_sending_thread(
-        encoded_rx: Receiver<EncodedFrame>,
+        encoded_rx: Receiver<(EncodedFrame, u32)>,
         ready_tx: SyncSender<()>,
         socket_tx: Sender<Vec<u8>>,
         srtp_send: SrtpContext,
@@ -639,7 +639,7 @@ impl BidirectionalMediaPipeline {
     }
 
     fn capture_loop(
-        buffer: Arc<RwLock<Option<FrameRgb8>>>,
+        buffer: Arc<RwLock<Option<(FrameRgb8, u32)>>>,
         feed_local: Option<SyncSender<FrameRgb8>>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
@@ -667,6 +667,10 @@ impl BidirectionalMediaPipeline {
             .map_err(|e| MediaError::CaptureError(format!("Error creando dummy frame: {:?}", e)))?;
 
         let mut next_frame_time = Instant::now();
+        
+        // Stream start time for RTP timestamp calculation (90kHz clock)
+        let stream_start = Instant::now();
+        logger.info("Usando timestamps RTP basados en reloj 90kHz");
 
         loop {
             if Self::check_shutdown(&shutdown_lock) {
@@ -687,12 +691,17 @@ impl BidirectionalMediaPipeline {
                 dummy_frame.clone()
             };
 
+            // Calculate RTP timestamp based on elapsed time since stream start
+            // RTP video uses 90kHz clock rate
+            let elapsed_micros = stream_start.elapsed().as_micros() as u64;
+            let rtp_timestamp = ((elapsed_micros * 90) / 1000) as u32;
+
             if let Some(ref sender) = feed_local {
                 let _ = sender.try_send(frame_to_send.clone());
             }
 
             if let Ok(mut writer) = buffer.write() {
-                *writer = Some(frame_to_send);
+                *writer = Some((frame_to_send, rtp_timestamp));
             }
 
             // Timing preciso sin busy-wait
@@ -708,8 +717,8 @@ impl BidirectionalMediaPipeline {
     }
 
     fn encoding_loop(
-        buffer: Arc<RwLock<Option<FrameRgb8>>>,
-        sender: SyncSender<EncodedFrame>,
+        buffer: Arc<RwLock<Option<(FrameRgb8, u32)>>>,
+        sender: SyncSender<(EncodedFrame, u32)>,
         receiver: Receiver<()>,
         pli_receiver: Receiver<()>,
         shutdown_lock: Arc<RwLock<bool>>,
@@ -730,15 +739,18 @@ impl BidirectionalMediaPipeline {
                 encoder.force_intra_frame();
             }
 
-            let encoded = {
+            let (encoded, rtp_timestamp) = {
                 let reader = buffer.read().map_err(|_| {
                     MediaError::CaptureError("no se pudo adquirir el frame".to_string())
                 })?;
 
                 match reader.as_ref() {
-                    Some(frame) => encoder
-                        .encode(frame)
-                        .map_err(|_| MediaError::EncodingError("fallo al encodear".to_string()))?,
+                    Some((frame, timestamp)) => {
+                        let encoded = encoder
+                            .encode(frame)
+                            .map_err(|_| MediaError::EncodingError("fallo al encodear".to_string()))?;
+                        (encoded, *timestamp)
+                    }
                     None => {
                         drop(reader);
                         continue;
@@ -746,7 +758,7 @@ impl BidirectionalMediaPipeline {
                 }
             };
 
-            if sender.send(encoded).is_err() {
+            if sender.send((encoded, rtp_timestamp)).is_err() {
                 logger.info("canal de envio cerrado, terminando");
                 break Ok(());
             }
@@ -759,7 +771,7 @@ impl BidirectionalMediaPipeline {
     }
 
     fn srtp_sending_loop(
-        receiver: Receiver<EncodedFrame>,
+        receiver: Receiver<(EncodedFrame, u32)>,
         sender: SyncSender<()>,
         socket_tx: Sender<Vec<u8>>,
         mut srtp_send: SrtpContext,
@@ -769,20 +781,20 @@ impl BidirectionalMediaPipeline {
     ) -> Result<(), MediaError> {
         let mtu = load_usize_or_default("rtp", "mtu", 1400);
         let payload_type = load_u8_or_default("rtp", "payload_type", 96);
-        let timestamp_increment = load_u32_or_default("rtp", "timestamp_increment", 3000);
 
         let mut packetizer = H264RtpPacketizer::new(mtu, payload_type, local_ssrc);
-        let mut timestamp: u32 = 0;
 
         let logger = Logger::new("BIDIR-SENDING", "media_call.log");
+        logger.info("Usando timestamps RTP del momento de captura (90kHz)");
+        
         loop {
             if Self::check_shutdown(&shutdown_lock) {
                 logger.info("Shutdown");
                 break Ok(());
             }
 
-            let encoded_frame = match receiver.recv() {
-                Ok(frame) => frame,
+            let (encoded_frame, rtp_timestamp) = match receiver.recv() {
+                Ok(data) => data,
                 Err(_) => {
                     logger.info("canal de frames cerrado, terminando");
                     break Ok(());
@@ -791,14 +803,12 @@ impl BidirectionalMediaPipeline {
 
             Self::send_rtp_packets(
                 &encoded_frame,
-                timestamp,
+                rtp_timestamp,
                 &mut packetizer,
                 &mut srtp_send,
                 &socket_tx,
                 &stats_tracker,
             );
-
-            timestamp = timestamp.wrapping_add(timestamp_increment);
 
             sender.send(()).ok();
         }

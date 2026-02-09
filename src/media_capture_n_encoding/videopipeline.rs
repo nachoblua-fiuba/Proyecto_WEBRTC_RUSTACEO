@@ -668,7 +668,6 @@ impl BidirectionalMediaPipeline {
 
         let mut next_frame_time = Instant::now();
         
-        // Stream start time for RTP timestamp calculation (90kHz clock)
         let stream_start = Instant::now();
         logger.info("Usando timestamps RTP basados en reloj 90kHz");
 
@@ -691,8 +690,6 @@ impl BidirectionalMediaPipeline {
                 dummy_frame.clone()
             };
 
-            // Calculate RTP timestamp based on elapsed time since stream start
-            // RTP video uses 90kHz clock rate
             let elapsed_micros = stream_start.elapsed().as_micros() as u64;
             let rtp_timestamp = ((elapsed_micros * 90) / 1000) as u32;
 

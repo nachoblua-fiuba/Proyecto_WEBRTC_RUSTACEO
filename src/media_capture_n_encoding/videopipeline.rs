@@ -1250,20 +1250,22 @@ impl BidirectionalMediaPipeline {
     /// enviar SR (Sender Report) con bloque RR
     fn send_sr(
         socket_tx: &Sender<Vec<u8>>,
-        remote_addr: SocketAddr,
-        current_timestamp: u32,
+        _remote_addr: SocketAddr,
+        _current_timestamp: u32, // deprecated, use tracker's last_rtp_timestamp
         stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
         srtcp_send: &mut SrtcpContext,
     ) {
         if let Ok(mut tracker) = stats_tracker.lock() {
-            let sr = tracker.generate_sr(current_timestamp);
+            // Use the last RTP timestamp recorded by the tracker
+            let sr = tracker.generate_sr_auto();
 
             if let Ok(srtcp_bytes) = srtcp_send.protect(&sr.a_bytes()) {
                 let _ = socket_tx.send(srtcp_bytes);
                 if let Some(ref si) = sr.sender_info {
                     let logger = Logger::new("BIDIR-RTCP", "media_call.log");
                     logger.info(&format!(
-                        "SR enviado: {} paquetes enviados, {} octetos | RR: recibidos={}, perdidos={}, jitter={}",
+                        "SR enviado: rtp_ts={}, {} paquetes enviados, {} octetos | RR: recibidos={}, perdidos={}, jitter={}",
+                        si.rtp_timestamp,
                         si.packet_count,
                         si.octet_count,
                         tracker.receiver_stats.packets_received,
@@ -1309,21 +1311,20 @@ impl BidirectionalMediaPipeline {
     /// enviar SR (Sender Report) de audio
     fn send_audio_sr(
         socket_tx: &Sender<Vec<u8>>,
-        remote_addr: SocketAddr,
+        _remote_addr: SocketAddr,
         audio_stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
         srtcp_send_audio: &mut SrtcpContext,
     ) {
         if let Ok(mut tracker) = audio_stats_tracker.lock() {
-            // Obtener el timestamp actual del tracker de audio
-            let current_audio_timestamp = tracker.sender_stats.last_rtp_timestamp;
-            let sr = tracker.generate_sr(current_audio_timestamp);
+            let sr = tracker.generate_sr_auto();
 
             if let Ok(srtcp_bytes) = srtcp_send_audio.protect(&sr.a_bytes()) {
                 let _ = socket_tx.send(srtcp_bytes);
                 if let Some(ref si) = sr.sender_info {
                     let logger = Logger::new("BIDIR-RTCP", "media_call.log");
                     logger.info(&format!(
-                        "AUDIO SR enviado: {} paquetes enviados, {} octetos | RR: recibidos={}, perdidos={}, jitter={}",
+                        "AUDIO SR enviado: rtp_ts={}, {} paquetes enviados, {} octetos | RR: recibidos={}, perdidos={}, jitter={}",
+                        si.rtp_timestamp,
                         si.packet_count,
                         si.octet_count,
                         tracker.receiver_stats.packets_received,

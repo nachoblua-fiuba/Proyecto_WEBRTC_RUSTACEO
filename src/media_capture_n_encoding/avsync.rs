@@ -99,7 +99,7 @@ impl AVSyncManager {
             first_audio_ntp: None,
             last_audio_rtp: None,
             last_audio_rtp_time: None,
-            debug_only: true, // START IN DEBUG MODE - just log, don't affect playback
+            debug_only: false, // SYNC ACTIVE - will make Wait/Drop decisions
         }
     }
     

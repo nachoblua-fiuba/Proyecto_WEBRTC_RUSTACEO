@@ -5,6 +5,7 @@ use crate::config::utils::{load_u32_or_default, load_u8_or_default, load_usize_o
 use crate::ice_stun::IceTransport;
 use crate::logger::logger::Logger;
 use crate::media_capture_n_encoding::audio_manager::AudioManager;
+use crate::media_capture_n_encoding::avsync::{create_shared_avsync, SharedAVSync};
 use crate::media_capture_n_encoding::frameassembly::{FrameAssemblerConfig, RtpFrameAssembler};
 use crate::media_capture_n_encoding::framejitterbuffer::FrameJitterBuffer;
 use crate::media_capture_n_encoding::mediaerror::MediaError;
@@ -265,10 +266,14 @@ impl BidirectionalMediaPipeline {
 
         // channels - RECEIVE PATH: network -> assemble -> decode -> jitter buffer -> display
         let (assembled_tx, assembled_rx) = mpsc::sync_channel(10);
-        let (decoded_tx, decoded_rx) = mpsc::sync_channel(5);
+        // Channel now includes RTP timestamp for A/V sync
+        let (decoded_tx, decoded_rx) = mpsc::sync_channel::<(FrameRgb8, u32)>(5);
 
         let (pli_tx, pli_rx) = mpsc::channel::<()>();
         let (rtcp_msg_tx, rtcp_msg_rx) = mpsc::channel::<RtcpMessage>();
+
+        // Create A/V sync manager
+        let avsync = create_shared_avsync();
 
         let shutdown_lock = Arc::clone(&self.shutdown_lock);
         let local_ssrc = self.local_ssrc;
@@ -334,6 +339,7 @@ impl BidirectionalMediaPipeline {
             Arc::clone(&shutdown_lock),
             target_fps,
             initial_buffer_delay_ms,
+            Arc::clone(&avsync),
         )?;
 
         let rtcp_handle = Self::spawn_rtcp_thread(
@@ -350,6 +356,7 @@ impl BidirectionalMediaPipeline {
             srtcp_recv_audio,
             Arc::clone(&stats_tracker),
             Arc::clone(&audio_stats_tracker),
+            avsync,
             rtcp_msg_rx,
             pli_tx,
             shutdown_lock,
@@ -495,7 +502,7 @@ impl BidirectionalMediaPipeline {
 
     fn spawn_decoding_thread(
         assembled_rx: Receiver<(EncodedFrame, u32)>,
-        decoded_tx: SyncSender<FrameRgb8>,
+        decoded_tx: SyncSender<(FrameRgb8, u32)>,
         rtcp_msg_tx: Sender<RtcpMessage>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<thread::JoinHandle<()>, MediaError> {
@@ -511,11 +518,12 @@ impl BidirectionalMediaPipeline {
     }
 
     fn spawn_jitter_display_thread(
-        decoded_rx: Receiver<FrameRgb8>,
+        decoded_rx: Receiver<(FrameRgb8, u32)>,
         feed_remote: SyncSender<FrameRgb8>,
         shutdown_lock: Arc<RwLock<bool>>,
         target_fps: u32,
         initial_buffer_delay_ms: u64,
+        avsync: SharedAVSync,
     ) -> Result<thread::JoinHandle<()>, MediaError> {
         let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
         thread::Builder::new()
@@ -528,6 +536,7 @@ impl BidirectionalMediaPipeline {
                         shutdown_lock,
                         target_fps,
                         initial_buffer_delay_ms,
+                        avsync,
                     )
                 });
             })
@@ -550,6 +559,7 @@ impl BidirectionalMediaPipeline {
         srtcp_recv_audio: SrtcpContext,
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
         audio_stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
+        avsync: SharedAVSync,
         rtcp_msg_rx: Receiver<RtcpMessage>,
         pli_tx: Sender<()>,
         shutdown_lock: Arc<RwLock<bool>>,
@@ -573,6 +583,7 @@ impl BidirectionalMediaPipeline {
                         srtcp_recv_audio,
                         stats_tracker,
                         audio_stats_tracker,
+                        avsync,
                         rtcp_msg_rx,
                         pli_tx,
                         shutdown_lock,
@@ -989,7 +1000,7 @@ impl BidirectionalMediaPipeline {
     /// loop de decodificacion - recibe frames codificados ensamblados y decodifica lo mas rapido posible
     fn decoding_loop(
         receiver: Receiver<(EncodedFrame, u32)>,
-        sender: SyncSender<FrameRgb8>,
+        sender: SyncSender<(FrameRgb8, u32)>,
         rtcp_msg_tx: Sender<RtcpMessage>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
@@ -1007,7 +1018,7 @@ impl BidirectionalMediaPipeline {
                 break Ok(());
             }
 
-            let (encoded_frame, _timestamp) = match receiver.recv() {
+            let (encoded_frame, rtp_timestamp) = match receiver.recv() {
                 Ok(data) => data,
                 Err(_) => {
                     logger.info("canal assembler->decoder cerrado, terminando");
@@ -1018,7 +1029,8 @@ impl BidirectionalMediaPipeline {
             match decoder.decode(&encoded_frame) {
                 Ok(Some(frame)) => {
                     error_count = 0;
-                    if sender.try_send(frame).is_err() {
+                    // Pass frame with RTP timestamp for A/V sync
+                    if sender.try_send((frame, rtp_timestamp)).is_err() {
                         logger.info("canal a jitter buffer lleno, descartando frame");
                     }
                 }
@@ -1038,14 +1050,18 @@ impl BidirectionalMediaPipeline {
     }
 
     fn jitter_display_loop(
-        decoded_rx: Receiver<FrameRgb8>,
+        decoded_rx: Receiver<(FrameRgb8, u32)>,
         display_tx: SyncSender<FrameRgb8>,
         shutdown_lock: Arc<RwLock<bool>>,
         target_fps: u32,
         initial_buffer_delay_ms: u64,
+        avsync: SharedAVSync,
     ) -> Result<(), MediaError> {
         let frame_interval = Duration::from_secs_f64(1.0 / target_fps as f64);
-        let mut buffer = FrameJitterBuffer::new(Duration::from_millis(initial_buffer_delay_ms));
+        let mut buffer = FrameJitterBuffer::with_avsync(
+            Duration::from_millis(initial_buffer_delay_ms),
+            avsync,
+        );
 
         let logger = Logger::new("BIDIR-JITTER-DISPLAY", "media_call.log");
         let mut next_display_time = Instant::now();
@@ -1057,8 +1073,8 @@ impl BidirectionalMediaPipeline {
             }
 
             // vaciar todos los frames decodificados disponibles al jitter buffer
-            while let Ok(frame) = decoded_rx.try_recv() {
-                buffer.push(frame);
+            while let Ok((frame, rtp_timestamp)) = decoded_rx.try_recv() {
+                buffer.push_with_timestamp(frame, rtp_timestamp);
             }
 
             // esperar hasta el proximo tiempo de display
@@ -1067,8 +1083,16 @@ impl BidirectionalMediaPipeline {
                 sleep(next_display_time - now);
             }
 
-            // intentar obtener un frame del jitter buffer
-            if let Some(frame) = buffer.pop() {
+            // intentar obtener un frame del jitter buffer (with sync)
+            let (frame_opt, wait_ms) = buffer.pop_with_sync();
+            
+            // If sync says wait, sleep a bit and try again
+            if let Some(ms) = wait_ms {
+                sleep(Duration::from_millis(ms.min(frame_interval.as_millis() as u64)));
+                continue;
+            }
+            
+            if let Some(frame) = frame_opt {
                 // enviar a display
                 if display_tx.send(frame).is_err() {
                     logger.info("canal de display cerrado, terminando");
@@ -1095,12 +1119,13 @@ impl BidirectionalMediaPipeline {
         mut srtcp_recv_audio: SrtcpContext,
         stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
         audio_stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
+        avsync: SharedAVSync,
         rtcp_msg_rx: Receiver<RtcpMessage>,
         pli_tx: Sender<()>,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
         let logger = Logger::new("BIDIR-RTCP", "media_call.log");
-        logger.info("handler RTCP iniciado para SR/RR bidireccional (video y audio)");
+        logger.info("handler RTCP iniciado para SR/RR bidireccional (video y audio) con A/V sync");
 
         let sr_interval_secs = load_usize_or_default("rtcp", "sr_interval_secs", 5) as u64;
         let stats_report_interval_secs =
@@ -1173,6 +1198,10 @@ impl BidirectionalMediaPipeline {
                 &socket_rx,
                 &mut srtcp_recv,
                 &stats_tracker,
+                &audio_stats_tracker,
+                &avsync,
+                remote_ssrc,
+                remote_audio_ssrc,
                 &pli_tx,
                 local_ssrc,
                 &shutdown_lock,
@@ -1308,6 +1337,10 @@ impl BidirectionalMediaPipeline {
         socket_rx: &Receiver<BorrowedBuffer>,
         srtcp_recv: &mut SrtcpContext,
         stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
+        audio_stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
+        avsync: &SharedAVSync,
+        remote_video_ssrc: u32,
+        remote_audio_ssrc: u32,
         pli_tx: &Sender<()>,
         local_ssrc: u32,
         shutdown_lock: &Arc<RwLock<bool>>,
@@ -1324,6 +1357,10 @@ impl BidirectionalMediaPipeline {
                     Ok(rtcp) => Self::handle_rtcp_packet(
                         &rtcp,
                         stats_tracker,
+                        audio_stats_tracker,
+                        avsync,
+                        remote_video_ssrc,
+                        remote_audio_ssrc,
                         pli_tx,
                         local_ssrc,
                         shutdown_lock,
@@ -1344,15 +1381,54 @@ impl BidirectionalMediaPipeline {
     fn handle_rtcp_packet(
         rtcp: &Rtcp,
         stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
+        audio_stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
+        avsync: &SharedAVSync,
+        remote_video_ssrc: u32,
+        remote_audio_ssrc: u32,
         pli_tx: &Sender<()>,
         local_ssrc: u32,
         shutdown_lock: &Arc<RwLock<bool>>,
     ) -> bool {
         let logger = Logger::new("BIDIR-RTCP", "media_call.log");
         if rtcp.es_sr() {
-            logger.info("SR recibido");
-            if let Ok(mut tracker) = stats_tracker.lock() {
-                tracker.process_incoming_sr(rtcp);
+            // Extract sender info for A/V sync
+            if let Some(ref sender_info) = rtcp.sender_info {
+                let ssrc = rtcp.ssrc_emisor;
+                
+                // Update A/V sync mapping based on which stream sent this SR
+                if ssrc == remote_video_ssrc {
+                    logger.info(&format!(
+                        "Video SR recibido: NTP={}, RTP={}",
+                        sender_info.ntp_timestamp, sender_info.rtp_timestamp
+                    ));
+                    if let Ok(mut tracker) = stats_tracker.lock() {
+                        tracker.process_incoming_sr(rtcp);
+                    }
+                    // Update video sync mapping
+                    if let Ok(mut sync) = avsync.write() {
+                        sync.update_video_mapping(
+                            sender_info.ntp_timestamp,
+                            sender_info.rtp_timestamp,
+                        );
+                    }
+                } else if ssrc == remote_audio_ssrc {
+                    logger.info(&format!(
+                        "Audio SR recibido: NTP={}, RTP={}",
+                        sender_info.ntp_timestamp, sender_info.rtp_timestamp
+                    ));
+                    if let Ok(mut tracker) = audio_stats_tracker.lock() {
+                        tracker.process_incoming_sr(rtcp);
+                    }
+                    // Update audio sync mapping
+                    if let Ok(mut sync) = avsync.write() {
+                        sync.update_audio_mapping(
+                            sender_info.ntp_timestamp,
+                            sender_info.rtp_timestamp,
+                        );
+                    }
+                } else {
+                    logger.info(&format!("SR recibido de SSRC desconocido: {:08X}", ssrc));
+                }
             }
         } else if rtcp.es_rr() {
             logger.info("RR recibido");

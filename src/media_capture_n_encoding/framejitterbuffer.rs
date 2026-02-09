@@ -1,21 +1,33 @@
 use crate::config::utils::load_usize_or_default;
 use crate::logger::logger::Logger;
+use crate::media_capture_n_encoding::avsync::{SharedAVSync, SyncDecision};
 use crate::media_capture_n_encoding::framergb8::FrameRgb8;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+/// Frame with its RTP timestamp for sync purposes
+pub struct TimestampedFrame {
+    pub frame: FrameRgb8,
+    pub rtp_timestamp: u32,
+}
+
 pub struct FrameJitterBuffer {
-    buffer: VecDeque<FrameRgb8>,
+    buffer: VecDeque<TimestampedFrame>,
     min_frames: usize,
     max_capacity: usize,
     buffering: bool,
     buffering_start: Option<Instant>,
     initial_delay: Duration,
 
+    // A/V sync manager (optional - if None, no sync is performed)
+    avsync: Option<SharedAVSync>,
+
     // stats
     total_pushes: u64,
     total_pops: u64,
     total_drops: u64,
+    total_sync_waits: u64,
+    total_sync_drops: u64,
 }
 
 impl FrameJitterBuffer {
@@ -32,13 +44,26 @@ impl FrameJitterBuffer {
             buffering: true,
             buffering_start: None,
             initial_delay,
+            avsync: None,
             total_pushes: 0,
             total_pops: 0,
             total_drops: 0,
+            total_sync_waits: 0,
+            total_sync_drops: 0,
         }
     }
 
-    pub fn push(&mut self, frame: FrameRgb8) {
+    /// Create a new jitter buffer with A/V sync support
+    pub fn with_avsync(initial_delay: Duration, avsync: SharedAVSync) -> Self {
+        let mut buffer = Self::new(initial_delay);
+        buffer.avsync = Some(avsync);
+        let logger = Logger::new("JITTER-BUFFER", "media_call.log");
+        logger.info("A/V sync enabled");
+        buffer
+    }
+
+    /// Push a frame with its RTP timestamp
+    pub fn push_with_timestamp(&mut self, frame: FrameRgb8, rtp_timestamp: u32) {
         self.total_pushes += 1;
         let logger = Logger::new("JITTER-BUFFER", "media_call.log");
 
@@ -55,18 +80,27 @@ impl FrameJitterBuffer {
         if self.buffer.len() >= self.max_capacity {
             self.buffer.pop_front();
             self.total_drops += 1;
-            logger.info(&format!(
-                "overflow, descartado el mas viejo (descarte #{})",
-                self.total_drops
-            ));
+            if self.total_drops % 10 == 1 {
+                logger.info(&format!(
+                    "overflow, descartado el mas viejo (descarte #{})",
+                    self.total_drops
+                ));
+            }
         }
 
-        self.buffer.push_back(frame);
+        self.buffer.push_back(TimestampedFrame { frame, rtp_timestamp });
     }
 
-    /// obtener el proximo frame si esta listo
-    pub fn pop(&mut self) -> Option<FrameRgb8> {
+    /// Push a frame without timestamp (backwards compatibility)
+    pub fn push(&mut self, frame: FrameRgb8) {
+        self.push_with_timestamp(frame, 0);
+    }
+
+    /// Get the next frame if ready, considering A/V sync
+    /// Returns (frame, should_wait_ms) where should_wait_ms is Some if we should wait
+    pub fn pop_with_sync(&mut self) -> (Option<FrameRgb8>, Option<u64>) {
         let logger = Logger::new("JITTER-BUFFER", "media_call.log");
+        
         // en fase de buffering?
         if self.buffering {
             if let Some(start) = self.buffering_start {
@@ -82,15 +116,69 @@ impl FrameJitterBuffer {
                         elapsed
                     ));
                 } else {
-                    return None;
+                    return (None, None);
                 }
             } else {
-                return None;
+                return (None, None);
+            }
+        }
+
+        // Check if we have a frame
+        if self.buffer.is_empty() {
+            return (None, None);
+        }
+
+        // Check sync decision if avsync is enabled
+        // Use a loop to handle Drop decisions without recursive borrow issues
+        loop {
+            if self.buffer.is_empty() {
+                return (None, None);
+            }
+
+            let sync_decision = if let Some(ref avsync) = self.avsync {
+                if let Ok(sync_manager) = avsync.read() {
+                    let front_ts = self.buffer.front().map(|f| f.rtp_timestamp).unwrap_or(0);
+                    Some(sync_manager.get_sync_decision(front_ts))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            match sync_decision {
+                Some(SyncDecision::Wait(ms)) => {
+                    self.total_sync_waits += 1;
+                    if self.total_sync_waits % 100 == 1 {
+                        logger.info(&format!(
+                            "A/V sync: waiting {}ms for audio (wait #{})",
+                            ms, self.total_sync_waits
+                        ));
+                    }
+                    return (None, Some(ms));
+                }
+                Some(SyncDecision::Drop) => {
+                    // Drop this frame - it's too late
+                    self.buffer.pop_front();
+                    self.total_sync_drops += 1;
+                    if self.total_sync_drops % 10 == 1 {
+                        logger.info(&format!(
+                            "A/V sync: dropped late frame (drop #{})",
+                            self.total_sync_drops
+                        ));
+                    }
+                    // Loop continues to try next frame
+                    continue;
+                }
+                Some(SyncDecision::Play) | None => {
+                    // Good to play (or no avsync configured)
+                    break;
+                }
             }
         }
 
         // obtener frame
-        if let Some(frame) = self.buffer.pop_front() {
+        if let Some(timestamped) = self.buffer.pop_front() {
             self.total_pops += 1;
 
             // underrun?
@@ -100,10 +188,16 @@ impl FrameJitterBuffer {
                 self.buffering_start = None;
             }
 
-            return Some(frame);
+            return (Some(timestamped.frame), None);
         }
 
-        None
+        (None, None)
+    }
+
+    /// obtener el proximo frame si esta listo (backwards compatibility)
+    pub fn pop(&mut self) -> Option<FrameRgb8> {
+        let (frame, _wait) = self.pop_with_sync();
+        frame
     }
 
     /// stats del buffer: (pushes, pops, drops, tamano_actual)
@@ -112,6 +206,18 @@ impl FrameJitterBuffer {
             self.total_pushes,
             self.total_pops,
             self.total_drops,
+            self.buffer.len(),
+        )
+    }
+
+    /// Extended stats including sync info
+    pub fn get_extended_stats(&self) -> (u64, u64, u64, u64, u64, usize) {
+        (
+            self.total_pushes,
+            self.total_pops,
+            self.total_drops,
+            self.total_sync_waits,
+            self.total_sync_drops,
             self.buffer.len(),
         )
     }

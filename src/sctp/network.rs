@@ -142,54 +142,48 @@ pub fn process_commands(
     association: &mut Option<Association>,
     next_stream_id: &mut u16,
     pending_writes: &mut VecDeque<PendingWrite>,
-    buffered_cmd: &mut Option<NetworkCommand>,
-    max_data_commands: usize,
 ) {
     let Some(assoc) = association.as_mut() else {
         return;
     };
 
-    let mut data_commands_processed = 0;
-
-    // Procesar comando buffered primero
-    if let Some(cmd) = buffered_cmd.take() {
-        if let NetworkCommand::WriteStream { stream_id, data } = cmd {
-            if data_commands_processed < max_data_commands {
-                let _ = handle_write_stream_single(assoc, pending_writes, stream_id, data);
-                data_commands_processed += 1;
-            } else {
-                *buffered_cmd = Some(NetworkCommand::WriteStream { stream_id, data });
-                return;
+    let mut control_commands = Vec::new();
+    let mut data_commands = Vec::new();
+    
+    // Separar comandos
+    while let Ok(cmd) = cmd_rx.try_recv() {
+        match cmd {
+            NetworkCommand::OpenStream { .. } 
+            | NetworkCommand::CloseStream { .. } 
+            | NetworkCommand::Shutdown => {
+                control_commands.push(cmd);
+            }
+            NetworkCommand::WriteStream { .. } => {
+                data_commands.push(cmd);
             }
         }
     }
-
-    // Procesar comandos del canal
-    loop {
-        match cmd_rx.try_recv() {
-            Ok(cmd) => {
-                match cmd {
-                    NetworkCommand::OpenStream { response_tx } => {
-                        handle_open_stream(assoc, next_stream_id, response_tx);
-                    }
-                    NetworkCommand::CloseStream { stream_id } => {
-                        let _ = handle_close_stream(assoc, pending_writes, stream_id);
-                    }
-                    NetworkCommand::Shutdown => {
-                        let _ = assoc.shutdown();
-                    }
-                    NetworkCommand::WriteStream { stream_id, data } => {
-                        if data_commands_processed >= max_data_commands {
-                            *buffered_cmd = Some(NetworkCommand::WriteStream { stream_id, data });
-                            return;
-                        }
-                        
-                        let _ = handle_write_stream_single(assoc, pending_writes, stream_id, data);
-                        data_commands_processed += 1;
-                    }
-                }
+    
+    // Procesar control primero
+    for cmd in control_commands {
+        match cmd {
+            NetworkCommand::OpenStream { response_tx } => {
+                handle_open_stream(assoc, next_stream_id, response_tx);
             }
-            Err(_) => break,
+            NetworkCommand::CloseStream { stream_id } => {
+                let _ = handle_close_stream(assoc, pending_writes, stream_id);
+            }
+            NetworkCommand::Shutdown => {
+                let _ = assoc.shutdown();
+            }
+            _ => {}
+        }
+    }
+    
+    let max_data = 10;
+    for cmd in data_commands.into_iter().take(max_data) {
+        if let NetworkCommand::WriteStream { stream_id, data } = cmd {
+            let _ = handle_write_stream_single(assoc, pending_writes, stream_id, data);
         }
     }
 }
@@ -266,7 +260,6 @@ pub fn network_loop(
     initial_stream_id: u16,
     addrs: NetworkAddrs,
 ) {
-    let mut buffered_cmd: Option<NetworkCommand> = None;
     let local_ip = addrs.local_ip;
     let remote_addr = addrs.remote_addr;
     let local_addr = addrs.local_addr;
@@ -288,8 +281,6 @@ pub fn network_loop(
             &mut association, 
             &mut next_stream_id, 
             &mut pending_writes,
-            &mut buffered_cmd,
-            10,
         );
         
         let should_continue = handle_udp_receive(

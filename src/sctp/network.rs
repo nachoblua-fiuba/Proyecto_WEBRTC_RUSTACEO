@@ -52,15 +52,9 @@ pub fn drain_stream(stream: &mut Stream<'_>, evt_tx: &SyncSender<(u16, Vec<u8>)>
 pub fn send_transmit_via_udp(
     association: &mut Option<Association>,
     udp_tx: &Sender<Vec<u8>>,
-    max_transmits: usize,  // <- NUEVO parámetro
 ) {
     if let Some(assoc) = association.as_mut() {
-        let mut count = 0;
         loop {
-            if count >= max_transmits {
-                break;
-            }
-            
             let now = Instant::now();
             match assoc.poll_transmit(now) {
                 Some(transmit) => {
@@ -70,7 +64,6 @@ pub fn send_transmit_via_udp(
                             buffer.extend_from_slice(&chunk);
                         }
                         let _ = udp_tx.send(buffer);
-                        count += 1;
                     }
                 }
                 None => break,
@@ -147,42 +140,30 @@ pub fn process_commands(
         return;
     };
 
-    let mut control_commands = Vec::new();
-    let mut data_commands = Vec::new();
-    
-    // Separar comandos
     while let Ok(cmd) = cmd_rx.try_recv() {
-        match cmd {
-            NetworkCommand::OpenStream { .. } 
-            | NetworkCommand::CloseStream { .. } 
-            | NetworkCommand::Shutdown => {
-                control_commands.push(cmd);
-            }
-            NetworkCommand::WriteStream { .. } => {
-                data_commands.push(cmd);
-            }
-        }
-    }
-    
-    // Procesar control primero
-    for cmd in control_commands {
         match cmd {
             NetworkCommand::OpenStream { response_tx } => {
                 handle_open_stream(assoc, next_stream_id, response_tx);
             }
+
+            NetworkCommand::WriteStream { stream_id, data } => {
+                if let Err(e) = handle_write_stream_single(
+                    assoc,
+                    pending_writes,
+                    stream_id,
+                    data,
+                ) {
+                    eprintln!("WriteStream error: {:?}", e);
+                }
+            }
+
             NetworkCommand::CloseStream { stream_id } => {
                 let _ = handle_close_stream(assoc, pending_writes, stream_id);
             }
+
             NetworkCommand::Shutdown => {
                 let _ = assoc.shutdown();
             }
-            _ => {}
-        }
-    }
-    
-    for cmd in data_commands {  
-        if let NetworkCommand::WriteStream { stream_id, data } = cmd {
-            let _ = handle_write_stream_single(assoc, pending_writes, stream_id, data);
         }
     }
 }
@@ -247,7 +228,7 @@ fn process_association_tasks(
 ) {
     process_timeouts(association, Instant::now());
     write_pending_chunks(association, pending_writes);
-    send_transmit_via_udp(association, udp_tx, 5);  
+    send_transmit_via_udp(association, udp_tx);
 }
 
 pub fn network_loop(
@@ -275,12 +256,7 @@ pub fn network_loop(
     );
 
     loop {
-        process_commands(
-            &cmd_rx, 
-            &mut association, 
-            &mut next_stream_id, 
-            &mut pending_writes,
-        );
+        process_commands(&cmd_rx, &mut association, &mut next_stream_id, &mut pending_writes);
         
         let should_continue = handle_udp_receive(
             &udp_rx,

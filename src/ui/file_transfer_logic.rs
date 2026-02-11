@@ -199,8 +199,8 @@ fn start_connection(
         local_ip: Some(local_addr.ip()),
     };
     
-    let (cmd_tx, cmd_rx) = mpsc::sync_channel::<NetworkCommand>(100);
-    let (evt_tx, evt_rx) = mpsc::sync_channel::<(u16, Vec<u8>)>(100);
+    let (cmd_tx, cmd_rx) = mpsc::sync_channel::<NetworkCommand>(8);
+    let (evt_tx, evt_rx) = mpsc::sync_channel::<(u16, Vec<u8>)>(8);
     let (writer_to_reader_tx, writer_to_reader_rx) = mpsc::channel();
     
     // Spawn network thread

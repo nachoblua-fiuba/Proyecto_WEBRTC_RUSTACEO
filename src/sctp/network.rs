@@ -52,9 +52,15 @@ pub fn drain_stream(stream: &mut Stream<'_>, evt_tx: &SyncSender<(u16, Vec<u8>)>
 pub fn send_transmit_via_udp(
     association: &mut Option<Association>,
     udp_tx: &Sender<Vec<u8>>,
+    max_transmits: usize,  // <- NUEVO parámetro
 ) {
     if let Some(assoc) = association.as_mut() {
+        let mut count = 0;
         loop {
+            if count >= max_transmits {
+                break;
+            }
+            
             let now = Instant::now();
             match assoc.poll_transmit(now) {
                 Some(transmit) => {
@@ -64,6 +70,7 @@ pub fn send_transmit_via_udp(
                             buffer.extend_from_slice(&chunk);
                         }
                         let _ = udp_tx.send(buffer);
+                        count += 1;
                     }
                 }
                 None => break,
@@ -228,7 +235,7 @@ fn process_association_tasks(
 ) {
     process_timeouts(association, Instant::now());
     write_pending_chunks(association, pending_writes);
-    send_transmit_via_udp(association, udp_tx);
+    send_transmit_via_udp(association, udp_tx, 5);  
 }
 
 pub fn network_loop(

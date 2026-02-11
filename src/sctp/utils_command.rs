@@ -94,7 +94,7 @@ pub fn handle_write_stream_single(
             Ok(())
         }
         Ok(n) => {
-            // Escritura parcial, guardar el resto
+            println!("ENTRA");
             pending.push_back(PendingWrite::new_partial(stream_id, data, n));
             Ok(())
         }

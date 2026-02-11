@@ -180,8 +180,7 @@ pub fn process_commands(
         }
     }
     
-    let max_data = 10;
-    for cmd in data_commands.into_iter().take(max_data) {
+    for cmd in data_commands {  
         if let NetworkCommand::WriteStream { stream_id, data } = cmd {
             let _ = handle_write_stream_single(assoc, pending_writes, stream_id, data);
         }

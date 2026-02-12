@@ -100,7 +100,8 @@ impl ConcurrentBufferPool{
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum MessageType {
     SRTP(u32),
-    SRTCP(u32),
+    SRTCP,
+    //SRTCP(u32),
     SCTP,
 }
 
@@ -234,12 +235,13 @@ pub fn demultiplexing_function(data: &[u8]) -> Option<MessageType>{
     
     if second_byte >= 200 && second_byte <= 206 {
         // RTCP packet
-        if data.len() >= 8 {
-            let ssrc = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
-            Some(MessageType::SRTCP(ssrc))
-        } else {
-            Some(MessageType::SRTCP(0))
-        }
+        // if data.len() >= 8 {
+        //     let ssrc = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
+        //     Some(MessageType::SRTCP(ssrc))
+        // } else {
+        //     Some(MessageType::SRTCP(0))
+        // }
+        Some(MessageType::SRTCP)
     } else {
         // RTP packet (payload type is in lower 7 bits, marker in MSB)
         if data.len() >= 12 {

@@ -317,7 +317,8 @@ fn setup_pipelines(
     let map = std::collections::HashMap::from([
         (MessageType::SRTP(ssrc_receiver), rtp_video_tx),         // Video
         (MessageType::SRTP(audio_ssrc_receiver), rtp_audio_tx),   // Audio
-        (MessageType::SRTCP(ssrc_receiver), rtcp_tx),             // Control
+        //(MessageType::SRTCP(ssrc_receiver), rtcp_tx),           // Control
+        (MessageType::SRTCP, rtcp_tx),                            // Control (sin SSRC específico)
         (MessageType::SCTP, sctp_rx_tx),                          // ← Usa el sender directamente
     ]);
 

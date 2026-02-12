@@ -179,7 +179,10 @@ fn start_connection(
         .with_max_receive_buffer_size(2_000_000)
         .with_max_message_size(2_000_000)
         .with_max_num_outbound_streams(100)
-        .with_max_num_inbound_streams(100);
+        .with_max_num_inbound_streams(100)
+        .with_rto_initial_ms(10)  
+        .with_rto_min_ms(5)       
+        .with_rto_max_ms(50);    
     
     // Configurar ServerConfig con el TransportConfig
     let mut server_cfg = ServerConfig::default();

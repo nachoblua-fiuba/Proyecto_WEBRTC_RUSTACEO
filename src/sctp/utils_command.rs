@@ -1,9 +1,39 @@
 use std::sync::mpsc::Sender;
-use sctp_proto::{Association, PayloadProtocolIdentifier};
+use sctp_proto::{Association, PayloadProtocolIdentifier, Stream};
 use std::collections::VecDeque;
 use crate::sctp::network_protocol::PendingWrite;
 use crate::sctp::errors::FileHandlerError;
 use crate::config::utils::load_u8_or_default;
+use std::sync::mpsc::SyncSender;
+
+pub fn drain_stream_bytes(stream: &mut Stream<'_>) -> Vec<u8> {
+    let mut accumulated = Vec::new();
+
+    loop {
+        match stream.read() {
+            Ok(Some(chunks)) => {
+                let len = chunks.len();
+                let mut buffer = vec![0u8; len];
+                let n = chunks.read(&mut buffer).unwrap_or(0);
+                accumulated.extend_from_slice(&buffer[..n]);
+            }
+            Ok(None) => break,
+            Err(_) => break,
+        }
+    }
+
+    accumulated
+}
+
+pub fn send_stream_event(
+    evt_tx: &SyncSender<(u16, Vec<u8>)>,
+    stream_id: u16,
+    data: Vec<u8>,
+) {
+    if !data.is_empty() {
+        let _ = evt_tx.send((stream_id, data));
+    }
+}
 
 pub fn handle_open_stream(
     association: &mut Association,
@@ -37,6 +67,7 @@ pub fn handle_close_stream(
 ) -> Result<(), FileHandlerError<()>> {
     pending_writes.retain(|pw| pw.stream_id() != stream_id);
     if let Ok(mut stream) = association.stream(stream_id) {
+        let _ = drain_stream_bytes(&mut stream);
         let _ = stream.finish();
         let _ = stream.stop();
         println!("[handle_close_stream] Stream {} marcado como finished", stream_id);

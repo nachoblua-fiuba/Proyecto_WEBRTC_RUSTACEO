@@ -7,7 +7,8 @@ use std::{
 };
 use crate::sctp::utils_command::
     {handle_open_stream, handle_write_stream_single, handle_close_stream,
-    create_stream_finished_signal, write_pending_chunks};
+    create_stream_finished_signal, write_pending_chunks, drain_stream_bytes,
+    send_stream_event};
 
 use sctp_proto::{
     Endpoint, Association,
@@ -29,24 +30,9 @@ use crate::sctp::streams::NetworkAddrs;
 
 /// Lee todos los datos disponibles de un stream SCTP y los envía al canal
 pub fn drain_stream(stream: &mut Stream<'_>, evt_tx: &SyncSender<(u16, Vec<u8>)>, stream_id: u16) {
-    let mut accumulated = Vec::new();
     
-    loop {
-        match stream.read() {
-            Ok(Some(chunks)) => {
-                let len = chunks.len();
-                let mut buffer = vec![0u8; len];
-                let n = chunks.read(&mut buffer).unwrap_or(0);
-                accumulated.extend_from_slice(&buffer[..n]);
-            }
-            Ok(None) => break,
-            Err(_) => break,
-        }
-    }
-    
-    if !accumulated.is_empty() {
-        let _ = evt_tx.send((stream_id, accumulated));
-    }
+    let accumulated = drain_stream_bytes(stream);
+    send_stream_event(evt_tx, stream_id, accumulated);
 }
 
 pub fn send_transmit_via_udp(

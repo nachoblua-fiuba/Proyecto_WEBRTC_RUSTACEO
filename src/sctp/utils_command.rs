@@ -38,6 +38,7 @@ pub fn handle_close_stream(
     pending_writes.retain(|pw| pw.stream_id() != stream_id);
     if let Ok(mut stream) = association.stream(stream_id) {
         let _ = stream.finish();
+        let _ = stream.stop();
         println!("[handle_close_stream] Stream {} marcado como finished", stream_id);
     }
     Ok(())

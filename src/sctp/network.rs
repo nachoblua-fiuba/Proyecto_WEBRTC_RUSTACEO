@@ -54,7 +54,6 @@ pub fn send_transmit_via_udp(
     udp_tx: &Sender<Vec<u8>>,
 ) {
     if let Some(assoc) = association.as_mut() {
-        let mut count = 0;
         loop {
             let now = Instant::now();
             match assoc.poll_transmit(now) {
@@ -64,19 +63,14 @@ pub fn send_transmit_via_udp(
                         for chunk in chunks {
                             buffer.extend_from_slice(&chunk);
                         }
-                        eprintln!("📤 Enviando paquete UDP de {} bytes a las {:?}", buffer.len(), now);  // ⬅️ AGREGAR
                         
-                        match udp_tx.send(buffer) {
-                            Ok(_) => count += 1,
-                            Err(e) => eprintln!("❌ Error enviando: {:?}", e),
+                        if udp_tx.send(buffer).is_err() {
+                            break;
                         }
                     }
                 }
                 None => break,
             }
-        }
-        if count > 0 {
-            eprintln!("📊 Total enviados en esta iteración: {}", count);
         }
     }
 }
@@ -156,6 +150,7 @@ pub fn process_commands(
             }
 
             NetworkCommand::WriteStream { stream_id, data } => {
+                println!("Data: {}", data.len());
                 if let Err(e) = handle_write_stream_single(
                     assoc,
                     pending_writes,
@@ -212,7 +207,6 @@ fn handle_udp_receive(
         Ok(borrowed) => {
             let now = Instant::now();
             let bytes = borrowed.get_data().to_vec();
-            eprintln!("📥 Recibido paquete UDP de {} bytes a las {:?}", bytes.len(), now);  // ⬅️ AGREGAR
             drop(borrowed);
             process_single_udp_packet(
                 endpoint,

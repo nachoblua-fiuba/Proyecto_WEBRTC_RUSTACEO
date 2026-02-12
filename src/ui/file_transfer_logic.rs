@@ -176,7 +176,7 @@ fn start_connection(
     let initial_stream_id = if use_even_ids { 0 } else { 1 };
 
     let transport = TransportConfig::default()
-        .with_max_receive_buffer_size(2_000_000)
+        .with_max_receive_buffer_size(2_000)
         .with_max_message_size(2_000_000)
         .with_max_num_outbound_streams(100)
         .with_max_num_inbound_streams(100)

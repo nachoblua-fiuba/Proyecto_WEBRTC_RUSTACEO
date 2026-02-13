@@ -16,6 +16,7 @@ pub enum FileTransferMessage {
     Reject { stream_id: u16 },
     Cancel { stream_id: u16 },
     DeepAck { stream_id: u16 },
+    ChunksReady { stream_id: u16 },
 }
 
 pub fn serialize_metadata(filename: &str, size: u64) -> Vec<u8> {
@@ -133,6 +134,7 @@ pub struct FileMessageTypes {
     pub accept: u8,
     pub reject: u8,
     pub cancel: u8,
+    pub ready: u8,
 }
 
 impl FileMessageTypes {
@@ -143,6 +145,7 @@ impl FileMessageTypes {
             accept:   load_u8_or_default("sctp", "file_message_type_accept",   0x12),
             reject:   load_u8_or_default("sctp", "file_message_type_reject",   0x13),
             cancel:   load_u8_or_default("sctp", "file_message_type_cancel",   0x14),
+            ready:    load_u8_or_default("sctp", "file_message_type_ready",   0x15),
         }
     }
 }

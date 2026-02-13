@@ -5,7 +5,7 @@ use crate::sctp::streams::{OutgoingStream};
 use crate::sctp::network_protocol::NetworkCommand;
 use crate::sctp::FileTransferMessage;
 use crate::sctp::utils_reader::{send_file, cancel_transfer, handle_accept,
-handle_dcep_ack, handle_reject};
+handle_dcep_ack, handle_reject, handle_chunks_ready};
 use crate::sctp::file_transfer_message::UiEvent;
 use std::time::Duration;
 use std::sync::mpsc::RecvTimeoutError;
@@ -64,6 +64,9 @@ pub fn handle_writer_event(
         FileTransferMessage::DeepAck { stream_id } => {
             eprintln!("📨 [READER] Recibido DCEP ACK para stream {}", stream_id);
             handle_dcep_ack(stream_id, network_tx, active_streams, ui_tx);
+        }
+        FileTransferMessage::ChunksReady { stream_id } => {
+            handle_chunks_ready(stream_id, active_streams);
         }
         _ => {}
     }

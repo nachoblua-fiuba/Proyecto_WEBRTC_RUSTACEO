@@ -22,7 +22,7 @@ use sctp_proto::{
 use std::collections::VecDeque;
 use std::time::Duration;
 use std::sync::mpsc::RecvTimeoutError;
-use crate::config::utils::{load_int_or_default};
+use crate::config::utils::{load_int_or_default, load_u8_or_default};
 use std::net::IpAddr;
 use crate::media_capture_n_encoding::utils::BorrowedBuffer;
 type UdpChannels = (Receiver<BorrowedBuffer>, Sender<Vec<u8>>);
@@ -49,7 +49,6 @@ pub fn send_transmit_via_udp(
                         for chunk in chunks {
                             buffer.extend_from_slice(&chunk);
                         }
-                        
                         if udp_tx.send(buffer).is_err() {
                             break;
                         }
@@ -94,6 +93,11 @@ fn process_single_udp_packet(
                             Event::Stream(StreamEvent::Finished { id }) => {
                                 let _ = evt_tx.send((id, create_stream_finished_signal()));
                             }
+                            Event::Stream(StreamEvent::BufferedAmountLow { id }) => {
+                                // Enviar ACK cuando el buffer se vacía suficiente
+                                let chunks_ready = vec![load_u8_or_default("sctp", "chunks_ready", 0x15)];
+                                let _ = evt_tx.send((id, chunks_ready));
+                            }
                             _ => {}
                         }
                     }       
@@ -136,7 +140,7 @@ pub fn process_commands(
             }
 
             NetworkCommand::WriteStream { stream_id, data } => {
-                println!("Data: {}", data.len());
+                
                 if let Err(e) = handle_write_stream_single(
                     assoc,
                     pending_writes,
@@ -260,6 +264,7 @@ pub fn network_loop(
         if !should_continue {
             break;
         }
+        
         process_association_tasks(&mut association, &mut pending_writes, &udp_tx);
     }
 }

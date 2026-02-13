@@ -8,22 +8,12 @@ use std::{
 };
 use crate::sctp::file_transfer_message::{build_chunk_bytes, UiEvent};
 use std::path::Path;
+use crate::config::utils::{load_int_or_default};
 
 
 fn open_file_for_reading(path: &PathBuf) -> Result<File, std::io::Error> {
     println!("🟡🟡Entro a open file🟡🟡");
     File::open(path)
-}
-
-fn should_stop_transfer(stop_rx: &Receiver<u8>) -> bool {
-    stop_rx.try_recv().is_ok()
-}
-
-fn read_file_chunk(
-    file: &mut File,
-    buffer: &mut [u8],
-) -> Result<usize, std::io::Error> {
-    file.read(buffer)
 }
 
 fn send_chunk_to_network(
@@ -60,18 +50,28 @@ fn process_file_transfer(
 ) -> Result<(), ()> {
     let mut buffer = vec![0u8; chunk_size];
     let mut sequence: u64 = 0;
+    let window_size = load_int_or_default("sctp", "max_chunks_in_flight", 5);
+    let mut pending_chunks = 0u64;
 
     loop {
-        if should_stop_transfer(stop_rx) {
-            return Err(());
+        if sequence == window_size {
+            println!("Sequence: {}", sequence);
+            match stop_rx.recv() {
+                Ok(_) => {
+                    sequence = 0;
+                    pending_chunks = pending_chunks.saturating_sub(window_size);
+                    continue;
+                }
+                Err(_) => return Err(()),
+            }
         }
-
-        let read_bytes = match read_file_chunk(&mut file, &mut buffer) {
+        
+        let read_bytes = match file.read(&mut buffer) {
             Ok(0) => break, 
             Ok(n) => n,
             Err(_) => return Err(()),
         };
-
+        
         send_chunk_to_network(
             network_tx,
             stream_id,
@@ -80,8 +80,8 @@ fn process_file_transfer(
         )?;
 
         sequence += 1;
+        pending_chunks += 1;
     }
-
     Ok(())
 }
 

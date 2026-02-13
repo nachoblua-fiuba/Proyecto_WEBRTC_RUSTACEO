@@ -3,7 +3,7 @@ use sctp_proto::{Association, PayloadProtocolIdentifier, Stream};
 use std::collections::VecDeque;
 use crate::sctp::network_protocol::PendingWrite;
 use crate::sctp::errors::FileHandlerError;
-use crate::config::utils::load_u8_or_default;
+use crate::config::utils::{load_u8_or_default, load_usize_or_default};
 use std::sync::mpsc::SyncSender;
 
 pub fn drain_stream_bytes(stream: &mut Stream<'_>) -> Vec<u8> {
@@ -49,8 +49,15 @@ pub fn handle_open_stream(
         stream_id,
         PayloadProtocolIdentifier::Binary,
     ) {
-        Ok(_stream) => {
-            eprintln!("✅ [OPEN_STREAM] Stream {} abierto exitosamente", stream_id);
+        Ok(mut stream) => {
+            let chunk_size = load_usize_or_default("sctp", "file_chunk_size", 16 * 1024);
+            if let Err(e) = stream.set_buffered_amount_low_threshold(chunk_size) {
+                eprintln!("⚠️ [OPEN_STREAM] Warning: No se pudo configurar low threshold para stream {}: {:?}", 
+                    stream_id, e);
+            }
+            eprintln!("✅ [OPEN_STREAM] Stream {} abierto exitosamente (low_threshold: {} bytes)", 
+                stream_id, chunk_size);
+            
             let _ = response_tx.send(Ok(stream_id));
         }
         Err(e) => {
@@ -69,7 +76,7 @@ pub fn handle_close_stream(
     if let Ok(mut stream) = association.stream(stream_id) {
         let _ = drain_stream_bytes(&mut stream);
         let _ = stream.finish();
-        let _ = stream.stop();
+        //let _ = stream.stop();
         println!("[handle_close_stream] Stream {} marcado como finished", stream_id);
     }
     Ok(())
@@ -115,12 +122,10 @@ pub fn handle_write_stream_single(
     let mut stream = association.stream(stream_id)?;
 
     if !stream.is_writable() {
-        // Guardar todo el bloque como pendiente
         pending.push_back(PendingWrite::new_single(stream_id, data));
         return Ok(());
     }
 
-    // Intentar escribir todo de una vez
     match stream.write(&data) {
         Ok(n) if n == data.len() => {
             Ok(())

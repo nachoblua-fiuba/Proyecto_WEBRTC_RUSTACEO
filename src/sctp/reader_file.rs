@@ -55,7 +55,6 @@ fn process_file_transfer(
 
     loop {
         if sequence == window_size {
-            println!("Sequence: {}", sequence);
             match stop_rx.recv() {
                 Ok(_) => {
                     sequence = 0;

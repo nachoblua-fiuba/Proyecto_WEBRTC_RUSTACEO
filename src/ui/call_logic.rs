@@ -12,6 +12,7 @@ use std::thread;
 use std::net::{UdpSocket, SocketAddr};
 use crate::ui::file_transfer_logic::SctpManager;
 use crate::sctp::file_transfer_message::UiEvent;
+use std::sync::atomic::AtomicBool;
 
 #[derive(Debug, Clone)]
 pub struct UserInfo {
@@ -31,6 +32,7 @@ pub struct CallSetup {
     pub sctp_rx_writer: Option<Receiver<UiEvent>>,
     pub demux_thread: ReaderDemultiplexerThread,
     pub mux_thread: UdpSocketSender,
+    pub is_muted: Arc<AtomicBool>,  // ← NUEVO
 }
 
 /// Conectar y hacer login
@@ -433,6 +435,9 @@ fn setup_pipelines(
     // Clonar el transport RTP para usar el mismo socket en send y recv
     let rtp_transport_clone = rtp_transport.clone();
 
+    let is_muted = Arc::new(AtomicBool::new(false));
+    let is_muted_clone = Arc::clone(&is_muted);
+
     // Iniciar el pipeline en un thread separado
     thread::spawn(move || {
         if let Err(e) = pipeline.start(
@@ -446,6 +451,7 @@ fn setup_pipelines(
             rtcp_rx,
             rtp_send_tx,
             rtcp_send_tx,
+            Some(is_muted_clone),  // Pasar el Arc<AtomicBool> al pipeline
         ) {
             let logger = SimpleLogger::new("PIPELINE-THREAD", "videocall.log");
             logger.error(&format!("[PIPELINE-THREAD] Error: {:?}", e));
@@ -463,6 +469,7 @@ fn setup_pipelines(
         sctp_rx_writer,
         demux_thread,
         mux_thread,
+        is_muted,  
     })
 }
 

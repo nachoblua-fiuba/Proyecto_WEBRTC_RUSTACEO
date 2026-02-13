@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 use crate::ui::file_interface::{FileTransferManager};
 use crate::ui::file_transfer_logic::SctpManager;
+use std::sync::atomic::Ordering;
 
 #[derive(Default, PartialEq)]
 pub enum AppState {
@@ -345,9 +346,16 @@ impl ChatApp {
                     if ui.button("Colgar").clicked() {
                         ui_logic::end_call(self);
                     }
-                    let mute_text = if self.is_muted { "Unmute" } else { "Mute" };
-                    if ui.button(mute_text).clicked() {
-                        self.is_muted = !self.is_muted;
+                    if let Some(ref call_setup) = self.call_setup {
+                        let is_muted = call_setup.is_muted.load(Ordering::Relaxed);
+                        let mute_text = if is_muted { "Unmute" } else { "Mute" };
+                        
+                        if ui.button(mute_text).clicked() {
+                            // Invertir el estado
+                            call_setup.is_muted.store(!is_muted, Ordering::Relaxed);
+                            // Actualizar también el campo local
+                            self.is_muted = !is_muted;
+                        }
                     }
                     if ui.button("Enviar archivo").clicked() {
                         if let Some(path) = rfd::FileDialog::new()

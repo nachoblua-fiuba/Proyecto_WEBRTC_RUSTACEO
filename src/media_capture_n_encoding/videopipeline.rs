@@ -27,7 +27,7 @@ use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
-
+use std::sync::atomic::{AtomicBool, Ordering};
 use super::decodedframeiterator::DecodeFrame;
 
 /// Claves SRTP: (send_key, send_salt, recv_key, recv_salt)
@@ -178,6 +178,7 @@ impl BidirectionalMediaPipeline {
         rtcp_rx: Receiver<BorrowedBuffer>,
         rtp_send_tx: Sender<Vec<u8>>,
         rtcp_send_tx: Sender<Vec<u8>>,
+        is_muted: Option<Arc<AtomicBool>>,
     ) -> Result<(), MediaError> {
         if self.srtp_send.is_none()
             || self.srtp_recv.is_none()
@@ -370,6 +371,7 @@ impl BidirectionalMediaPipeline {
             srtp_send_audio,
             local_audio_ssrc,
             Arc::clone(&audio_stats_tracker),
+            is_muted,
         );
 
         Self::spawn_audio_decoding_thread(audio_net_rx, audio_manager);
@@ -602,6 +604,7 @@ impl BidirectionalMediaPipeline {
         mut srtp_context: SrtpContext,
         ssrc: u32,
         audio_stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
+        is_muted: Option<Arc<AtomicBool>>,
     ) {
         let mut packetizer = OpusRtpPacketizer::new(111, ssrc);
 
@@ -612,9 +615,21 @@ impl BidirectionalMediaPipeline {
                 logger.info("Hilo de envío de audio iniciado");
                 let mut timestamp: u32 = 0;
                 let timestamp_increment: u32 = 960; // 48kHz / 50 packets per second = 960 samples
+                let silenced_frame = vec![0xF8, 0xFF, 0xFE]; // frame de silencio de Opus 
                 
                 while let Ok(opus_frame) = opus_rx.recv() {
-                    let rtp_packet = packetizer.packetize(&opus_frame);
+
+                    let muted = is_muted.as_ref()
+                        .map(|m| m.load(Ordering::SeqCst))
+                        .unwrap_or(false);
+
+                    let frame_to_send = if muted {
+                        &silenced_frame
+                    } else {
+                        &opus_frame
+                    };
+                    
+                    let rtp_packet = packetizer.packetize(frame_to_send);
                     let packet_size = rtp_packet.len();
 
                     // Encriptar
@@ -1518,6 +1533,7 @@ pub fn create_bidirectional_pipeline(
     rtcp_rx: Receiver<BorrowedBuffer>,
     rtp_send_tx: Sender<Vec<u8>>,
     rtcp_send_tx: Sender<Vec<u8>>,
+    is_muted: Option<Arc<AtomicBool>>,
 ) -> Result<(), MediaError> {
     let mut pipeline = BidirectionalMediaPipeline::new(
         local_ssrc,
@@ -1539,5 +1555,6 @@ pub fn create_bidirectional_pipeline(
         rtcp_rx,
         rtp_send_tx,
         rtcp_send_tx,
+        is_muted,
     )
 }

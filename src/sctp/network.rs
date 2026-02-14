@@ -171,7 +171,10 @@ fn setup_client_connection(
         .with_max_receive_buffer_size(2_000_000)
         .with_max_message_size(2_000_000)
         .with_max_num_outbound_streams(100)
-        .with_max_num_inbound_streams(100);
+        .with_max_num_inbound_streams(100)
+        .with_rto_initial_ms(10)  
+        .with_rto_min_ms(5)       
+        .with_rto_max_ms(50);  
     
     let mut client_cfg = ClientConfig::default();
     client_cfg.transport = Arc::new(transport);
@@ -237,7 +240,7 @@ pub fn network_loop(
     let remote_addr = addrs.remote_addr;
     let local_addr = addrs.local_addr;
 
-    if local_addr < remote_addr {
+    if local_addr > remote_addr {
         setup_client_connection(&mut endpoint, &mut association, remote_addr);
     }
 

@@ -33,6 +33,9 @@ pub struct FrameJitterBuffer {
     last_underrun_check: Option<Instant>,
     // Grace period after buffering to prevent immediate sync drops
     buffering_grace_until: Option<Instant>,
+    // Timestamp-based pacing
+    last_displayed_rtp: Option<u32>,
+    last_display_time: Option<Instant>,
 }
 
 impl FrameJitterBuffer {
@@ -58,6 +61,8 @@ impl FrameJitterBuffer {
             recent_underruns: 0,
             last_underrun_check: None,
             buffering_grace_until: None,
+            last_displayed_rtp: None,
+            last_display_time: None,
         }
     }
 
@@ -144,6 +149,27 @@ impl FrameJitterBuffer {
             .map(|t| Instant::now() < t)
             .unwrap_or(false);
 
+        // Timestamp-based pacing: check if it's too early to display the next frame
+        if let (Some(last_rtp), Some(last_time)) = (self.last_displayed_rtp, self.last_display_time) {
+            if let Some(front) = self.buffer.front() {
+                let current_rtp = front.rtp_timestamp;
+                // Calculate time delta based on RTP timestamps (90kHz clock for video)
+                let rtp_diff = current_rtp.wrapping_sub(last_rtp) as i32;
+                if rtp_diff > 0 {
+                    let expected_delay_ms = (rtp_diff as f64 / 90.0) as u64; // 90kHz -> ms
+                    let elapsed_ms = last_time.elapsed().as_millis() as u64;
+                    
+                    if elapsed_ms < expected_delay_ms {
+                        let wait_ms = expected_delay_ms - elapsed_ms;
+                        // Only wait if reasonable (< 200ms) to avoid stuck frames
+                        if wait_ms > 2 && wait_ms < 200 {
+                            return (None, Some(wait_ms));
+                        }
+                    }
+                }
+            }
+        }
+
         // Check sync decision if avsync is enabled
         // Use a loop to handle Drop decisions without recursive borrow issues
         loop {
@@ -204,8 +230,12 @@ impl FrameJitterBuffer {
         // obtener frame
         if let Some(timestamped) = self.buffer.pop_front() {
             self.total_pops += 1;
+            
+            // Track this frame for timestamp-based pacing
+            self.last_displayed_rtp = Some(timestamped.rtp_timestamp);
+            self.last_display_time = Some(Instant::now());
 
-            // underrun?
+            // Trigger underrun when buffer is empty
             if self.buffer.is_empty() {
                 logger.info("underrun, re-buffering");
                 self.buffering = true;

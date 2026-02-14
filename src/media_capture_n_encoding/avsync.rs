@@ -85,6 +85,10 @@ pub struct AVSyncManager {
     last_audio_rtp_time: Option<Instant>,
     /// Debug mode - just log, don't affect playback
     debug_only: bool,
+    /// Accumulated drift correction (updated when we get fresh SR)
+    drift_correction_secs: f64,
+    /// Last SR update time for drift tracking
+    last_sr_time: Option<Instant>,
 }
 
 impl AVSyncManager {
@@ -100,6 +104,8 @@ impl AVSyncManager {
             last_audio_rtp: None,
             last_audio_rtp_time: None,
             debug_only: false, // SYNC ACTIVE - will make Wait/Drop decisions
+            drift_correction_secs: 0.0,
+            last_sr_time: None,
         }
     }
     
@@ -132,7 +138,26 @@ impl AVSyncManager {
             let fraction = (ntp_timestamp & 0xFFFFFFFF) as f64 / (1u64 << 32) as f64;
             seconds + fraction
         };
+        
+        // Calculate drift correction if we have a previous reference
+        if let (Some(first_ntp), Some(start_time)) = (self.first_audio_ntp, self.audio_start_time) {
+            let elapsed = start_time.elapsed().as_secs_f64();
+            let expected_ntp = first_ntp + elapsed + self.drift_correction_secs;
+            let actual_ntp = ntp_secs;
+            let drift = actual_ntp - expected_ntp;
+            
+            // Only apply correction if drift is significant (> 10ms) but not huge (< 500ms)
+            if drift.abs() > 0.010 && drift.abs() < 0.500 {
+                self.drift_correction_secs += drift;
+                logger.info(&format!(
+                    "AUDIO drift correction applied: {:.1}ms (total correction: {:.1}ms)",
+                    drift * 1000.0, self.drift_correction_secs * 1000.0
+                ));
+            }
+        }
+        
         self.audio_mapping = Some(SyncMapping::new(ntp_timestamp, rtp_timestamp, AUDIO_CLOCK_RATE));
+        self.last_sr_time = Some(Instant::now());
         logger.info(&format!(
             "AUDIO SR received: NTP=0x{:016X} ({:.3}s), RTP={}",
             ntp_timestamp, ntp_secs, rtp_timestamp
@@ -198,12 +223,12 @@ impl AVSyncManager {
         }
     }
 
-    /// Get current audio playout NTP time (interpolated from local clock)
+    /// Get current audio playout NTP time (interpolated from local clock with drift correction)
     pub fn get_current_audio_ntp(&self) -> Option<f64> {
         match (self.first_audio_ntp, self.audio_start_time) {
             (Some(first_ntp), Some(start_time)) => {
                 let elapsed = start_time.elapsed().as_secs_f64();
-                Some(first_ntp + elapsed)
+                Some(first_ntp + elapsed + self.drift_correction_secs)
             }
             _ => self.audio_playout_ntp,
         }
@@ -247,9 +272,10 @@ impl AVSyncManager {
             Some(offset) => {
                 let offset_ms = offset * 1000.0;
                 
-                // Thresholds (configurable)
-                const MAX_AHEAD_MS: f64 = 40.0;   // If video is >40ms ahead, wait
-                const MAX_BEHIND_MS: f64 = -80.0; // If video is >80ms behind, drop
+                // Thresholds - more tolerant to reduce frame drops
+                // Human perception tolerates ~120ms lip-sync error
+                const MAX_AHEAD_MS: f64 = 80.0;   // If video is >80ms ahead, wait
+                const MAX_BEHIND_MS: f64 = -150.0; // If video is >150ms behind, drop
                 
                 let decision = if offset_ms > MAX_AHEAD_MS {
                     SyncDecision::Wait((offset_ms - MAX_AHEAD_MS) as u64)

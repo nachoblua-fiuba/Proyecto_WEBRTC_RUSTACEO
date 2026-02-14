@@ -28,6 +28,9 @@ pub struct FrameJitterBuffer {
     total_drops: u64,
     total_sync_waits: u64,
     total_sync_drops: u64,
+    // Adaptive buffering - tracks recent underruns to adjust min_frames
+    recent_underruns: u32,
+    last_underrun_check: Option<Instant>,
 }
 
 impl FrameJitterBuffer {
@@ -50,6 +53,8 @@ impl FrameJitterBuffer {
             total_drops: 0,
             total_sync_waits: 0,
             total_sync_drops: 0,
+            recent_underruns: 0,
+            last_underrun_check: None,
         }
     }
 
@@ -186,6 +191,28 @@ impl FrameJitterBuffer {
                 logger.info("underrun, re-buffering");
                 self.buffering = true;
                 self.buffering_start = None;
+                
+                // Adaptive buffering: track recent underruns
+                self.recent_underruns += 1;
+                let now = Instant::now();
+                
+                // Reset underrun counter every 10 seconds
+                if let Some(last_check) = self.last_underrun_check {
+                    if now.duration_since(last_check) > Duration::from_secs(10) {
+                        // If we had many underruns, increase min_frames (up to max_capacity/2)
+                        if self.recent_underruns > 5 && self.min_frames < self.max_capacity / 2 {
+                            self.min_frames += 1;
+                            logger.info(&format!(
+                                "Adaptive buffer: increased min_frames to {} (had {} underruns)",
+                                self.min_frames, self.recent_underruns
+                            ));
+                        }
+                        self.recent_underruns = 0;
+                        self.last_underrun_check = Some(now);
+                    }
+                } else {
+                    self.last_underrun_check = Some(now);
+                }
             }
 
             return (Some(timestamped.frame), None);

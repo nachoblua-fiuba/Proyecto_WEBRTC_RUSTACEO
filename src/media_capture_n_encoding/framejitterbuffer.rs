@@ -31,6 +31,8 @@ pub struct FrameJitterBuffer {
     // Adaptive buffering - tracks recent underruns to adjust min_frames
     recent_underruns: u32,
     last_underrun_check: Option<Instant>,
+    // Grace period after buffering to prevent immediate sync drops
+    buffering_grace_until: Option<Instant>,
 }
 
 impl FrameJitterBuffer {
@@ -55,6 +57,7 @@ impl FrameJitterBuffer {
             total_sync_drops: 0,
             recent_underruns: 0,
             last_underrun_check: None,
+            buffering_grace_until: None,
         }
     }
 
@@ -115,6 +118,9 @@ impl FrameJitterBuffer {
 
                 if have_enough && delay_passed {
                     self.buffering = false;
+                    // Set a grace period (200ms) where we won't drop frames for sync
+                    // This allows the audio reference to stabilize
+                    self.buffering_grace_until = Some(Instant::now() + Duration::from_millis(200));
                     logger.info(&format!(
                         "buffering completo: {} frames, {:?} transcurridos",
                         self.buffer.len(),
@@ -132,6 +138,11 @@ impl FrameJitterBuffer {
         if self.buffer.is_empty() {
             return (None, None);
         }
+
+        // Check if we're in the grace period after buffering
+        let in_grace_period = self.buffering_grace_until
+            .map(|t| Instant::now() < t)
+            .unwrap_or(false);
 
         // Check sync decision if avsync is enabled
         // Use a loop to handle Drop decisions without recursive borrow issues
@@ -153,6 +164,10 @@ impl FrameJitterBuffer {
 
             match sync_decision {
                 Some(SyncDecision::Wait(ms)) => {
+                    // During grace period, don't wait - just play
+                    if in_grace_period {
+                        break;
+                    }
                     self.total_sync_waits += 1;
                     if self.total_sync_waits % 100 == 1 {
                         logger.info(&format!(
@@ -163,6 +178,10 @@ impl FrameJitterBuffer {
                     return (None, Some(ms));
                 }
                 Some(SyncDecision::Drop) => {
+                    // During grace period, don't drop - just play
+                    if in_grace_period {
+                        break;
+                    }
                     // Drop this frame - it's too late
                     self.buffer.pop_front();
                     self.total_sync_drops += 1;

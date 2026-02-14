@@ -1113,9 +1113,12 @@ impl BidirectionalMediaPipeline {
                     logger.info("canal de display cerrado, terminando");
                     break Ok(());
                 }
+                // Only advance display time when we actually displayed a frame
+                next_display_time += frame_interval;
+            } else {
+                // No frame available (buffering) - don't advance timing, just wait a bit
+                sleep(Duration::from_millis(5));
             }
-
-            next_display_time += frame_interval;
         }
     }
 

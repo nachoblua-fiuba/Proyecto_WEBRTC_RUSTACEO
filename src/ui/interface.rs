@@ -2,6 +2,7 @@ use crate::config::utils::{load_int, load_string};
 use crate::peer::peer_logic::Peer;
 use crate::rtp::rtcp_stats::RtcpStats;
 use crate::sctp::file_transfer_message::UiEvent;
+use crate::ui::audio_logic::{AudioDeviceInfo, get_input_devices, get_output_devices};
 use crate::ui::call_logic::{CallSetup, UserInfo};
 use crate::ui::ui_logic;
 use crate::ui::update_logic;
@@ -60,8 +61,8 @@ pub struct ChatApp {
     pub is_muted: bool,
 
     //indices devices
-    pub available_input_names: Vec<String>,
-    pub available_output_names: Vec<String>,
+    pub available_input_names: Vec<AudioDeviceInfo>,
+    pub available_output_names: Vec<AudioDeviceInfo>,
     pub selected_input_index: Option<usize>,
     pub selected_output_index: Option<usize>,
 
@@ -88,10 +89,8 @@ fn load_port() -> u16 {
 
 impl Default for ChatApp {
     fn default() -> Self {
-        let available_input_names = AudioManager::list_input_devices()
-            .unwrap_or_else(|_| vec!["No se pudieron listar los dispositivos de entrada".to_string()]);
-        let available_output_names = AudioManager::list_output_devices()
-            .unwrap_or_else(|_| vec!["No se pudieron listar los dispositivos de salida".to_string()]);
+        let available_input_names = get_input_devices();
+        let available_output_names = get_output_devices();
         Self {
             state: AppState::Login,
             server_ip: load_server(),
@@ -224,10 +223,68 @@ impl ChatApp {
             ui.horizontal(|ui| {
                 ui.heading("Usuarios Conectados");
                 ui.add_space(20.0);
-                if ui.button("Cerrar Sesion").clicked() {
-                    ui_logic::logout(self);
-                }
-            });
+                
+                // Menú desplegable para dispositivo de entrada
+                ui.label("Micrófono:");
+            egui::ComboBox::from_id_salt("input_device")
+                .selected_text(
+                    self.selected_input_index
+                        .and_then(|idx| self.available_input_names.get(idx))
+                        .map(|info| info.display_name.as_str())
+                        .unwrap_or("Predeterminado")
+                )
+                .show_ui(ui, |ui| {
+                    // Opción "Predeterminado"
+                    ui.selectable_value(&mut self.selected_input_index, None, "Predeterminado");
+                    
+                    // Listar todos los dispositivos
+                    for (idx, device_info) in self.available_input_names.iter().enumerate() {
+                        ui.selectable_value(
+                            &mut self.selected_input_index, 
+                            Some(idx), 
+                            &device_info.display_name
+                        );
+                    }
+                });
+            
+            ui.add_space(10.0);
+            
+            // Menú desplegable para dispositivo de salida
+            ui.label("Altavoces:");
+            egui::ComboBox::from_id_salt("output_device")
+                .selected_text(
+                    self.selected_output_index
+                        .and_then(|idx| self.available_output_names.get(idx))
+                        .map(|info| info.display_name.as_str())
+                        .unwrap_or("Predeterminado")
+                )
+                .show_ui(ui, |ui| {
+                    // Opción "Predeterminado"
+                    ui.selectable_value(&mut self.selected_output_index, None, "Predeterminado");
+                    
+                    // Listar todos los dispositivos
+                    for (idx, device_info) in self.available_output_names.iter().enumerate() {
+                        ui.selectable_value(
+                            &mut self.selected_output_index, 
+                            Some(idx), 
+                            &device_info.display_name
+                        );
+                    }
+                });
+            
+            ui.add_space(5.0);
+            
+            // Botón para refrescar lista de dispositivos
+            if ui.button("🔄").on_hover_text("Refrescar dispositivos de audio").clicked() {
+                self.available_input_names = get_input_devices();
+                self.available_output_names = get_output_devices();
+            }
+            
+            ui.add_space(20.0);
+            if ui.button("Cerrar Sesion").clicked() {
+                ui_logic::logout(self);
+            }
+        });
 
             ui.add_space(20.0);
             ui.separator();

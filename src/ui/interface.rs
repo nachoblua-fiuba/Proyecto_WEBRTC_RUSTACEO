@@ -236,10 +236,10 @@ impl ChatApp {
                 )
                 .show_ui(ui, |ui| {
                     // Listar todos los dispositivos
-                    for (idx, device_info) in self.available_input_names.iter().enumerate() {
+                    for (_id, device_info) in self.available_input_names.iter().enumerate() {
                         ui.selectable_value(
                             &mut self.selected_input_index, 
-                            Some(idx), 
+                            Some(device_info.cpal_index), 
                             &device_info.display_name
                         );
                     }
@@ -259,10 +259,10 @@ impl ChatApp {
                 )
                 .show_ui(ui, |ui| {
                     // Listar todos los dispositivos
-                    for (idx, device_info) in self.available_output_names.iter().enumerate() {
+                    for (_id, device_info) in self.available_output_names.iter().enumerate() {
                         ui.selectable_value(
                             &mut self.selected_output_index, 
-                            Some(idx), 
+                            Some(device_info.cpal_index), 
                             &device_info.display_name
                         );
                     }

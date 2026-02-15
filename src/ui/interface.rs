@@ -11,6 +11,7 @@ use std::time::Instant;
 use crate::ui::file_interface::{FileTransferManager};
 use crate::ui::file_transfer_logic::SctpManager;
 use std::sync::atomic::Ordering;
+use crate::media_capture_n_encoding::audio_manager::AudioManager;
 
 #[derive(Default, PartialEq)]
 pub enum AppState {
@@ -58,6 +59,12 @@ pub struct ChatApp {
 
     pub is_muted: bool,
 
+    //indices devices
+    pub available_input_names: Vec<String>,
+    pub available_output_names: Vec<String>,
+    pub selected_input_index: Option<usize>,
+    pub selected_output_index: Option<usize>,
+
     //Archivos
     pub file_transfer_manager: FileTransferManager,
     pub sctp_manager: Option<SctpManager>,
@@ -81,6 +88,10 @@ fn load_port() -> u16 {
 
 impl Default for ChatApp {
     fn default() -> Self {
+        let available_input_names = AudioManager::list_input_devices()
+            .unwrap_or_else(|_| vec!["No se pudieron listar los dispositivos de entrada".to_string()]);
+        let available_output_names = AudioManager::list_output_devices()
+            .unwrap_or_else(|_| vec!["No se pudieron listar los dispositivos de salida".to_string()]);
         Self {
             state: AppState::Login,
             server_ip: load_server(),
@@ -104,6 +115,10 @@ impl Default for ChatApp {
             latest_stats: None,
             call_recieved_time: None,
             is_muted: false,
+            available_input_names,
+            available_output_names,
+            selected_input_index: None,
+            selected_output_index: None,
             file_transfer_manager: FileTransferManager::default(),
             sctp_manager: None,
             sctp_rx_reader: None,

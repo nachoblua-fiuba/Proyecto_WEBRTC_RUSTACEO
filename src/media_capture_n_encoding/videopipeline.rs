@@ -179,6 +179,8 @@ impl BidirectionalMediaPipeline {
         rtp_send_tx: Sender<Vec<u8>>,
         rtcp_send_tx: Sender<Vec<u8>>,
         is_muted: Option<Arc<AtomicBool>>,
+        input_device: cpal::Device,
+        output_device: cpal::Device,
     ) -> Result<(), MediaError> {
         if self.srtp_send.is_none()
             || self.srtp_recv.is_none()
@@ -197,20 +199,7 @@ impl BidirectionalMediaPipeline {
         let remote_rtp_addr = *rtp_send_transport.remote_addr();
         let remote_rtcp_addr = *rtcp_transport.remote_addr();
 
-        // ------------------------------------------------------------------
-        // CONFIGURACIÓN DE AUDIO INTERACTIVA
-        // ------------------------------------------------------------------
-        println!("-----------------------------------------------------------");
-        println!("CONFIGURANDO AUDIO PARA LA LLAMADA...");
-        
-        let (input_device, output_device) = match AudioManager::select_devices_interactive() {
-            Ok(devs) => devs,
-            Err(e) => {
-                println!("Error seleccionando audio: {}. Continuando sin audio.", e);
-                return Err(MediaError::CaptureError(e)); 
-            }
-        };
-
+        // CONFIGURACIÓN DE AUDIO        
         let audio_manager = Arc::new(AudioManager::new().map_err(|e| MediaError::UnknownError(e))?);
 
         // Canales para audio
@@ -225,9 +214,6 @@ impl BidirectionalMediaPipeline {
         let _output_stream = audio_manager
             .start_playback(output_device)
             .map_err(|e| MediaError::CaptureError(e))?;
-
-        println!("Audio iniciado correctamente.");
-        println!("-----------------------------------------------------------");
 
         // ------------------------------------------------------------------
         // CONFIGURACIÓN DE RED (SOCKETS VIDEO/AUDIO)
@@ -1537,6 +1523,8 @@ pub fn create_bidirectional_pipeline(
     rtp_send_tx: Sender<Vec<u8>>,
     rtcp_send_tx: Sender<Vec<u8>>,
     is_muted: Option<Arc<AtomicBool>>,
+    input_device: cpal::Device,  
+    output_device: cpal::Device,
 ) -> Result<(), MediaError> {
     let mut pipeline = BidirectionalMediaPipeline::new(
         local_ssrc,
@@ -1559,5 +1547,7 @@ pub fn create_bidirectional_pipeline(
         rtp_send_tx,
         rtcp_send_tx,
         is_muted,
+        input_device,
+        output_device,
     )
 }

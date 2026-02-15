@@ -8,6 +8,11 @@ use std::sync::{Arc, Mutex};
 const SAMPLE_RATE: u32 = 48000;
 const FRAME_SIZE: usize = 480; // 10ms a 48kHz (baja latencia)
 
+pub struct AudioDevices {
+    pub input: cpal::Device,
+    pub output: cpal::Device,
+}
+
 pub struct AudioManager {
     encoder: Arc<Mutex<Encoder>>,
     decoder: Arc<Mutex<Decoder>>,
@@ -28,6 +33,53 @@ impl AudioManager {
             decoder: Arc::new(Mutex::new(decoder)),
             output_buffer: Arc::new(Mutex::new(VecDeque::with_capacity(SAMPLE_RATE as usize))),
         })
+    }
+
+    pub fn get_devices_by_index(
+        input_idx: Option<usize>,
+        output_idx: Option<usize>
+    ) -> Result<(cpal::Device, cpal::Device), String> {
+        let host = cpal::default_host();
+        
+        // Input
+        let input = if let Some(idx) = input_idx {
+            host.input_devices()
+                .map_err(|error| error.to_string())?
+                .nth(idx)
+                .ok_or("Índice de input inválido")?
+        } else {
+            host.default_input_device()
+                .ok_or("No hay dispositivo de entrada")?
+        };
+        
+        // Output
+        let output = if let Some(idx) = output_idx {
+            host.output_devices()
+                .map_err(|error| error.to_string())?
+                .nth(idx)
+                .ok_or("Índice de output inválido")?
+        } else {
+            host.default_output_device()
+                .ok_or("No hay dispositivo de salida")?
+        };
+        
+        Ok((input, output))
+    }
+
+    pub fn list_input_devices() -> Result<Vec<String>, String> {
+        let host = cpal::default_host();
+        host.input_devices()
+            .map_err(|error| error.to_string())?
+            .map(|device| Ok(device.name().unwrap_or("Desconocido".to_string())))
+            .collect()
+    }
+    
+    pub fn list_output_devices() -> Result<Vec<String>, String> {
+        let host = cpal::default_host();
+        host.output_devices()
+            .map_err(|error| error.to_string())?
+            .map(|device| Ok(device.name().unwrap_or("Desconocido".to_string())))
+            .collect()
     }
 
     /// Ésta es la función clave: Pregunta en la consola igual que tu prueba

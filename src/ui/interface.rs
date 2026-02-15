@@ -230,13 +230,11 @@ impl ChatApp {
                 .selected_text(
                     self.selected_input_index
                         .and_then(|idx| self.available_input_names.get(idx))
+                        .or_else(|| self.available_input_names.first())  // ESTO
                         .map(|info| info.display_name.as_str())
-                        .unwrap_or("Predeterminado")
+                        .unwrap_or("Sin dispositivos")
                 )
                 .show_ui(ui, |ui| {
-                    // Opción "Predeterminado"
-                    ui.selectable_value(&mut self.selected_input_index, None, "Predeterminado");
-                    
                     // Listar todos los dispositivos
                     for (idx, device_info) in self.available_input_names.iter().enumerate() {
                         ui.selectable_value(
@@ -255,13 +253,11 @@ impl ChatApp {
                 .selected_text(
                     self.selected_output_index
                         .and_then(|idx| self.available_output_names.get(idx))
+                        .or_else(|| self.available_output_names.first())  // ESTO
                         .map(|info| info.display_name.as_str())
-                        .unwrap_or("Predeterminado")
+                        .unwrap_or("Sin dispositivos")
                 )
                 .show_ui(ui, |ui| {
-                    // Opción "Predeterminado"
-                    ui.selectable_value(&mut self.selected_output_index, None, "Predeterminado");
-                    
                     // Listar todos los dispositivos
                     for (idx, device_info) in self.available_output_names.iter().enumerate() {
                         ui.selectable_value(

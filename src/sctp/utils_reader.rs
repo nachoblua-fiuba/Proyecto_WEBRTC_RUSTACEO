@@ -124,6 +124,16 @@ pub fn handle_reject(
     let _ = network_tx.send(NetworkCommand::CloseStream { stream_id });
 }
 
+pub fn handle_chunks_ready(
+    stream_id: u16,
+    active_streams: &mut HashMap<u16, OutgoingStream>,
+) {
+    let ready = load_u8_or_default("sctp", "chunks_ready", 0x15);
+    if let Some(stream) = active_streams.get(&stream_id) {
+        let _ = stream.stop_tx().send(ready);
+    }
+}
+
 pub fn handle_dcep_ack(
     stream_id: u16,
     network_tx: &SyncSender<NetworkCommand>,
@@ -159,7 +169,7 @@ pub fn handle_dcep_ack(
         return;
     }
     stream.change_state(SendState::WaitingAccept);
-    let _ = ui_tx.send(UiEvent::TransferWaitingAccept {  // ← nuevo evento
+    let _ = ui_tx.send(UiEvent::TransferWaitingAccept { 
         path: stream.path().clone(),
     });
 }

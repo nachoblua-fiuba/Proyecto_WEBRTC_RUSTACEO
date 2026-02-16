@@ -7,7 +7,8 @@ use std::{
 };
 use crate::sctp::utils_command::
     {handle_open_stream, handle_write_stream_single, handle_close_stream,
-    create_stream_finished_signal, write_pending_chunks};
+    create_stream_finished_signal, write_pending_chunks, drain_stream_bytes,
+    send_stream_event};
 
 use sctp_proto::{
     Endpoint, Association,
@@ -21,7 +22,7 @@ use sctp_proto::{
 use std::collections::VecDeque;
 use std::time::Duration;
 use std::sync::mpsc::RecvTimeoutError;
-use crate::config::utils::{load_int_or_default};
+use crate::config::utils::{load_int_or_default, load_u8_or_default};
 use std::net::IpAddr;
 use crate::media_capture_n_encoding::utils::BorrowedBuffer;
 type UdpChannels = (Receiver<BorrowedBuffer>, Sender<Vec<u8>>);
@@ -29,24 +30,9 @@ use crate::sctp::streams::NetworkAddrs;
 
 /// Lee todos los datos disponibles de un stream SCTP y los envía al canal
 pub fn drain_stream(stream: &mut Stream<'_>, evt_tx: &SyncSender<(u16, Vec<u8>)>, stream_id: u16) {
-    let mut accumulated = Vec::new();
     
-    loop {
-        match stream.read() {
-            Ok(Some(chunks)) => {
-                let len = chunks.len();
-                let mut buffer = vec![0u8; len];
-                let n = chunks.read(&mut buffer).unwrap_or(0);
-                accumulated.extend_from_slice(&buffer[..n]);
-            }
-            Ok(None) => break,
-            Err(_) => break,
-        }
-    }
-    
-    if !accumulated.is_empty() {
-        let _ = evt_tx.send((stream_id, accumulated));
-    }
+    let accumulated = drain_stream_bytes(stream);
+    send_stream_event(evt_tx, stream_id, accumulated);
 }
 
 pub fn send_transmit_via_udp(
@@ -63,7 +49,9 @@ pub fn send_transmit_via_udp(
                         for chunk in chunks {
                             buffer.extend_from_slice(&chunk);
                         }
-                        let _ = udp_tx.send(buffer);
+                        if udp_tx.send(buffer).is_err() {
+                            break;
+                        }
                     }
                 }
                 None => break,
@@ -104,6 +92,11 @@ fn process_single_udp_packet(
                             }
                             Event::Stream(StreamEvent::Finished { id }) => {
                                 let _ = evt_tx.send((id, create_stream_finished_signal()));
+                            }
+                            Event::Stream(StreamEvent::BufferedAmountLow { id }) => {
+                                // Enviar ACK cuando el buffer se vacía suficiente
+                                let chunks_ready = vec![load_u8_or_default("sctp", "chunks_ready", 0x15)];
+                                let _ = evt_tx.send((id, chunks_ready));
                             }
                             _ => {}
                         }
@@ -147,6 +140,7 @@ pub fn process_commands(
             }
 
             NetworkCommand::WriteStream { stream_id, data } => {
+                
                 if let Err(e) = handle_write_stream_single(
                     assoc,
                     pending_writes,
@@ -177,7 +171,10 @@ fn setup_client_connection(
         .with_max_receive_buffer_size(2_000_000)
         .with_max_message_size(2_000_000)
         .with_max_num_outbound_streams(100)
-        .with_max_num_inbound_streams(100);
+        .with_max_num_inbound_streams(100)
+        .with_rto_initial_ms(10)  
+        .with_rto_min_ms(5)       
+        .with_rto_max_ms(50);  
     
     let mut client_cfg = ClientConfig::default();
     client_cfg.transport = Arc::new(transport);
@@ -202,7 +199,6 @@ fn handle_udp_receive(
     match udp_rx.recv_timeout(sleep_duration) {
         Ok(borrowed) => {
             let now = Instant::now();
-            // Copy from borrowed buffer before it returns to pool
             let bytes = borrowed.get_data().to_vec();
             drop(borrowed);
             process_single_udp_packet(
@@ -244,7 +240,7 @@ pub fn network_loop(
     let remote_addr = addrs.remote_addr;
     let local_addr = addrs.local_addr;
 
-    if local_addr < remote_addr {
+    if local_addr > remote_addr {
         setup_client_connection(&mut endpoint, &mut association, remote_addr);
     }
 
@@ -257,7 +253,7 @@ pub fn network_loop(
 
     loop {
         process_commands(&cmd_rx, &mut association, &mut next_stream_id, &mut pending_writes);
-        
+
         let should_continue = handle_udp_receive(
             &udp_rx,
             sleep_duration,
@@ -271,6 +267,7 @@ pub fn network_loop(
         if !should_continue {
             break;
         }
+        
         process_association_tasks(&mut association, &mut pending_writes, &udp_tx);
     }
 }

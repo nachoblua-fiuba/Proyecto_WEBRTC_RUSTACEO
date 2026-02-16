@@ -81,6 +81,9 @@ fn handle_file_transfer_packet(
             let _ = file_writer.cancel_transfer(stream_id);
             let _ = writer_to_reader_tx.send(FileTransferMessage::Cancel { stream_id });
         }
+        t if t == msg_types.ready => {
+            let _ = writer_to_reader_tx.send(FileTransferMessage::ChunksReady { stream_id });
+        }
         _ => {}
     }
 }

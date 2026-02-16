@@ -226,61 +226,61 @@ impl ChatApp {
                 
                 // Menú desplegable para dispositivo de entrada
                 ui.label("Micrófono:");
-            egui::ComboBox::from_id_salt("input_device")
-                .selected_text(
-                    self.selected_input_index
-                        .and_then(|idx| self.available_input_names.get(idx))
-                        .or_else(|| self.available_input_names.first())  // ESTO
-                        .map(|info| info.display_name.as_str())
-                        .unwrap_or("Sin dispositivos")
-                )
-                .show_ui(ui, |ui| {
-                    // Listar todos los dispositivos
-                    for (_id, device_info) in self.available_input_names.iter().enumerate() {
-                        ui.selectable_value(
-                            &mut self.selected_input_index, 
-                            Some(device_info.cpal_index), 
-                            &device_info.display_name
-                        );
-                    }
-                });
-            
-            ui.add_space(10.0);
-            
-            // Menú desplegable para dispositivo de salida
-            ui.label("Altavoces:");
-            egui::ComboBox::from_id_salt("output_device")
-                .selected_text(
-                    self.selected_output_index
-                        .and_then(|idx| self.available_output_names.get(idx))
-                        .or_else(|| self.available_output_names.first())  // ESTO
-                        .map(|info| info.display_name.as_str())
-                        .unwrap_or("Sin dispositivos")
-                )
-                .show_ui(ui, |ui| {
-                    // Listar todos los dispositivos
-                    for (_id, device_info) in self.available_output_names.iter().enumerate() {
-                        ui.selectable_value(
-                            &mut self.selected_output_index, 
-                            Some(device_info.cpal_index), 
-                            &device_info.display_name
-                        );
-                    }
-                });
-            
-            ui.add_space(5.0);
-            
-            // Botón para refrescar lista de dispositivos
-            if ui.button("🔄").on_hover_text("Refrescar dispositivos de audio").clicked() {
-                self.available_input_names = get_input_devices();
-                self.available_output_names = get_output_devices();
-            }
-            
-            ui.add_space(20.0);
-            if ui.button("Cerrar Sesion").clicked() {
-                ui_logic::logout(self);
-            }
-        });
+                    egui::ComboBox::from_id_salt("input_device")
+                        .selected_text(
+                            self.selected_input_index
+                                .and_then(|cpal_idx| self.available_input_names.iter().find(|d| d.cpal_index == cpal_idx))
+                                .or_else(|| self.available_input_names.first())
+                                .map(|info| info.display_name.as_str())
+                                .unwrap_or("Sin dispositivos")
+                        )
+                        .show_ui(ui, |ui| {
+                            // Listar todos los dispositivos
+                            for (_id, device_info) in self.available_input_names.iter().enumerate() {
+                                ui.selectable_value(
+                                    &mut self.selected_input_index, 
+                                    Some(device_info.cpal_index), 
+                                    format!("{}: {}", device_info.cpal_index, device_info.display_name)
+                                );
+                            }
+                        });
+                    
+                    ui.add_space(10.0);
+                    
+                    // Menú desplegable para dispositivo de salida
+                    ui.label("Altavoces:");
+                    egui::ComboBox::from_id_salt("output_device")
+                        .selected_text(
+                            self.selected_output_index
+                                .and_then(|cpal_idx| self.available_output_names.iter().find(|d| d.cpal_index == cpal_idx))
+                                .or_else(|| self.available_output_names.first())
+                                .map(|info| info.display_name.as_str())
+                                .unwrap_or("Sin dispositivos")
+                        )
+                        .show_ui(ui, |ui| {
+                            // Listar todos los dispositivos
+                            for (_id, device_info) in self.available_output_names.iter().enumerate() {
+                                ui.selectable_value(
+                                    &mut self.selected_output_index, 
+                                    Some(device_info.cpal_index), 
+                                    format!("{}: {}", device_info.cpal_index, device_info.display_name)
+                                );
+                            }
+                        });
+                
+                ui.add_space(5.0);
+                
+                // Botón para refrescar lista de dispositivos
+                if ui.button("🔄").on_hover_text("Refrescar dispositivos de audio").clicked() {
+                    self.available_input_names = get_input_devices();
+                    self.available_output_names = get_output_devices();
+                }
+                
+                ui.add_space(20.0);
+                if ui.button("Cerrar Sesion").clicked() {
+                    ui_logic::logout(self);
+                }
+            });
 
             ui.add_space(20.0);
             ui.separator();

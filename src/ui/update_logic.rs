@@ -203,6 +203,11 @@ fn process_reader_event(app: &mut ChatApp, event: UiEvent) {
                 );
             }
         }
+        UiEvent::TransferSending { path: _, stream_id, total_size, bytes_sent } => {
+            eprintln!("📊 [UI-READER] Progreso: stream={}, {}/{} bytes", 
+                    stream_id, bytes_sent, total_size);
+            app.file_transfer_manager.update_progress(stream_id, bytes_sent);
+        }
         _ => {
             eprintln!("⚠️  [UI-READER] Evento no manejado: {:?}", event);
         }

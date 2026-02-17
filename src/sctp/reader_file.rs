@@ -41,49 +41,6 @@ fn close_stream(
     });
 }
 
-fn process_file_transfer(
-    mut file: File,
-    network_tx: &SyncSender<NetworkCommand>,
-    stop_rx: &Receiver<u8>,
-    stream_id: u16,
-    chunk_size: usize,
-) -> Result<(), ()> {
-    let mut buffer = vec![0u8; chunk_size];
-    let mut sequence: u64 = 0;
-    let window_size = load_int_or_default("sctp", "max_chunks_in_flight", 5);
-    let mut pending_chunks = 0u64;
-
-    loop {
-        if sequence == window_size {
-            match stop_rx.recv() {
-                Ok(_) => {
-                    sequence = 0;
-                    pending_chunks = pending_chunks.saturating_sub(window_size);
-                    continue;
-                }
-                Err(_) => return Err(()),
-            }
-        }
-        
-        let read_bytes = match file.read(&mut buffer) {
-            Ok(0) => break, 
-            Ok(n) => n,
-            Err(_) => return Err(()),
-        };
-        
-        send_chunk_to_network(
-            network_tx,
-            stream_id,
-            sequence,
-            &buffer[..read_bytes],
-        )?;
-
-        sequence += 1;
-        pending_chunks += 1;
-    }
-    Ok(())
-}
-
 fn finalize_transfer(
     transfer_result: Result<(), ()>,
     network_tx: &SyncSender<NetworkCommand>,
@@ -108,6 +65,65 @@ fn finalize_transfer(
     }
 }
 
+fn process_file_transfer(
+    mut file: File,
+    network_tx: &SyncSender<NetworkCommand>,
+    stop_rx: &Receiver<u8>,
+    stream_id: u16,
+    chunk_size: usize,
+    path: &Path,
+    total_size: u64,
+    ui_tx: &Sender<UiEvent>,
+) -> Result<(), ()> {
+    let mut buffer = vec![0u8; chunk_size];
+    let mut sequence: u64 = 0;
+    let window_size = load_int_or_default("sctp", "max_chunks_in_flight", 5);
+    let mut pending_chunks = 0u64;
+    let mut bytes_sent: u64 = 0;
+    let mut window_bytes: u64 = 0;
+
+    loop {
+        if sequence == window_size {
+            match stop_rx.recv() {
+                Ok(_) => {
+                    sequence = 0;
+                    bytes_sent += window_bytes;
+                    window_bytes = 0;
+                    pending_chunks = pending_chunks.saturating_sub(window_size);
+
+                    let _ = ui_tx.send(UiEvent::TransferSending {
+                        path: path.to_path_buf(),
+                        stream_id,
+                        total_size,
+                        bytes_sent,
+                    });
+
+                    continue;
+                }
+                Err(_) => return Err(()),
+            }
+        }
+
+        let read_bytes = match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => return Err(()),
+        };
+
+        send_chunk_to_network(
+            network_tx,
+            stream_id,
+            sequence,
+            &buffer[..read_bytes],
+        )?;
+
+        sequence += 1;
+        pending_chunks += 1;
+        window_bytes += read_bytes as u64;
+    }
+    Ok(())
+}
+
 pub fn reader_file_thread(
     network_tx: SyncSender<NetworkCommand>,
     stop_rx: Receiver<u8>,
@@ -120,23 +136,33 @@ pub fn reader_file_thread(
         "file_chunk_size",
         16 * 1024,
     );
+
+    let total_size = std::fs::metadata(&path)
+        .map(|m| m.len())
+        .unwrap_or(0);
+
     let file = match open_file_for_reading(&path) {
         Ok(f) => f,
         Err(_) => {
             close_stream(&network_tx, stream_id);
-            let _ = ui_tx.send(UiEvent::TransferFailed { 
-                path: path.clone() 
+            let _ = ui_tx.send(UiEvent::TransferFailed {
+                path: path.clone()
             });
             return;
         }
     };
+
     let transfer_result = process_file_transfer(
         file,
         &network_tx,
         &stop_rx,
         stream_id,
         chunk_size,
+        &path,
+        total_size,
+        &ui_tx,
     );
+
     finalize_transfer(
         transfer_result,
         &network_tx,

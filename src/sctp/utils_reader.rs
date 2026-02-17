@@ -92,7 +92,6 @@ pub fn cancel_transfer(
         Some(s) => s,
         None => return,
     };
-    
     let cancel_type = load_u8_or_default("sctp", "file_message_type_cancel", 0x14);
 
     let _ = stream.stop_tx().send(1);

@@ -1,3 +1,4 @@
+#[derive(Debug)]
 pub enum SendState {
     Opening,            // pedí open_stream
     WaitingDcepAck,     // mandé DCEP

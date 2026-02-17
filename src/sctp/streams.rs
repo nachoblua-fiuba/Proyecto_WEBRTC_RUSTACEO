@@ -17,6 +17,8 @@ pub struct AssocState {
     pub handle: AssociationHandle,
     pub assoc: Association,
 }
+
+#[derive(Debug)]
 pub struct OutgoingStream {
     stream_id: u16,
     path: PathBuf,

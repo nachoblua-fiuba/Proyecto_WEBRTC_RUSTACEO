@@ -78,7 +78,9 @@ fn handle_file_transfer_packet(
             let _ = writer_to_reader_tx.send(FileTransferMessage::Reject { stream_id });
         }
         t if t == msg_types.cancel => {
-            let _ = file_writer.cancel_transfer(stream_id);
+            if let Ok(Some(path)) = file_writer.cancel_transfer(stream_id) {
+                let _ = ui_tx.send(UiEvent::TransferCanceled { path: path.clone() });
+            }
             let _ = writer_to_reader_tx.send(FileTransferMessage::Cancel { stream_id });
         }
         t if t == msg_types.ready => {
@@ -109,6 +111,7 @@ fn handle_ui_command_writer(
     file_writer: &mut FileWriter,
 ) {
     if let UiEvent::CancelFile { stream_id } = cmd {
+        println!("ENTRA");
         let _ = file_writer.cancel_transfer(stream_id);
         
         let cancel_type = load_u8_or_default("sctp", "file_message_type_cancel", 0x14);

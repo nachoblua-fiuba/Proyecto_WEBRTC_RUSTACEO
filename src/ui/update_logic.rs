@@ -238,6 +238,15 @@ fn process_writer_event(app: &mut ChatApp, event: UiEvent) {
                 app.file_transfer_manager.set_state(stream_id, FileTransferState::Failed);
             }
         }
+        UiEvent::TransferCanceled { path } => {
+            eprintln!("🚫 [UI-WRITER] Transfer cancelado remotamente: {:?}", path);
+            if let Some(stream_id) = app.file_transfer_manager.find_by_path(&path) {
+                app.file_transfer_manager.set_state(
+                    stream_id,
+                    FileTransferState::Canceled,
+                );
+            }
+        }
         _ => {}
     }
 }

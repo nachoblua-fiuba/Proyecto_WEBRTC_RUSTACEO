@@ -32,6 +32,10 @@ use crate::sctp::streams::NetworkAddrs;
 pub fn drain_stream(stream: &mut Stream<'_>, evt_tx: &SyncSender<(u16, Vec<u8>)>, stream_id: u16) {
     
     let accumulated = drain_stream_bytes(stream);
+    println!("Accumulated: {}", accumulated.len());
+    if accumulated.len() == 0 {
+        let _ = evt_tx.send((stream_id, create_stream_finished_signal()));
+    }
     send_stream_event(evt_tx, stream_id, accumulated);
 }
 

@@ -192,12 +192,15 @@ impl FileWriter {
         }
     }
 
-    pub fn cancel_transfer(&mut self, stream_id: u16) -> io::Result<()> {
+    pub fn cancel_transfer(&mut self, stream_id: u16) -> io::Result<Option<PathBuf>> {
         if let Some(incoming) = self.active_files.remove(&stream_id) {
+            let filepath = incoming.filepath.clone();
             drop(incoming.file);
-            std::fs::remove_file(&incoming.filepath)?;
+            std::fs::remove_file(&filepath)?;
+            Ok(Some(filepath))
+        } else {
+            Ok(None)
         }
-        Ok(())
     }
 
     pub fn is_transfer_accepted(&self, stream_id: u16) -> bool {

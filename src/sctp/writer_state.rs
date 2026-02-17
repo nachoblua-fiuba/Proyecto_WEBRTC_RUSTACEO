@@ -132,6 +132,9 @@ impl FileWriter {
                 "No hay metadata pendiente para este stream"
             ))?;
 
+        // ← Resolver conflicto de nombre
+        let save_path = FileWriter::resolve_unique_path(save_path);
+
         // Crear el archivo en la ruta elegida
         let file = File::create(&save_path)?;
 
@@ -159,6 +162,7 @@ impl FileWriter {
         self.active_files.insert(stream_id, incoming);
         Ok(())
     }
+
 
     /// La UI llama esto cuando el usuario rechaza
     pub fn reject_transfer(&mut self, stream_id: u16) -> bool {
@@ -223,6 +227,35 @@ impl FileWriter {
     /// Se debe llamar DESPUÉS de enviar UiEvent::TransferCompleted
     pub fn cleanup_completed(&mut self, stream_id: u16) {
         self.active_files.remove(&stream_id);
+    }
+
+    pub fn resolve_unique_path(path: PathBuf) -> PathBuf {
+        if !path.exists() {
+            return path;
+        }
+
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("file")
+            .to_string();
+
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| format!(".{}", e))
+            .unwrap_or_default();
+
+        let parent = path.parent().unwrap_or(std::path::Path::new("."));
+
+        let mut counter = 1u32;
+        loop {
+            let candidate = parent.join(format!("{} ({}){}", stem, counter, ext));
+            if !candidate.exists() {
+                return candidate;
+            }
+            counter += 1;
+        }
     }
 
 }

@@ -41,7 +41,6 @@ pub fn handle_open_stream(
     response_tx: Sender<Result<u16, FileHandlerError<()>>>,
 ) {
     let stream_id = *next_stream_id;
-    eprintln!("🟡 [OPEN_STREAM] Intentando abrir stream {}", stream_id);
     
     *next_stream_id = next_stream_id.wrapping_add(2);
     
@@ -55,8 +54,6 @@ pub fn handle_open_stream(
                 eprintln!("⚠️ [OPEN_STREAM] Warning: No se pudo configurar low threshold para stream {}: {:?}", 
                     stream_id, e);
             }
-            eprintln!("✅ [OPEN_STREAM] Stream {} abierto exitosamente (low_threshold: {} bytes)", 
-                stream_id, chunk_size);
             
             let _ = response_tx.send(Ok(stream_id));
         }
@@ -76,8 +73,6 @@ pub fn handle_close_stream(
     if let Ok(mut stream) = association.stream(stream_id) {
         let _ = drain_stream_bytes(&mut stream);
         let _ = stream.finish();
-        //let _ = stream.stop();
-        println!("[handle_close_stream] Stream {} marcado como finished", stream_id);
     }
     Ok(())
 }
@@ -125,7 +120,6 @@ pub fn handle_write_stream_single(
         pending.push_back(PendingWrite::new_single(stream_id, data));
         return Ok(());
     }
-
     match stream.write(&data) {
         Ok(n) if n == data.len() => {
             Ok(())

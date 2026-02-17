@@ -18,7 +18,6 @@ fn init_outgoing_stream(
     network_tx: &SyncSender<NetworkCommand>,
     active_streams: &mut HashMap<u16, OutgoingStream>,
 ) -> Result<(), FileHandlerError<()>> {
-    eprintln!("🟡 [INIT_STREAM] Inicializando stream {}, path={:?}", stream_id, path);
     
     let stream = OutgoingStream::new(stream_id, path);
     active_streams.insert(stream_id, stream);
@@ -29,16 +28,13 @@ fn init_outgoing_stream(
             "data_channel_label",
             "default",
         );
-        eprintln!("🟡 [INIT_STREAM] Creando DCEP para stream {}", stream_id);
         let dcep = dcep_channel_open(&label, true, true);
         
-        eprintln!("🟡 [INIT_STREAM] Enviando DCEP al network para stream {}", stream_id);
         network_tx.send(NetworkCommand::WriteStream {
             stream_id,
             data: dcep,
         })?;
         
-        eprintln!("✅ [INIT_STREAM] DCEP enviado exitosamente para stream {}", stream_id);
         
         if let Some(stream) = active_streams.get_mut(&stream_id) {
             stream.change_state(SendState::WaitingDcepAck);
@@ -47,7 +43,6 @@ fn init_outgoing_stream(
     })();
     
     if result.is_err() {
-        eprintln!("🔴 [INIT_STREAM] ERROR en stream {}: {:?}", stream_id, result);
         active_streams.remove(&stream_id);
         let _ = network_tx.send(NetworkCommand::CloseStream {
             stream_id,
@@ -62,15 +57,11 @@ pub fn send_file(
     network_tx: &SyncSender<NetworkCommand>,
     active_streams: &mut HashMap<u16, OutgoingStream>,
 ) -> Result<u16, FileHandlerError<()>> {
-    eprintln!("🟡 [SEND_FILE] Pidiendo stream para {:?}", path);
     
     let (response_tx, response_rx) = mpsc::channel();
     network_tx.send(NetworkCommand::OpenStream { response_tx })?;
     
-    eprintln!("🟡 [SEND_FILE] Esperando respuesta del network...");
     let stream_id = response_rx.recv()??;
-    
-    eprintln!("✅ [SEND_FILE] Network asignó stream_id={}", stream_id);
     
     init_outgoing_stream(
         stream_id,

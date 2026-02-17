@@ -20,14 +20,12 @@ fn handle_dcep_packet(
     network_tx: &SyncSender<NetworkCommand>,
 ) -> bool {
     if is_dcep_open_packet(data) {
-        eprintln!("📨 [WRITER] Recibido DCEP OPEN en stream {}", stream_id);
         
         let dcep_policy = DcepPolicy::load();
         let decision = analyze_dcep_open(data, &dcep_policy);
 
         match decision {
             DcepDecision::Accept(ack_bytes) => {
-                eprintln!("✅ [WRITER] Aceptando DCEP, enviando ACK ({} bytes)", ack_bytes.len());
                 let _ = writer_to_reader_tx.send(FileTransferMessage::DeepAck { stream_id });
                 let _ = network_tx.send(NetworkCommand::WriteStream {
                     stream_id,
@@ -35,7 +33,6 @@ fn handle_dcep_packet(
                 });
             }
             DcepDecision::Reject => {
-                eprintln!("❌ [WRITER] Rechazando DCEP");
                 let _ = writer_to_reader_tx.send(FileTransferMessage::Reject { stream_id });
             }
         }
@@ -43,7 +40,6 @@ fn handle_dcep_packet(
     }
 
     if is_dcep_ack_packet(data) {
-        eprintln!("📨 [WRITER] Recibido DCEP ACK en stream {}", stream_id);
         let _ = writer_to_reader_tx.send(FileTransferMessage::DeepAck { stream_id });
         return true;
     }
@@ -111,7 +107,6 @@ fn handle_ui_command_writer(
     file_writer: &mut FileWriter,
 ) {
     if let UiEvent::CancelFile { stream_id } = cmd {
-        println!("ENTRA");
         let _ = file_writer.cancel_transfer(stream_id);
         
         let cancel_type = load_u8_or_default("sctp", "file_message_type_cancel", 0x14);

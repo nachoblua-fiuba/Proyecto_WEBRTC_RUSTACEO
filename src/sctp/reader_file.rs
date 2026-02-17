@@ -12,7 +12,6 @@ use crate::config::utils::{load_int_or_default};
 
 
 fn open_file_for_reading(path: &PathBuf) -> Result<File, std::io::Error> {
-    println!("🟡🟡Entro a open file🟡🟡");
     File::open(path)
 }
 
@@ -81,7 +80,6 @@ fn process_file_transfer(
     let mut pending_chunks = 0u64;
     let mut bytes_sent: u64 = 0;
     let mut window_bytes: u64 = 0;
-
     loop {
         if sequence == window_size {
             match stop_rx.recv() {
@@ -103,23 +101,29 @@ fn process_file_transfer(
                 Err(_) => return Err(()),
             }
         }
-
         let read_bytes = match file.read(&mut buffer) {
             Ok(0) => break,
             Ok(n) => n,
             Err(_) => return Err(()),
         };
-
         send_chunk_to_network(
             network_tx,
             stream_id,
             sequence,
             &buffer[..read_bytes],
         )?;
-
         sequence += 1;
         pending_chunks += 1;
         window_bytes += read_bytes as u64;
+    }
+    if window_bytes > 0 {
+        bytes_sent += window_bytes;
+        let _ = ui_tx.send(UiEvent::TransferSending {
+            path: path.to_path_buf(),
+            stream_id,
+            total_size,
+            bytes_sent,
+        });
     }
     Ok(())
 }

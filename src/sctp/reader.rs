@@ -47,22 +47,18 @@ pub fn handle_writer_event(
 ) {
     match msg {
         FileTransferMessage::Accept { stream_id } => {
-            eprintln!("📨 [READER] Recibido ACCEPT para stream {}", stream_id);
             handle_accept(stream_id, network_tx, active_streams, ui_tx);
         }
 
         FileTransferMessage::Reject { stream_id } => {
-            eprintln!("📨 [READER] Recibido REJECT para stream {}", stream_id);
             handle_reject(stream_id, network_tx, active_streams, ui_tx);
         }
 
         FileTransferMessage::Cancel { stream_id } => {
-            eprintln!("📨 [READER] Recibido CANCEL para stream {}", stream_id);
             cancel_transfer(stream_id, network_tx, active_streams, ui_tx);
         }
 
         FileTransferMessage::DeepAck { stream_id } => {
-            eprintln!("📨 [READER] Recibido DCEP ACK para stream {}", stream_id);
             handle_dcep_ack(stream_id, network_tx, active_streams, ui_tx);
         }
         FileTransferMessage::ChunksReady { stream_id } => {

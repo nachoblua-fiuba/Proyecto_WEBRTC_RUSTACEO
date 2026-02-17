@@ -17,7 +17,7 @@ pub mod writer_state;
 
 pub use file_handler::FileHandler;
 pub use errors::FileHandlerError;
-pub use network_protocol::{NetworkCommand, PendingWrite};
+pub use network_protocol::{NetworkCommand};
 pub use file_transfer_message::FileTransferMessage;
 pub use streams::OutgoingStream;
 pub use reader_state::SendState;

@@ -10,6 +10,7 @@ use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Instant;
+use crate::ui::file_interface::FileTransferState;
 use crate::media_capture_n_encoding::audio_manager::AudioManager;
 
 pub fn handle_login(app: &mut ChatApp) {
@@ -261,6 +262,19 @@ fn update_local_frames(app: &mut ChatApp, ctx: &egui::Context, setup: &CallSetup
 }
 
 pub fn end_call(app: &mut ChatApp) {
+
+    if let Some(ref sctp_manager) = app.sctp_manager {
+        for transfer in &app.file_transfer_manager.transfers {
+            if transfer.is_incoming 
+                && (transfer.state == FileTransferState::Receiving 
+                    || transfer.state == FileTransferState::WaitingAccept) 
+            {
+                let _ = sctp_manager.ui_tx_writer.send(
+                    UiEvent::CancelFile { stream_id: transfer.stream_id }
+                );
+            }
+        }
+    }
     // Señalar shutdown
     if let Some(setup) = &app.call_setup
         && let Ok(mut lock) = setup.shutdown.write() {

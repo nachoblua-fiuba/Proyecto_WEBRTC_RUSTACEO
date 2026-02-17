@@ -1,7 +1,5 @@
 use std::sync::mpsc::Sender;
 use sctp_proto::{Association, PayloadProtocolIdentifier, Stream};
-use std::collections::VecDeque;
-use crate::sctp::network_protocol::PendingWrite;
 use crate::sctp::errors::FileHandlerError;
 use crate::config::utils::{load_u8_or_default, load_usize_or_default};
 use std::sync::mpsc::SyncSender;
@@ -66,10 +64,8 @@ pub fn handle_open_stream(
 
 pub fn handle_close_stream(
     association: &mut Association,
-    pending_writes: &mut VecDeque<PendingWrite>,
     stream_id: u16,
 ) -> Result<(), FileHandlerError<()>> {
-    pending_writes.retain(|pw| pw.stream_id() != stream_id);
     if let Ok(mut stream) = association.stream(stream_id) {
         let _ = drain_stream_bytes(&mut stream);
         let _ = stream.finish();
@@ -83,51 +79,15 @@ pub fn create_stream_finished_signal() -> Vec<u8> {
     vec![signal]
 }
 
-pub fn write_pending_chunks(
-    association: &mut Option<Association>,
-    pending: &mut VecDeque<PendingWrite>,
-) {
-    let Some(assoc) = association.as_mut() else { return };
-
-    let mut count = pending.len();
-    while count > 0 {
-        let mut pw = pending.pop_front().unwrap();
-        count -= 1;
-
-        if let Ok(mut stream) = assoc.stream(pw.stream_id()) {
-            if stream.is_writable() {
-                let remaining = pw.remaining();
-                if let Ok(n) = stream.write(remaining) {
-                    pw.advance(n);
-                }
-            }
-        }
-        if !pw.is_done() {
-            pending.push_back(pw);
-        }
-    }
-}
-
 pub fn handle_write_stream_single(
     association: &mut Association,
-    pending: &mut VecDeque<PendingWrite>,
     stream_id: u16,
     data: Vec<u8>,
 ) -> Result<(), FileHandlerError<()>> {
     let mut stream = association.stream(stream_id)?;
 
-    if !stream.is_writable() {
-        pending.push_back(PendingWrite::new_single(stream_id, data));
-        return Ok(());
-    }
     match stream.write(&data) {
-        Ok(n) if n == data.len() => {
-            Ok(())
-        }
-        Ok(n) => {
-            pending.push_back(PendingWrite::new_partial(stream_id, data, n));
-            Ok(())
-        }
+        Ok(_) => Ok(()),
         Err(e) => Err(e.into()),
     }
 }

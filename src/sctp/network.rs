@@ -1,13 +1,13 @@
 
 use crate::sctp::network_protocol::
-    {NetworkCommand, PendingWrite};
+    {NetworkCommand};
 use std::{
     net::SocketAddr, sync::mpsc::{Receiver, Sender, SyncSender}, time::Instant,
     sync::Arc,
 };
 use crate::sctp::utils_command::
     {handle_open_stream, handle_write_stream_single, handle_close_stream,
-    create_stream_finished_signal, write_pending_chunks, drain_stream_bytes,
+    create_stream_finished_signal, drain_stream_bytes,
     send_stream_event};
 
 use sctp_proto::{
@@ -19,7 +19,6 @@ use sctp_proto::{
     ClientConfig,
     TransportConfig,
 };
-use std::collections::VecDeque;
 use std::time::Duration;
 use std::sync::mpsc::RecvTimeoutError;
 use crate::config::utils::{load_int_or_default, load_u8_or_default};
@@ -130,7 +129,6 @@ pub fn process_commands(
     cmd_rx: &Receiver<NetworkCommand>,
     association: &mut Option<Association>,
     next_stream_id: &mut u16,
-    pending_writes: &mut VecDeque<PendingWrite>,
 ) {
     let Some(assoc) = association.as_mut() else {
         return;
@@ -146,7 +144,6 @@ pub fn process_commands(
                 
                 if let Err(e) = handle_write_stream_single(
                     assoc,
-                    pending_writes,
                     stream_id,
                     data,
                 ) {
@@ -155,7 +152,7 @@ pub fn process_commands(
             }
 
             NetworkCommand::CloseStream { stream_id } => {
-                let _ = handle_close_stream(assoc, pending_writes, stream_id);
+                let _ = handle_close_stream(assoc, stream_id);
             }
 
             NetworkCommand::Shutdown => {
@@ -222,11 +219,9 @@ fn handle_udp_receive(
 
 fn process_association_tasks(
     association: &mut Option<Association>,
-    pending_writes: &mut VecDeque<PendingWrite>,
     udp_tx: &Sender<Vec<u8>>,
 ) {
     process_timeouts(association, Instant::now());
-    write_pending_chunks(association, pending_writes);
     send_transmit_via_udp(association, udp_tx);
 }
 
@@ -249,13 +244,12 @@ pub fn network_loop(
 
     let (udp_rx, udp_tx) = udp;
     let mut next_stream_id: u16 = initial_stream_id;
-    let mut pending_writes: VecDeque<PendingWrite> = VecDeque::new();
     let sleep_duration = Duration::from_millis(
         load_int_or_default("sctp", "network_loop_max_sleep", 5)
     );
 
     loop {
-        process_commands(&cmd_rx, &mut association, &mut next_stream_id, &mut pending_writes);
+        process_commands(&cmd_rx, &mut association, &mut next_stream_id);
 
         let should_continue = handle_udp_receive(
             &udp_rx,
@@ -271,6 +265,6 @@ pub fn network_loop(
             break;
         }
         
-        process_association_tasks(&mut association, &mut pending_writes, &udp_tx);
+        process_association_tasks(&mut association, &udp_tx);
     }
 }

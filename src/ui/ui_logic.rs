@@ -118,8 +118,6 @@ pub fn initiate_call(app: &mut ChatApp, callee_id: u64) {
     if let Some(peer) = &app.peer {
         let (tx, rx) = mpsc::channel();
         let peer_clone = Arc::clone(peer);
-        let input_idx = app.selected_input_index;
-        let output_idx = app.selected_output_index;
 
         thread::spawn(move || {
             let mut peer_lock = match peer_clone.lock() {
@@ -128,9 +126,7 @@ pub fn initiate_call(app: &mut ChatApp, callee_id: u64) {
             };
             let result = call_logic::initiate_call(
                 &mut peer_lock, 
-                callee_id, 
-                input_idx, 
-                output_idx
+                callee_id
             );
             let _ = tx.send(result);
         });
@@ -158,8 +154,6 @@ pub fn accept_incoming_call(app: &mut ChatApp) {
         let (tx, rx) = mpsc::channel();
         let peer_clone = Arc::clone(peer);
         let users_clone = app.users.clone();
-        let input_idx = app.selected_input_index;
-        let output_idx = app.selected_output_index;
 
         thread::spawn(move || {
             let mut peer_lock = match peer_clone.lock() {
@@ -169,9 +163,7 @@ pub fn accept_incoming_call(app: &mut ChatApp) {
             let result = call_logic::accept_call(
                 &mut peer_lock, 
                 caller_id, 
-                users_clone,
-                input_idx,
-                output_idx
+                users_clone
             );
             let _ = tx.send(result);
         });

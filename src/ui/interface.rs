@@ -2,7 +2,6 @@ use crate::config::utils::{load_int, load_string};
 use crate::peer::peer_logic::Peer;
 use crate::rtp::rtcp_stats::RtcpStats;
 use crate::sctp::file_transfer_message::UiEvent;
-use crate::ui::audio_logic::{AudioDeviceInfo, get_input_devices, get_output_devices};
 use crate::ui::call_logic::{CallSetup, UserInfo};
 use crate::ui::ui_logic;
 use crate::ui::update_logic;
@@ -12,7 +11,6 @@ use std::time::Instant;
 use crate::ui::file_interface::{FileTransferManager};
 use crate::ui::file_transfer_logic::SctpManager;
 use std::sync::atomic::Ordering;
-use crate::media_capture_n_encoding::audio_manager::AudioManager;
 
 #[derive(Default, PartialEq)]
 pub enum AppState {
@@ -60,12 +58,6 @@ pub struct ChatApp {
 
     pub is_muted: bool,
 
-    //indices devices
-    pub available_input_names: Vec<AudioDeviceInfo>,
-    pub available_output_names: Vec<AudioDeviceInfo>,
-    pub selected_input_index: Option<usize>,
-    pub selected_output_index: Option<usize>,
-
     //Archivos
     pub file_transfer_manager: FileTransferManager,
     pub sctp_manager: Option<SctpManager>,
@@ -89,8 +81,6 @@ fn load_port() -> u16 {
 
 impl Default for ChatApp {
     fn default() -> Self {
-        let available_input_names = get_input_devices();
-        let available_output_names = get_output_devices();
         Self {
             state: AppState::Login,
             server_ip: load_server(),
@@ -114,10 +104,6 @@ impl Default for ChatApp {
             latest_stats: None,
             call_recieved_time: None,
             is_muted: false,
-            available_input_names,
-            available_output_names,
-            selected_input_index: None,
-            selected_output_index: None,
             file_transfer_manager: FileTransferManager::default(),
             sctp_manager: None,
             sctp_rx_reader: None,
@@ -222,60 +208,6 @@ impl ChatApp {
 
             ui.horizontal(|ui| {
                 ui.heading("Usuarios Conectados");
-                ui.add_space(20.0);
-                
-                // Menú desplegable para dispositivo de entrada
-                ui.label("Micrófono:");
-                    egui::ComboBox::from_id_salt("input_device")
-                        .selected_text(
-                            self.selected_input_index
-                                .and_then(|cpal_idx| self.available_input_names.iter().find(|d| d.cpal_index == cpal_idx))
-                                .or_else(|| self.available_input_names.first())
-                                .map(|info| info.display_name.as_str())
-                                .unwrap_or("Sin dispositivos")
-                        )
-                        .show_ui(ui, |ui| {
-                            // Listar todos los dispositivos
-                            for (_id, device_info) in self.available_input_names.iter().enumerate() {
-                                ui.selectable_value(
-                                    &mut self.selected_input_index, 
-                                    Some(device_info.cpal_index), 
-                                    format!("{}: {}", device_info.cpal_index, device_info.display_name)
-                                );
-                            }
-                        });
-                    
-                    ui.add_space(10.0);
-                    
-                    // Menú desplegable para dispositivo de salida
-                    ui.label("Altavoces:");
-                    egui::ComboBox::from_id_salt("output_device")
-                        .selected_text(
-                            self.selected_output_index
-                                .and_then(|cpal_idx| self.available_output_names.iter().find(|d| d.cpal_index == cpal_idx))
-                                .or_else(|| self.available_output_names.first())
-                                .map(|info| info.display_name.as_str())
-                                .unwrap_or("Sin dispositivos")
-                        )
-                        .show_ui(ui, |ui| {
-                            // Listar todos los dispositivos
-                            for (_id, device_info) in self.available_output_names.iter().enumerate() {
-                                ui.selectable_value(
-                                    &mut self.selected_output_index, 
-                                    Some(device_info.cpal_index), 
-                                    format!("{}: {}", device_info.cpal_index, device_info.display_name)
-                                );
-                            }
-                        });
-                
-                ui.add_space(5.0);
-                
-                // Botón para refrescar lista de dispositivos
-                if ui.button("🔄").on_hover_text("Refrescar dispositivos de audio").clicked() {
-                    self.available_input_names = get_input_devices();
-                    self.available_output_names = get_output_devices();
-                }
-                
                 ui.add_space(20.0);
                 if ui.button("Cerrar Sesion").clicked() {
                     ui_logic::logout(self);

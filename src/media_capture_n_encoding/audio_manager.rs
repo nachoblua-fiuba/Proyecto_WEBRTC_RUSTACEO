@@ -35,113 +35,16 @@ impl AudioManager {
         })
     }
 
-    pub fn get_devices_by_index(
-        input_idx: Option<usize>,
-        output_idx: Option<usize>
-    ) -> Result<(cpal::Device, cpal::Device), String> {
+    pub fn get_default_devices() -> Result<(cpal::Device, cpal::Device), String> {
         let host = cpal::default_host();
         
-        // Input
-        let input = if let Some(idx) = input_idx {
-            host.input_devices()
-                .map_err(|error| error.to_string())?
-                .nth(idx)
-                .ok_or("Índice de input inválido")?
-        } else {
-            host.default_input_device()
-                .ok_or("No hay dispositivo de entrada")?
-        };
+        let input = host.default_input_device()
+            .ok_or("No hay dispositivo de entrada por defecto")?;
         
-        // Output
-        let output = if let Some(idx) = output_idx {
-            host.output_devices()
-                .map_err(|error| error.to_string())?
-                .nth(idx)
-                .ok_or("Índice de output inválido")?
-        } else {
-            host.default_output_device()
-                .ok_or("No hay dispositivo de salida")?
-        };
+        let output = host.default_output_device()
+            .ok_or("No hay dispositivo de salida por defecto")?;
         
         Ok((input, output))
-    }
-
-    pub fn list_input_devices() -> Result<Vec<String>, String> {
-        let host = cpal::default_host();
-        host.input_devices()
-            .map_err(|error| error.to_string())?
-            .map(|device| Ok(device.name().unwrap_or("Desconocido".to_string())))
-            .collect()
-    }
-    
-    pub fn list_output_devices() -> Result<Vec<String>, String> {
-        let host = cpal::default_host();
-        host.output_devices()
-            .map_err(|error| error.to_string())?
-            .map(|device| Ok(device.name().unwrap_or("Desconocido".to_string())))
-            .collect()
-    }
-
-    /// Ésta es la función clave: Pregunta en la consola igual que tu prueba
-    pub fn select_devices_interactive() -> Result<(cpal::Device, cpal::Device), String> {
-        let host = cpal::default_host();
-
-        println!("\n=== CONFIGURACIÓN DE AUDIO (RoomRTC) ===");
-
-        // --- SELECCIÓN DE INPUT ---
-        println!("\nDispositivos de ENTRADA disponibles:");
-        let input_devices: Vec<_> = host.input_devices().map_err(|e| e.to_string())?.collect();
-        
-        if input_devices.is_empty() {
-            return Err("No se encontraron micrófonos".to_string());
-        }
-
-        for (i, device) in input_devices.iter().enumerate() {
-            println!("  [{}] {}", i, device.name().unwrap_or("Desconocido".to_string()));
-        }
-
-        print!("\nSelecciona dispositivo de ENTRADA (número, o Enter para default): ");
-        io::stdout().flush().map_err(|e| e.to_string())?;
-        let mut input_choice = String::new();
-        io::stdin().read_line(&mut input_choice).map_err(|e| e.to_string())?;
-
-        let input_device = if input_choice.trim().is_empty() {
-            host.default_input_device().ok_or("No hay input default")?
-        } else {
-            let idx: usize = input_choice.trim().parse().map_err(|_| "Índice inválido")?;
-            input_devices.into_iter().nth(idx).ok_or("Índice fuera de rango")?
-        };
-
-        // --- SELECCIÓN DE OUTPUT ---
-        println!("\nDispositivos de SALIDA disponibles:");
-        let output_devices: Vec<_> = host.output_devices().map_err(|e| e.to_string())?.collect();
-        
-        if output_devices.is_empty() {
-            return Err("No se encontraron parlantes".to_string());
-        }
-
-        for (i, device) in output_devices.iter().enumerate() {
-            println!("  [{}] {}", i, device.name().unwrap_or("Desconocido".to_string()));
-        }
-
-        print!("Selecciona dispositivo de SALIDA (número, o Enter para default): ");
-        io::stdout().flush().map_err(|e| e.to_string())?;
-        let mut output_choice = String::new();
-        io::stdin().read_line(&mut output_choice).map_err(|e| e.to_string())?;
-
-        let output_device = if output_choice.trim().is_empty() {
-            host.default_output_device().ok_or("No hay output default")?
-        } else {
-            let idx: usize = output_choice.trim().parse().map_err(|_| "Índice inválido")?;
-            output_devices.into_iter().nth(idx).ok_or("Índice fuera de rango")?
-        };
-
-        println!("\n✅ Audio Configurado:");
-        println!("   Input: {}", input_device.name().unwrap_or_default());
-        println!("   Output: {}", output_device.name().unwrap_or_default());
-        println!("----------------------------------------\n");
-
-        Ok((input_device, output_device))
     }
 
     pub fn start_capture(

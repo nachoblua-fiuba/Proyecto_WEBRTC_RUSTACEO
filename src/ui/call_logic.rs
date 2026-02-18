@@ -88,9 +88,7 @@ pub fn get_users(peer: &mut Peer) -> Result<(), PeerError> {
 /// Iniciar llamada (caller)
 pub fn initiate_call(
     peer: &mut Peer, 
-    callee_id: u64,
-    input_idx: Option<usize>,
-    output_idx: Option<usize>
+    callee_id: u64
 ) -> Result<Option<CallSetup>, String> {
     let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
     logger.info(&format!(
@@ -122,9 +120,7 @@ pub fn initiate_call(
                 v_recv,
                 a_send,
                 a_recv,
-                true,
-                input_idx,
-                output_idx
+                true
             )?;
             logger.info("[Logic] Llamada iniciada exitosamente");
             Ok(Some(setup))
@@ -140,9 +136,7 @@ pub fn initiate_call(
 pub fn accept_call(
     peer: &mut Peer,
     caller_id: u64,
-    users: Vec<UserInfo>,
-    input_idx: Option<usize>,
-    output_idx: Option<usize>
+    users: Vec<UserInfo>
 ) -> Result<Option<CallSetup>, String> {
     let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
     let caller = users.iter().find(|u| u.id == caller_id);
@@ -168,9 +162,7 @@ pub fn accept_call(
                 v_recv,
                 a_send,
                 a_recv,
-                false,
-                input_idx,
-                output_idx
+                false
             )?;
             logger.info("[Logic] Llamada aceptada exitosamente");
             Ok(Some(setup))
@@ -307,9 +299,7 @@ fn setup_pipelines(
     ssrc_receiver: u32,
     audio_ssrc_sender: u32,
     audio_ssrc_receiver: u32,
-    is_caller: bool,
-    input_idx: Option<usize>,
-    output_idx: Option<usize>
+    is_caller: bool
 ) -> Result<CallSetup, String> {
     let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
     logger.info("[Logic] Configurando pipeline bidireccional de video...");
@@ -452,11 +442,6 @@ fn setup_pipelines(
     let is_muted = Arc::new(AtomicBool::new(false));
     let is_muted_clone = Arc::clone(&is_muted);
 
-    let (input_device, output_device) = AudioManager::get_devices_by_index(input_idx, output_idx)
-        .map_err(|e| {
-            logger.error(&format!("Error obteniendo dispositivos de audio: {}", e));
-            e
-        })?;
 
     // Iniciar el pipeline en un thread separado
     thread::spawn(move || {
@@ -471,10 +456,7 @@ fn setup_pipelines(
             rtcp_rx,
             rtp_send_tx,
             rtcp_send_tx,
-            Some(is_muted_clone),  // Pasar el Arc<AtomicBool> al pipeline
-            input_device,
-            output_device,
-
+            Some(is_muted_clone)
         ) {
             let logger = SimpleLogger::new("PIPELINE-THREAD", "videocall.log");
             logger.error(&format!("[PIPELINE-THREAD] Error: {:?}", e));

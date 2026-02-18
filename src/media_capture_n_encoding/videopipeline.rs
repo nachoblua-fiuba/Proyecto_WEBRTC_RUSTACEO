@@ -178,9 +178,7 @@ impl BidirectionalMediaPipeline {
         rtcp_rx: Receiver<BorrowedBuffer>,
         rtp_send_tx: Sender<Vec<u8>>,
         rtcp_send_tx: Sender<Vec<u8>>,
-        is_muted: Option<Arc<AtomicBool>>,
-        input_device: cpal::Device,
-        output_device: cpal::Device,
+        is_muted: Option<Arc<AtomicBool>>
     ) -> Result<(), MediaError> {
         if self.srtp_send.is_none()
             || self.srtp_recv.is_none()
@@ -199,7 +197,13 @@ impl BidirectionalMediaPipeline {
         let remote_rtp_addr = *rtp_send_transport.remote_addr();
         let remote_rtcp_addr = *rtcp_transport.remote_addr();
 
-        // CONFIGURACIÓN DE AUDIO        
+        // CONFIGURACIÓN DE AUDIO
+        let (input_device, output_device) = AudioManager::get_default_devices()
+            .map_err(|e| {
+                eprintln!("Error obteniendo dispositivos de audio: {}. Continuando sin audio.", e);
+                MediaError::CaptureError(e)
+            })?;
+        
         let audio_manager = Arc::new(AudioManager::new().map_err(|e| MediaError::UnknownError(e))?);
 
         // Canales para audio
@@ -1522,9 +1526,7 @@ pub fn create_bidirectional_pipeline(
     rtcp_rx: Receiver<BorrowedBuffer>,
     rtp_send_tx: Sender<Vec<u8>>,
     rtcp_send_tx: Sender<Vec<u8>>,
-    is_muted: Option<Arc<AtomicBool>>,
-    input_device: cpal::Device,  
-    output_device: cpal::Device,
+    is_muted: Option<Arc<AtomicBool>>
 ) -> Result<(), MediaError> {
     let mut pipeline = BidirectionalMediaPipeline::new(
         local_ssrc,
@@ -1546,8 +1548,6 @@ pub fn create_bidirectional_pipeline(
         rtcp_rx,
         rtp_send_tx,
         rtcp_send_tx,
-        is_muted,
-        input_device,
-        output_device,
+        is_muted
     )
 }

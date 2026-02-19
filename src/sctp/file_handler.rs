@@ -4,9 +4,7 @@ use std::sync::{mpsc::SyncSender};
 use crate::sctp::FileTransferMessage;
 
 pub struct FileHandler {
-    // Sender se clona, no necesita Arc
     network_tx: SyncSender<NetworkCommand>,
-    // Receiver NO se puede compartir, debe moverse a un solo hilo
     network_rx: Receiver<(u16, Vec<u8>)>,
     writer_to_reader_tx: Sender<FileTransferMessage>,
     writer_to_reader_rx: Receiver<FileTransferMessage>,

@@ -93,7 +93,7 @@ fn process_file_transfer(
     let mut buffer = vec![0u8; ctx.chunk_size];
     let mut sequence: u64 = 0;
 
-    let window_size = load_int_or_default("sctp", "max_chunks_in_flight", 5);
+    let window_size = load_int_or_default("sctp", "max_in_flight_chunks", 5);
 
     let mut pending_chunks = 0u64;
     let mut bytes_sent: u64 = 0;

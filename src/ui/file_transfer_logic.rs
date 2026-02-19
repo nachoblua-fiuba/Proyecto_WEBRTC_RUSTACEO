@@ -5,10 +5,8 @@ use crate::sctp::network::network_loop;
 use crate::sctp::streams::NetworkAddrs;
 use crate::sctp::file_transfers::file_transfers_thread_main;
 use crate::sctp::errors::FileHandlerError;
-use sctp_proto::{Endpoint, EndpointConfig, ServerConfig, TransportConfig};
 use std::net::SocketAddr;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Arc;
 use std::thread;
 
 pub type UdpRx = mpsc::Receiver<Vec<u8>>;
@@ -123,27 +121,6 @@ fn start_connection(
     let use_even_ids = local_addr < remote_addr;
     let initial_stream_id = if use_even_ids { 0 } else { 1 };
 
-    let transport = TransportConfig::default()
-        .with_max_receive_buffer_size(2_000_000)
-        .with_max_message_size(2_000_000)
-        .with_max_num_outbound_streams(100)
-        .with_max_num_inbound_streams(100)
-        .with_rto_initial_ms(10)  
-        .with_rto_min_ms(5)       
-        .with_rto_max_ms(50);    
-    
-    // Configurar ServerConfig con el TransportConfig
-    let mut server_cfg = ServerConfig::default();
-    server_cfg.transport = Arc::new(transport);
-    
-    // Crear endpoint (sin asociación)
-    let endpoint_config = Arc::new(EndpointConfig::default());
-    let endpoint = Endpoint::new(endpoint_config, Some(Arc::new(server_cfg)));
-    
-    // NO crear asociación aquí - network_loop lo hará
-    let association = None;
-    
-    // Crear NetworkAddrs
     let addrs = NetworkAddrs {
         local_addr,
         remote_addr,
@@ -154,16 +131,13 @@ fn start_connection(
     let (evt_tx, evt_rx) = mpsc::sync_channel::<(u16, Vec<u8>)>(8);
     let (writer_to_reader_tx, writer_to_reader_rx) = mpsc::channel();
     
-    // Spawn network thread
     thread::spawn(move || {
         network_loop(
-            endpoint,
-            association,      // ← Option<Association> = None
-            (udp_rx, udp_tx), // ← Tupla
+            (udp_rx, udp_tx),
             cmd_rx,
             evt_tx,
             initial_stream_id,
-            addrs,            // ← NetworkAddrs
+            addrs,
         );
     });
     

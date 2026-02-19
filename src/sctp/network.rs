@@ -18,14 +18,42 @@ use sctp_proto::{
     Stream,
     ClientConfig,
     TransportConfig,
+    ServerConfig,
+    EndpointConfig,
 };
 use std::time::Duration;
 use std::sync::mpsc::RecvTimeoutError;
-use crate::config::utils::{load_int_or_default, load_u8_or_default};
+use crate::config::utils::{load_int_or_default, load_u8_or_default, load_u32_or_default, load_u16_or_default};
 use std::net::IpAddr;
 use crate::media_capture_n_encoding::utils::BorrowedBuffer;
 type UdpChannels = (Receiver<BorrowedBuffer>, Sender<Vec<u8>>);
 use crate::sctp::streams::NetworkAddrs;
+
+
+fn load_transport_config() -> TransportConfig {
+    TransportConfig::default()
+        .with_max_receive_buffer_size(
+            load_u32_or_default("sctp", "max_receive_buffer_size", 2_000_000)
+        )
+        .with_max_message_size(
+            load_u32_or_default("sctp", "max_message_size", 2_000_000)
+        )
+        .with_max_num_outbound_streams(
+            load_u16_or_default("sctp", "max_num_outbound_streams", 100)
+        )
+        .with_max_num_inbound_streams(
+            load_u16_or_default("sctp", "max_num_inbound_streams", 100)
+        )
+        .with_rto_initial_ms(
+            load_int_or_default("sctp", "rto_initial_ms", 10)
+        )
+        .with_rto_min_ms(
+            load_int_or_default("sctp", "rto_min_ms", 5)
+        )
+        .with_rto_max_ms(
+            load_int_or_default("sctp", "rto_max_ms", 50)
+        )
+}
 
 /// Lee todos los datos disponibles de un stream SCTP y los envía al canal
 pub fn drain_stream(stream: &mut Stream<'_>, evt_tx: &SyncSender<(u16, Vec<u8>)>, stream_id: u16) {
@@ -167,14 +195,7 @@ fn setup_client_connection(
     association: &mut Option<Association>,
     remote_addr: SocketAddr,
 ) {
-    let transport = TransportConfig::default()
-        .with_max_receive_buffer_size(2_000_000)
-        .with_max_message_size(2_000_000)
-        .with_max_num_outbound_streams(100)
-        .with_max_num_inbound_streams(100)
-        .with_rto_initial_ms(10)  
-        .with_rto_min_ms(5)       
-        .with_rto_max_ms(50);  
+    let transport = load_transport_config();
     
     let client_cfg = ClientConfig {
         transport: Arc::new(transport),
@@ -224,14 +245,18 @@ fn process_association_tasks(
 }
 
 pub fn network_loop(
-    mut endpoint: Endpoint,
-    mut association: Option<Association>,
     udp: UdpChannels,
     cmd_rx: Receiver<NetworkCommand>,
     evt_tx: SyncSender<(u16, Vec<u8>)>,
     initial_stream_id: u16,
     addrs: NetworkAddrs,
 ) {
+    let transport = load_transport_config();
+    let mut server_cfg = ServerConfig::default();
+    server_cfg.transport = Arc::new(transport);
+    let endpoint_config = Arc::new(EndpointConfig::default());
+    let mut endpoint = Endpoint::new(endpoint_config, Some(Arc::new(server_cfg)));
+    let mut association = None;
     let local_ip = addrs.local_ip;
     let remote_addr = addrs.remote_addr;
     let local_addr = addrs.local_addr;

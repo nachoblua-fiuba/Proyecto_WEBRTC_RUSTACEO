@@ -23,10 +23,8 @@ pub enum AppState {
 }
 
 pub struct ChatApp {
-    // Estado actual
     pub state: AppState,
 
-    // Login/Register
     pub server_ip: String,
     pub server_port: u16,
     pub username: String,
@@ -41,14 +39,12 @@ pub struct ChatApp {
     pub users: Vec<UserInfo>,
     pub last_user_refresh: Instant,
 
-    // Llamada entrante
     pub incoming_caller_id: Option<u64>,
     pub incoming_caller_name: Option<String>,
 
     pub incoming_call_receiver: Option<mpsc::Receiver<(u64, String)>>,
     pub call_setup_receiver: Option<mpsc::Receiver<Result<Option<CallSetup>, String>>>,
 
-    // Llamada activa
     pub call_setup: Option<CallSetup>,
     pub remote_texture: Option<egui::TextureHandle>,
     pub local_texture: Option<egui::TextureHandle>,
@@ -58,11 +54,9 @@ pub struct ChatApp {
 
     pub is_muted: bool,
 
-    //Archivos
     pub file_transfer_manager: FileTransferManager,
     pub sctp_manager: Option<SctpManager>,
-    pub sctp_rx_reader: Option<mpsc::Receiver<UiEvent>>,
-    pub sctp_rx_writer: Option<mpsc::Receiver<UiEvent>>,
+    pub sctp_rx: Option<mpsc::Receiver<UiEvent>>,
 }
 
 fn load_server() -> String {
@@ -106,8 +100,7 @@ impl Default for ChatApp {
             is_muted: false,
             file_transfer_manager: FileTransferManager::default(),
             sctp_manager: None,
-            sctp_rx_reader: None,
-            sctp_rx_writer: None,
+            sctp_rx: None,
         }
     }
 }

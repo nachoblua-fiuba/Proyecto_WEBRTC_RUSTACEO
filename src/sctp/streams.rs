@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{Sender, Receiver};
-use crate::sctp::reader_state::SendState;
+use crate::sctp::file_transfer_message::SendState;
 use std::sync::mpsc;
 use std::net::{IpAddr};
 use std::net::SocketAddr;

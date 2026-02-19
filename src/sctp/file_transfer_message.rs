@@ -1,5 +1,28 @@
 use std::{path::PathBuf, sync::mpsc::Sender};
 use crate::config::utils::load_u8_or_default;
+use crate::sctp::errors::FileHandlerError;
+
+#[derive(Debug)]
+pub enum NetworkCommand {
+    /// Abrir un nuevo stream SCTP
+    OpenStream {
+        response_tx: Sender<Result<u16, FileHandlerError<()>>>,
+    },
+
+    /// Escribir datos en un stream existente
+    WriteStream {
+        stream_id: u16,
+        data: Vec<u8>,
+    },
+    
+    /// Cerrar un stream específico
+    CloseStream {
+        stream_id: u16,
+    },
+    
+    /// Cerrar toda la asociación SCTP
+    Shutdown,
+}
 pub enum FileTransferMessage {
     /// Metadata del archivo
     Metadata {
@@ -17,61 +40,6 @@ pub enum FileTransferMessage {
     Cancel { stream_id: u16 },
     DeepAck { stream_id: u16 },
     ChunksReady { stream_id: u16 },
-}
-
-pub fn serialize_metadata(filename: &str, size: u64) -> Vec<u8> {
-    let mut buf = Vec::new();
-    let msg_type = load_u8_or_default("sctp", "file_message_type_metadata", 0x10);
-    buf.push(msg_type);
-
-    let name_bytes = filename.as_bytes();
-    let name_len = name_bytes.len() as u16;
-
-    buf.extend_from_slice(&name_len.to_be_bytes());
-    buf.extend_from_slice(name_bytes);
-    buf.extend_from_slice(&size.to_be_bytes());
-
-    buf
-}
-
-pub fn build_chunk_bytes(sequence: u64, data: &[u8]) -> Vec<u8> {
-    let msg_type = load_u8_or_default(
-        "sctp",
-        "file_message_type_chunk",
-        0x11,
-    );
-
-    let mut buf = Vec::with_capacity(1 + 8 + data.len());
-    buf.push(msg_type);
-    buf.extend_from_slice(&sequence.to_be_bytes());
-    buf.extend_from_slice(data);
-    buf
-}
-
-pub fn parse_metadata_packet(data: &[u8]) -> Result<(String, u64), String> {
-
-    if data.len() < 11 {
-        return Err("Metadata demasiado corta".to_string());
-    }
-
-    let name_len = u16::from_be_bytes([data[1], data[2]]) as usize;
-
-    if data.len() < 3 + name_len + 8 {
-        return Err("Metadata incompleta".to_string());
-    }
-
-    let filename = match String::from_utf8(data[3..3 + name_len].to_vec()) {
-        Ok(name) => name,
-        Err(_) => return Err("Nombre de archivo no válido UTF-8".to_string()),
-    };
-
-    let size_start = 3 + name_len;
-    let size_bytes: [u8; 8] = data[size_start..size_start + 8]
-        .try_into()
-        .map_err(|_| "Error al leer tamaño".to_string())?;
-    let size = u64::from_be_bytes(size_bytes);
-
-    Ok((filename, size))
 }
 
 #[derive(Debug)]
@@ -148,4 +116,13 @@ impl FileMessageTypes {
             ready:    load_u8_or_default("sctp", "file_message_type_ready",   0x15),
         }
     }
+}
+
+#[derive(Debug)]
+pub enum SendState {
+    Opening,            // pedí open_stream
+    WaitingDcepAck,     // mandé DCEP
+    WaitingAccept,      // mandé metadata
+    Sending,            // file_reader_thread activo
+    Cancelled,
 }

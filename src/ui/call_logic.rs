@@ -9,11 +9,10 @@ use crate::rtp::rtcp_stats::RtcpStats;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, RwLock};
 use std::thread;
-use std::net::{UdpSocket, SocketAddr};
+use std::net::{SocketAddr};
 use crate::ui::file_transfer_logic::SctpManager;
 use crate::sctp::file_transfer_message::UiEvent;
 use std::sync::atomic::AtomicBool;
-use crate::media_capture_n_encoding::audio_manager::AudioManager;
 
 #[derive(Debug, Clone)]
 pub struct UserInfo {
@@ -29,11 +28,10 @@ pub struct CallSetup {
     pub shutdown: Arc<RwLock<bool>>,
     pub stat_rx: Option<Receiver<RtcpStats>>,
     pub sctp_manager: Option<SctpManager>,
-    pub sctp_rx_reader: Option<Receiver<UiEvent>>,
-    pub sctp_rx_writer: Option<Receiver<UiEvent>>,
+    pub sctp_rx: Option<Receiver<UiEvent>>,
     pub demux_thread: ReaderDemultiplexerThread,
     pub mux_thread: UdpSocketSender,
-    pub is_muted: Arc<AtomicBool>,  // ← NUEVO
+    pub is_muted: Arc<AtomicBool>,
 }
 
 /// Conectar y hacer login
@@ -304,31 +302,24 @@ fn setup_pipelines(
     let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
     logger.info("[Logic] Configurando pipeline bidireccional de video...");
 
-    // Shutdown lock compartido
     let shutdown = Arc::new(RwLock::new(false));
 
-    // Canales para recibir frames del pipeline
     let (local_frame_tx, local_frame_rx) = mpsc::sync_channel(30);
     let (remote_frame_tx, remote_frame_rx) = mpsc::sync_channel(30);
     let (stat_tx, stat_rx) = mpsc::channel::<RtcpStats>();
     
-    // Canales para RTP, RTCP y SCTP
     let (rtp_video_tx, rtp_video_rx) = mpsc::channel::<BorrowedBuffer>();
     let (rtp_audio_tx, rtp_audio_rx) = mpsc::channel::<BorrowedBuffer>();
     let (rtcp_tx, rtcp_rx) = mpsc::channel::<BorrowedBuffer>();
-    
     let (sctp_rx_tx, sctp_rx) = mpsc::channel::<BorrowedBuffer>();
     
-    // Mapa de demultiplexación: separa video, audio, control Y SCTP
     let map = std::collections::HashMap::from([
-        (MessageType::SRTP(ssrc_receiver), rtp_video_tx),         // Video
-        (MessageType::SRTP(audio_ssrc_receiver), rtp_audio_tx),   // Audio
-        //(MessageType::SRTCP(ssrc_receiver), rtcp_tx),           // Control
-        (MessageType::SRTCP, rtcp_tx),                            // Control (sin SSRC específico)
-        (MessageType::SCTP, sctp_rx_tx),                          // ← Usa el sender directamente
+        (MessageType::SRTP(ssrc_receiver), rtp_video_tx),
+        (MessageType::SRTP(audio_ssrc_receiver), rtp_audio_tx),
+        (MessageType::SRTCP, rtcp_tx),
+        (MessageType::SCTP, sctp_rx_tx),
     ]);
 
-    // clonar sockets
     let rtp_send_socket = rtp_transport
         .socket()
         .try_clone()
@@ -347,7 +338,6 @@ fn setup_pipelines(
     );
 
     let remote_rtp_addr = *rtp_transport.remote_addr();
-    // Thread Multiplexadora
     let mux_thread = UdpSocketSender::new(
         rtp_send_socket,
         remote_rtp_addr,
@@ -355,12 +345,9 @@ fn setup_pipelines(
 
     let rtp_send_tx = mux_thread.request_sender();
     let rtcp_send_tx = mux_thread.request_sender();
-    let sctp_send_tx = mux_thread.request_sender(); // Sender para SCTP
+    let sctp_send_tx = mux_thread.request_sender();
 
-    // ============================================================================
-    // Inicializar SCTP usando canales del demux (NO socket separado)
-    // ============================================================================
-    let (sctp_manager, sctp_rx_reader, sctp_rx_writer) = {
+    let (sctp_manager, sctp_rx_ui) = {
         let remote_ip = rtp_transport.remote_addr().ip();
         let local_ip = match rtp_transport.socket().local_addr() {
             Ok(addr) => addr.ip(),
@@ -370,7 +357,6 @@ fn setup_pipelines(
             }
         };
         
-        // Puertos SCTP (lógicos, dentro de los paquetes SCTP)
         let local_sctp_port = if is_caller { 9001 } else { 9002 };
         let remote_sctp_port = if is_caller { 9002 } else { 9001 };
         
@@ -379,12 +365,8 @@ fn setup_pipelines(
         
         logger.info(&format!("[SCTP] Inicializando SCTP en socket compartido: local={}, remote={}", local_addr, remote_addr));
         
-        // ============================================================================
-        // CAMBIO: Solo un canal para salida de SCTP
-        // ============================================================================
         let (sctp_to_network_tx, sctp_to_network_rx) = mpsc::channel::<Vec<u8>>();
         
-        // Thread adaptador TX: Vec<u8> → envío por mux (transmisión hacia red)
         let logger_tx = logger.clone();
         thread::spawn(move || {
             logger_tx.info("[SCTP-ADAPTER-TX] Thread de conversión iniciado");
@@ -397,22 +379,18 @@ fn setup_pipelines(
             logger_tx.info("[SCTP-ADAPTER-TX] Thread terminado");
         });
         
-        // ============================================================================
-        // CAMBIO: Pasar sctp_rx directamente (el que viene del demux)
-        // ============================================================================
         match init_sctp_shared_socket(local_addr, remote_addr, sctp_rx, sctp_to_network_tx) {
-            Ok((manager, rx_reader, rx_writer)) => {
+            Ok((manager, rx)) => {
                 logger.info("[SCTP] SCTP inicializado exitosamente en socket compartido");
-                (Some(manager), Some(rx_reader), Some(rx_writer))
+                (Some(manager), Some(rx))
             }
             Err(e) => {
                 logger.error(&format!("[SCTP] Error inicializando SCTP: {}", e));
-                (None, None, None)
+                (None, None)
             }
         }
     };
     
-    // Crear pipeline bidireccional
     let mut pipeline = BidirectionalMediaPipeline::new(
         ssrc_sender,
         ssrc_receiver,
@@ -422,7 +400,6 @@ fn setup_pipelines(
         Some(stat_tx),
     );
 
-    // Exportar claves SRTP desde DTLS
     let keying_material = rtp_transport.get_srtp_keying_material().map_err(|e| {
         logger.error(&format!("Error exportando claves SRTP: {}", e));
         format!("Error exportando claves SRTP: {}", e)
@@ -436,21 +413,18 @@ fn setup_pipelines(
         })?;
     logger.info("[Logic] Claves SRTP inicializadas correctamente");
 
-    // Clonar el transport RTP para usar el mismo socket en send y recv
     let rtp_transport_clone = rtp_transport.clone();
 
     let is_muted = Arc::new(AtomicBool::new(false));
     let is_muted_clone = Arc::clone(&is_muted);
 
-
-    // Iniciar el pipeline en un thread separado
     thread::spawn(move || {
         if let Err(e) = pipeline.start(
-            rtp_transport,       // rtp_send_transport
-            rtp_transport_clone, // rtp_recv_transport (mismo socket)
+            rtp_transport,
+            rtp_transport_clone,
             rtcp_transport,
-            Some(local_frame_tx), // feed_local
-            remote_frame_tx,      // feed_remote
+            Some(local_frame_tx),
+            remote_frame_tx,
             rtp_video_rx,
             rtp_audio_rx,
             rtcp_rx,
@@ -470,11 +444,10 @@ fn setup_pipelines(
         shutdown,
         stat_rx: Some(stat_rx),
         sctp_manager,
-        sctp_rx_reader,
-        sctp_rx_writer,
+        sctp_rx: sctp_rx_ui,
         demux_thread,
         mux_thread,
-        is_muted,  
+        is_muted,
     })
 }
 
@@ -488,16 +461,15 @@ fn init_sctp_shared_socket(
     remote_addr: SocketAddr,
     udp_rx: Receiver<BorrowedBuffer>,
     udp_tx: Sender<Vec<u8>>,
-) -> Result<(SctpManager, Receiver<UiEvent>, Receiver<UiEvent>), String> {
+) -> Result<(SctpManager, Receiver<UiEvent>), String> {
     let logger = SimpleLogger::new("SCTP_INIT", "videocall.log");
     logger.info(&format!(
-        "[SCTP] Inicializando SCTP en socket compartido: local={}, remote={}", 
+        "[SCTP] Inicializando SCTP en socket compartido: local={}, remote={}",
         local_addr, remote_addr
     ));
-    
-    // Iniciar SCTP con canales (no socket)
-    logger.info("[SCTP] Iniciando threads SCTP (reader, writer, network)...");
-    let (sctp_manager, ui_rx_from_reader, ui_rx_from_writer) = 
+
+    logger.info("[SCTP] Iniciando threads SCTP (writer, network)...");
+    let (sctp_manager, ui_rx) =
         SctpManager::start_sctp_with_ui_channels(
             local_addr,
             remote_addr,
@@ -510,5 +482,5 @@ fn init_sctp_shared_socket(
 
     logger.info(&format!("[SCTP] SCTP inicializado - even_ids={}", sctp_manager.even_ids));
 
-    Ok((sctp_manager, ui_rx_from_reader, ui_rx_from_writer))
+    Ok((sctp_manager, ui_rx))
 }

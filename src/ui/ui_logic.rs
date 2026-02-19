@@ -11,7 +11,6 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Instant;
 use crate::ui::file_interface::FileTransferState;
-use crate::media_capture_n_encoding::audio_manager::AudioManager;
 
 pub fn handle_login(app: &mut ChatApp) {
     match call_logic::login(
@@ -254,26 +253,24 @@ fn update_local_frames(app: &mut ChatApp, ctx: &egui::Context, setup: &CallSetup
 }
 
 pub fn end_call(app: &mut ChatApp) {
-
     if let Some(ref sctp_manager) = app.sctp_manager {
         for transfer in &app.file_transfer_manager.transfers {
             if transfer.is_incoming 
                 && (transfer.state == FileTransferState::Receiving 
                     || transfer.state == FileTransferState::WaitingAccept) 
             {
-                let _ = sctp_manager.ui_tx_writer.send(
+                let _ = sctp_manager.ui_tx.send(
                     UiEvent::CancelFile { stream_id: transfer.stream_id }
                 );
             }
         }
     }
-    // Señalar shutdown
+
     if let Some(setup) = &app.call_setup
         && let Ok(mut lock) = setup.shutdown.write() {
             *lock = true;
         }
 
-    // Limpiar estado
     app.call_setup = None;
     app.remote_texture = None;
     app.local_texture = None;
@@ -281,15 +278,12 @@ pub fn end_call(app: &mut ChatApp) {
     app.file_transfer_manager.transfers.clear();
     app.file_transfer_manager.show_window = false;
     app.sctp_manager = None;
-    app.sctp_rx_reader = None;
-    app.sctp_rx_writer = None;
+    app.sctp_rx = None;
 
     app.state = AppState::UserList;
 
-    // Hangup en thread separado
     if let Some(peer) = &app.peer {
         let peer_clone = Arc::clone(peer);
-
         thread::spawn(move || {
             if let Ok(mut peer_lock) = peer_clone.lock() {
                 let _ = call_logic::hangup(&mut peer_lock);
@@ -299,7 +293,6 @@ pub fn end_call(app: &mut ChatApp) {
 }
 
 pub fn send_file(app: &mut ChatApp, path: PathBuf) {
-    use crate::logger::logger::SimpleLogger;
     let logger = SimpleLogger::new("SEND_FILE", "videocall.log");
     
     logger.info(&format!("[SEND_FILE] Intentando enviar: {:?}", path));
@@ -307,9 +300,6 @@ pub fn send_file(app: &mut ChatApp, path: PathBuf) {
     if let Some(ref sctp_manager) = app.sctp_manager {
         if let Ok(metadata) = fs::metadata(&path) {
             let size = metadata.len();
-            
-            // ✅ NO generamos stream_id aquí - SCTP lo hará
-            // Usamos u16::MAX como marcador temporal
             let temp_stream_id = u16::MAX;
             
             logger.info(&format!("[SEND_FILE] Archivo: size={}, esperando stream_id de SCTP...", size));
@@ -317,18 +307,17 @@ pub fn send_file(app: &mut ChatApp, path: PathBuf) {
             let transfer = FileTransferItem::new_outgoing(
                 path.clone(),
                 size,
-                temp_stream_id,  // ← ID temporal
+                temp_stream_id,
             );
 
             app.file_transfer_manager.add_transfer(transfer);
             logger.info("[SEND_FILE] Transfer agregado a UI con ID temporal");
 
-            // SendFile NO incluye stream_id - SCTP lo generará
-            match sctp_manager.ui_tx_reader.send(UiEvent::SendFile { path: path.clone() }) {
-                Ok(_) => logger.info(&format!("[SEND_FILE] ✓ Comando enviado al READER thread: {:?}", path)),
+            match sctp_manager.ui_tx.send(UiEvent::SendFile { path: path.clone() }) {
+                Ok(_) => logger.info(&format!("[SEND_FILE] ✓ Comando enviado al WRITER thread: {:?}", path)),
                 Err(e) => {
                     logger.error(&format!("[SEND_FILE] ✗ Error enviando comando: {:?}", e));
-                    logger.error("[SEND_FILE] El thread READER está muerto - los canales SCTP se cerraron");
+                    logger.error("[SEND_FILE] El thread WRITER está muerto - los canales SCTP se cerraron");
                 }
             }
         } else {

@@ -1,5 +1,5 @@
 use std::sync::mpsc::{Sender, Receiver};
-use crate::sctp::network_protocol::{NetworkCommand};
+use crate::sctp::file_transfer_message::{NetworkCommand};
 use std::sync::{mpsc::SyncSender};
 use crate::sctp::FileTransferMessage;
 

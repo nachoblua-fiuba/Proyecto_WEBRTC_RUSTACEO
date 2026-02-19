@@ -1,9 +1,38 @@
-use crate::sctp::file_transfer_message::FileTransferMessage;
 use std::sync::{mpsc::Sender, mpsc, mpsc::Receiver};
 use crate::sctp::writer_state::{FileWriter, WriterInternalCommand};
-use crate::sctp::file_transfer_message::{UiEvent, parse_metadata_packet};
+use crate::sctp::file_transfer_message::{UiEvent, NetworkCommand};
 use std::thread;
+use std::collections::HashMap;
+use crate::sctp::streams::{OutgoingStream};
+use std::sync::{mpsc::SyncSender};
+use crate::sctp::utils_reader::{cancel_transfer};
 
+
+pub fn parse_metadata_packet(data: &[u8]) -> Result<(String, u64), String> {
+
+    if data.len() < 11 {
+        return Err("Metadata demasiado corta".to_string());
+    }
+
+    let name_len = u16::from_be_bytes([data[1], data[2]]) as usize;
+
+    if data.len() < 3 + name_len + 8 {
+        return Err("Metadata incompleta".to_string());
+    }
+
+    let filename = match String::from_utf8(data[3..3 + name_len].to_vec()) {
+        Ok(name) => name,
+        Err(_) => return Err("Nombre de archivo no válido UTF-8".to_string()),
+    };
+
+    let size_start = 3 + name_len;
+    let size_bytes: [u8; 8] = data[size_start..size_start + 8]
+        .try_into()
+        .map_err(|_| "Error al leer tamaño".to_string())?;
+    let size = u64::from_be_bytes(size_bytes);
+
+    Ok((filename, size))
+}
 
 pub fn process_ui_response_for_stream(
     stream_id: u16,
@@ -85,23 +114,6 @@ fn handle_chunk_ok(
     }
 }
 
-fn handle_chunk_err(
-    stream_id: u16,
-    file_writer: &mut FileWriter,
-    ui_tx: &Sender<UiEvent>,
-    writer_to_reader_tx: &Sender<FileTransferMessage>,
-) {
-    if let Some(incoming) = file_writer.get_incoming(stream_id) {
-        let _ = ui_tx.send(UiEvent::TransferFailed {
-            path: incoming.path().to_path_buf(),
-        });
-    }
-
-    let _ = writer_to_reader_tx.send(
-        FileTransferMessage::Cancel { stream_id }
-    );
-}
-
 pub fn handle_metadata_packet(
     data: &[u8],
     stream_id: u16,
@@ -131,12 +143,29 @@ pub fn handle_metadata_packet(
     }
 }
 
+fn handle_chunk_err(
+    stream_id: u16,
+    file_writer: &mut FileWriter,
+    ui_tx: &Sender<UiEvent>,
+    network_tx: &SyncSender<NetworkCommand>,
+    active_streams: &mut HashMap<u16, OutgoingStream>,
+) {
+    if let Some(incoming) = file_writer.get_incoming(stream_id) {
+        let _ = ui_tx.send(UiEvent::TransferFailed {
+            path: incoming.path().to_path_buf(),
+        });
+    }
+
+    cancel_transfer(stream_id, network_tx, active_streams, ui_tx);
+}
+
 pub fn handle_chunk_packet(
     data: &[u8],
     stream_id: u16,
-    writer_to_reader_tx: &Sender<FileTransferMessage>,
+    network_tx: &SyncSender<NetworkCommand>,
     file_writer: &mut FileWriter,
     ui_tx: &Sender<UiEvent>,
+    active_streams: &mut HashMap<u16, OutgoingStream>,
 ) {
     let (sequence, payload) = match parse_chunk_packet(data) {
         Some(v) => v,
@@ -148,7 +177,7 @@ pub fn handle_chunk_packet(
             handle_chunk_ok(stream_id, is_complete, file_writer, ui_tx);
         }
         Err(_) => {
-            handle_chunk_err(stream_id, file_writer, ui_tx, writer_to_reader_tx);
+            handle_chunk_err(stream_id, file_writer, ui_tx, network_tx, active_streams);
         }
     }
 }

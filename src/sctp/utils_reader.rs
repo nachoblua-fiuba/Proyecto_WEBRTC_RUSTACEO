@@ -2,15 +2,28 @@ use std::collections::HashMap;
 use std::sync::mpsc::{SyncSender, Sender};
 use std::path::PathBuf;
 use crate::sctp::streams::{OutgoingStream};
-use crate::sctp::network_protocol::NetworkCommand;
 use crate::sctp::errors::FileHandlerError;
 use std::sync::mpsc;
 use crate::config::utils::{load_string_or_default, load_u8_or_default};
-use crate::sctp::dcep::dcep_channel_open;
-use crate::sctp::reader_state::SendState;
-use crate::sctp::file_transfer_message::{serialize_metadata};
+use crate::sctp::utils_dcep::dcep_channel_open;
+use crate::sctp::file_transfer_message::{SendState, NetworkCommand};
 use crate::sctp::reader_file::reader_file_thread;
 use crate::sctp::file_transfer_message::{UiEvent};
+
+fn serialize_metadata(filename: &str, size: u64) -> Vec<u8> {
+    let mut buf = Vec::new();
+    let msg_type = load_u8_or_default("sctp", "file_message_type_metadata", 0x10);
+    buf.push(msg_type);
+
+    let name_bytes = filename.as_bytes();
+    let name_len = name_bytes.len() as u16;
+
+    buf.extend_from_slice(&name_len.to_be_bytes());
+    buf.extend_from_slice(name_bytes);
+    buf.extend_from_slice(&size.to_be_bytes());
+
+    buf
+}
 
 fn init_outgoing_stream(
     stream_id: u16,

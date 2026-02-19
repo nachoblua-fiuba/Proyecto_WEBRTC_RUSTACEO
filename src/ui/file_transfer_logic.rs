@@ -1,11 +1,9 @@
 use crate::media_capture_n_encoding::utils::BorrowedBuffer;
 use crate::sctp::file_handler::FileHandler;
-use crate::sctp::file_transfer_message::UiEvent;
+use crate::sctp::file_transfer_message::{UiEvent, NetworkCommand};
 use crate::sctp::network::network_loop;
-use crate::sctp::network_protocol::NetworkCommand;
-use crate::sctp::reader::reader_thread_main;
 use crate::sctp::streams::NetworkAddrs;
-use crate::sctp::writer::writer_thread_main;
+use crate::sctp::file_transfers::file_transfers_thread_main;
 use crate::sctp::errors::FileHandlerError;
 use sctp_proto::{Endpoint, EndpointConfig, ServerConfig, TransportConfig};
 use std::net::SocketAddr;
@@ -18,23 +16,20 @@ pub type UdpTx = mpsc::Sender<Vec<u8>>;
 
 #[derive(Clone)]
 pub struct SctpManager {
-    pub ui_tx_reader: Sender<UiEvent>,
-    pub ui_tx_writer: Sender<UiEvent>,
+    pub ui_tx: Sender<UiEvent>,
     pub even_ids: bool,
 }
 
 impl SctpManager {
-    pub fn new(even_ids: bool) -> (Self, Receiver<UiEvent>, Receiver<UiEvent>) {
-        let (ui_tx_reader, ui_rx_reader) = mpsc::channel::<UiEvent>();
-        let (ui_tx_writer, ui_rx_writer) = mpsc::channel::<UiEvent>();
+    pub fn new(even_ids: bool) -> (Self, Receiver<UiEvent>) {
+        let (ui_tx, ui_rx) = mpsc::channel::<UiEvent>();
 
         let manager = Self {
-            ui_tx_reader: ui_tx_reader.clone(),
-            ui_tx_writer: ui_tx_writer.clone(),
+            ui_tx,
             even_ids,
         };
 
-        (manager, ui_rx_reader, ui_rx_writer)
+        (manager, ui_rx)
     }
 
     pub fn start_sctp_connection(
@@ -42,9 +37,7 @@ impl SctpManager {
         remote_addr: SocketAddr,
         udp_rx: Receiver<BorrowedBuffer>,
         udp_tx: Sender<Vec<u8>>,
-        ui_rx_reader: Receiver<UiEvent>,
         ui_rx_writer: Receiver<UiEvent>,
-        ui_tx_reader_clone: Sender<UiEvent>,
         ui_tx_writer_clone: Sender<UiEvent>,
     ) -> Result<(), FileHandlerError<NetworkCommand>> {
         let file_handler = start_connection(
@@ -55,25 +48,12 @@ impl SctpManager {
         )?;
 
         let network_tx = file_handler.network_tx();
-        let writer_to_reader_tx = file_handler.writer_to_reader_tx();
-        let network_tx_writer = file_handler.network_tx();
-
-        let (writer_to_reader_rx, network_rx) = file_handler.take_receivers();
+        let (_, network_rx) = file_handler.take_receivers();
 
         thread::spawn(move || {
-            reader_thread_main(
-                network_tx,
-                writer_to_reader_rx,
-                ui_rx_reader,
-                ui_tx_reader_clone,
-            );
-        });
-
-        thread::spawn(move || {
-            writer_thread_main(
+            file_transfers_thread_main(
                 network_rx,
-                writer_to_reader_tx,
-                network_tx_writer,
+                network_tx,
                 ui_tx_writer_clone,
                 ui_rx_writer,
             );
@@ -87,9 +67,9 @@ impl SctpManager {
         remote_addr: SocketAddr,
         udp_rx: Receiver<BorrowedBuffer>,
         udp_tx: Sender<Vec<u8>>,
-    ) -> Result<(SctpManager, Receiver<UiEvent>, Receiver<UiEvent>), FileHandlerError<NetworkCommand>> {
-        let even_ids = local_addr > remote_addr;  // ✅ Calcular aquí
-        
+    ) -> Result<(SctpManager, Receiver<UiEvent>), FileHandlerError<NetworkCommand>> {
+        let even_ids = local_addr > remote_addr;
+
         let file_handler = start_connection(
             local_addr,
             remote_addr,
@@ -98,71 +78,39 @@ impl SctpManager {
         )?;
 
         let network_tx = file_handler.network_tx();
-        let writer_to_reader_tx = file_handler.writer_to_reader_tx();
-        let network_tx_writer = file_handler.network_tx();
+        let (_, network_rx) = file_handler.take_receivers();
 
-        let (writer_to_reader_rx, network_rx) = file_handler.take_receivers();
-
-        // Crear canales UI
-        let (ui_tx_to_reader, ui_rx_from_ui_reader) = mpsc::channel::<UiEvent>();
-        let (ui_tx_from_reader, ui_rx_to_ui_reader) = mpsc::channel::<UiEvent>();
-        
-        let (ui_tx_to_writer, ui_rx_from_ui_writer) = mpsc::channel::<UiEvent>();
-        let (ui_tx_from_writer, ui_rx_to_ui_writer) = mpsc::channel::<UiEvent>();
-
-        eprintln!("🟡 [SCTP] Spawning reader thread...");
-        // Spawn reader thread con panic handler
-        thread::spawn(move || {
-            use std::panic;
-            
-            let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-                eprintln!("🟡 [READER THREAD] Thread iniciado, entrando en main loop");
-                reader_thread_main(
-                    network_tx,
-                    writer_to_reader_rx,
-                    ui_rx_from_ui_reader,
-                    ui_tx_from_reader,
-                );
-            }));
-            
-            match result {
-                Ok(_) => eprintln!("🟡 [READER THREAD] Thread terminado normalmente"),
-                Err(e) => eprintln!("🔴 [READER THREAD] PANIC: {:?}", e),
-            }
-        });
+        let (ui_tx_to_writer, ui_rx_from_ui) = mpsc::channel::<UiEvent>();
+        let (ui_tx_from_writer, ui_rx_to_ui) = mpsc::channel::<UiEvent>();
 
         eprintln!("🟡 [SCTP] Spawning writer thread...");
-        // Spawn writer thread con panic handler
         thread::spawn(move || {
             use std::panic;
-            
+
             let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
                 eprintln!("🟡 [WRITER THREAD] Thread iniciado, entrando en main loop");
-                writer_thread_main(
+                file_transfers_thread_main(
                     network_rx,
-                    writer_to_reader_tx,
-                    network_tx_writer,
+                    network_tx,
                     ui_tx_from_writer,
-                    ui_rx_from_ui_writer,
+                    ui_rx_from_ui,
                 );
             }));
-            
+
             match result {
                 Ok(_) => eprintln!("🟡 [WRITER THREAD] Thread terminado normalmente"),
                 Err(e) => eprintln!("🔴 [WRITER THREAD] PANIC: {:?}", e),
             }
         });
-        
-        eprintln!("🟢 [SCTP] Threads spawned, creando SctpManager con even_ids={}", even_ids);
 
-        // ✅ Crear y retornar el SctpManager con even_ids
+        eprintln!("🟢 [SCTP] Thread spawned, creando SctpManager con even_ids={}", even_ids);
+
         let manager = SctpManager {
-            ui_tx_reader: ui_tx_to_reader,
-            ui_tx_writer: ui_tx_to_writer,
+            ui_tx: ui_tx_to_writer,
             even_ids,
         };
 
-        Ok((manager, ui_rx_to_ui_reader, ui_rx_to_ui_writer))
+        Ok((manager, ui_rx_to_ui))
     }
 }
 

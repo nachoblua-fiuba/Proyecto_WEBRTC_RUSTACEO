@@ -1,11 +1,11 @@
 
-use crate::sctp::network_protocol::
+use crate::sctp::file_transfer_message::
     {NetworkCommand};
 use std::{
     net::SocketAddr, sync::mpsc::{Receiver, Sender, SyncSender}, time::Instant,
     sync::Arc,
 };
-use crate::sctp::utils_command::
+use crate::sctp::utils_network::
     {handle_open_stream, handle_write_stream_single, handle_close_stream,
     create_stream_finished_signal, drain_stream_bytes,
     send_stream_event};
@@ -31,7 +31,7 @@ use crate::sctp::streams::NetworkAddrs;
 pub fn drain_stream(stream: &mut Stream<'_>, evt_tx: &SyncSender<(u16, Vec<u8>)>, stream_id: u16) {
     
     let accumulated = drain_stream_bytes(stream);
-    if accumulated.len() == 0 {
+    if accumulated.is_empty() {
         let _ = evt_tx.send((stream_id, create_stream_finished_signal()));
     }
     send_stream_event(evt_tx, stream_id, accumulated);
@@ -176,14 +176,12 @@ fn setup_client_connection(
         .with_rto_min_ms(5)       
         .with_rto_max_ms(50);  
     
-    let mut client_cfg = ClientConfig::default();
-    client_cfg.transport = Arc::new(transport);
+    let client_cfg = ClientConfig {
+        transport: Arc::new(transport),
+    };
 
-    match endpoint.connect(client_cfg, remote_addr) {
-        Ok((_handle, assoc)) => {
-            *association = Some(assoc);
-        }
-        Err(_) => {}
+    if let Ok((_handle, assoc)) = endpoint.connect(client_cfg, remote_addr) {
+        *association = Some(assoc);
     }
 }
 

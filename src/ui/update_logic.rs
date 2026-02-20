@@ -200,11 +200,11 @@ pub fn handle_file_transfer_action(app: &mut ChatApp, action: FileTransferAction
             eprintln!("✅ [UI-ACTION] Usuario aceptó transfer stream={}", stream_id);
             if let Some(response_tx) = app.file_transfer_manager.take_response_tx(stream_id) {
                 let downloads_dir = PathBuf::from("./downloads");
-                if !downloads_dir.exists() {
-                    if let Err(e) = std::fs::create_dir_all(&downloads_dir) {
-                        eprintln!("🔴 [UI-ACTION] Error creando carpeta downloads: {:?}", e);
-                        return;
-                    }
+                if !downloads_dir.exists()
+                    && let Err(e) = std::fs::create_dir_all(&downloads_dir)
+                {
+                    eprintln!("🔴 [UI-ACTION] Error creando carpeta downloads: {:?}", e);
+                    return;
                 }
 
                 let filename = if let Some(transfer) = app.file_transfer_manager.find_by_stream_id(stream_id) {

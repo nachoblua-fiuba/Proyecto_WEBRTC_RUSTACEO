@@ -20,9 +20,7 @@ use crate::rtp::rtcp_stats::{RtcpStats, RtcpStatsTracker};
 use crate::rtp::srtcp::SrtcpContext;
 use crate::rtp::srtp::SrtpContext;
 
-use std::io::ErrorKind;
 use std::net::SocketAddr;
-use std::net::UdpSocket;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, sleep};

@@ -1,7 +1,6 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use opus::{Application, Channels, Decoder, Encoder};
 use std::collections::VecDeque;
-use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
 // Configuración igual a tu prueba

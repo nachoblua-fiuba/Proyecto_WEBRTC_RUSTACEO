@@ -350,13 +350,12 @@ impl ChatApp {
                             self.is_muted = !is_muted;
                         }
                     }
-                    if ui.button("Enviar archivo").clicked() {
-                        if let Some(path) = rfd::FileDialog::new()
+                    if ui.button("Enviar archivo").clicked()
+                        && let Some(path) = rfd::FileDialog::new()
                             .set_title("Seleccionar archivo")
                             .pick_file()
-                        {
-                            ui_logic::send_file(self, path);
-                        }
+                    {
+                        ui_logic::send_file(self, path);
                     }
                     if ui.button("Ver transferencias").clicked() {
                         self.file_transfer_manager.show_window = true;

@@ -114,30 +114,26 @@ impl DtlsTransport {
         self.logger.info("Iniciando handshake como cliente DTLS...");
 
         match connector.connect("foobar.com", channel) {
-            Ok(stream) => {
-                return Ok(stream);
-            }
+            Ok(stream) => Ok(stream),  // sin return
             Err(udp_dtls::HandshakeError::WouldBlock(mut mid)) => {
                 self.logger.info("Handshake DTLS en progreso (cliente)...");
                 loop {
                     match mid.handshake() {
-                        Ok(stream) => return Ok(stream),
+                        Ok(stream) => return Ok(stream), // este return SÍ es necesario (salida del loop)
                         Err(udp_dtls::HandshakeError::WouldBlock(next_mid)) => {
                             mid = next_mid;
                             continue;
                         }
                         Err(other) => {
-                            self.logger
-                                .error(&format!("Error en handshake DTLS (cliente): {:?}", other));
-                            return Err(DtlsError::HandshakeFailed(format!("{:?}", other)));
+                            self.logger.error(&format!("Error en handshake DTLS (cliente): {:?}", other));
+                            return Err(DtlsError::HandshakeFailed(format!("{:?}", other))); // ídem
                         }
                     }
                 }
             }
             Err(other) => {
-                self.logger
-                    .error(&format!("Error en handshake DTLS (cliente): {:?}", other));
-                return Err(DtlsError::HandshakeFailed(format!("{:?}", other)));
+                self.logger.error(&format!("Error en handshake DTLS (cliente): {:?}", other));
+                Err(DtlsError::HandshakeFailed(format!("{:?}", other)))  // sin return
             }
         }
     }
@@ -163,31 +159,25 @@ impl DtlsTransport {
 
         // Primer intento
         match acceptor.accept(channel) {
-            Ok(stream) => {
-                return Ok(stream);
-            }
+            Ok(stream) => Ok(stream),  // sin return
             Err(udp_dtls::HandshakeError::WouldBlock(mut mid)) => {
-                // Seguimos el handshake de forma incremental
                 loop {
                     match mid.handshake() {
                         Ok(stream) => return Ok(stream),
                         Err(udp_dtls::HandshakeError::WouldBlock(next_mid)) => {
                             mid = next_mid;
-                            // seguimos esperando más paquetes UDP
                             continue;
                         }
                         Err(other) => {
-                            self.logger
-                                .error(&format!("Error en handshake servidor DTLS: {:?}", other));
+                            self.logger.error(&format!("Error en handshake servidor DTLS: {:?}", other));
                             return Err(DtlsError::HandshakeFailed(format!("{:?}", other)));
                         }
                     }
                 }
             }
             Err(other) => {
-                self.logger
-                    .error(&format!("Error en handshake servidor DTLS: {:?}", other));
-                return Err(DtlsError::HandshakeFailed(format!("{:?}", other)));
+                self.logger.error(&format!("Error en handshake servidor DTLS: {:?}", other));
+                Err(DtlsError::HandshakeFailed(format!("{:?}", other)))  // sin return
             }
         }
     }

@@ -29,11 +29,7 @@ pub struct FileTransferItem {
 }
 
 impl FileTransferItem {
-    pub fn new_outgoing(
-        path: PathBuf,
-        size: u64,
-        stream_id: u16,
-    ) -> Self {
+    pub fn new_outgoing(path: PathBuf, size: u64, stream_id: u16) -> Self {
         let filename = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -49,7 +45,7 @@ impl FileTransferItem {
             state: FileTransferState::WaitingAccept,
             is_incoming: false,
             started_at: None,
-            response_tx: None,  // AGREGADO
+            response_tx: None,
         }
     }
 
@@ -68,7 +64,7 @@ impl FileTransferItem {
             state: FileTransferState::WaitingAccept,
             is_incoming: true,
             started_at: None,
-            response_tx: Some(response_tx),  // AGREGADO
+            response_tx: Some(response_tx),
         }
     }
 
@@ -102,30 +98,18 @@ impl FileTransferItem {
     pub fn state_color(&self) -> egui::Color32 {
         match self.state {
             FileTransferState::WaitingAccept => egui::Color32::YELLOW,
-            FileTransferState::Sending | FileTransferState::Receiving => {
-                egui::Color32::LIGHT_BLUE
-            }
+            FileTransferState::Sending | FileTransferState::Receiving => egui::Color32::LIGHT_BLUE,
             FileTransferState::Completed => egui::Color32::GREEN,
-            FileTransferState::Failed | FileTransferState::Rejected => {
-                egui::Color32::RED
-            }
+            FileTransferState::Failed | FileTransferState::Rejected => egui::Color32::RED,
             FileTransferState::Canceled => egui::Color32::GRAY,
         }
     }
 }
 
+#[derive(Default)]
 pub struct FileTransferManager {
     pub transfers: Vec<FileTransferItem>,
     pub show_window: bool,
-}
-
-impl Default for FileTransferManager {
-    fn default() -> Self {
-        Self {
-            transfers: Vec::new(),
-            show_window: false,
-        }
-    }
 }
 
 impl FileTransferManager {
@@ -134,15 +118,15 @@ impl FileTransferManager {
         self.show_window = true;
     }
 
-    pub fn update_progress(
-        &mut self,
-        stream_id: u16,
-        bytes_transferred: u64,
-    ) {
+    pub fn update_progress(&mut self, stream_id: u16, bytes_transferred: u64) {
         if let Some(transfer) = self.find_by_stream_id_mut(stream_id) {
-            eprintln!("📊 [FileTransferManager] Actualizando progreso stream {}: {}/{} bytes ({:.1}%)", 
-                     stream_id, bytes_transferred, transfer.size, 
-                     (bytes_transferred as f64 / transfer.size as f64) * 100.0);
+            eprintln!(
+                "📊 [FileTransferManager] Actualizando progreso stream {}: {}/{} bytes ({:.1}%)",
+                stream_id,
+                bytes_transferred,
+                transfer.size,
+                (bytes_transferred as f64 / transfer.size as f64) * 100.0
+            );
             transfer.bytes_transferred = bytes_transferred;
             if transfer.started_at.is_none() {
                 transfer.started_at = Some(Instant::now());
@@ -155,19 +139,32 @@ impl FileTransferManager {
                 }
             }
         } else {
-            eprintln!("⚠️  [FileTransferManager] No se encontró transfer con stream_id {} para actualizar progreso", stream_id);
+            eprintln!(
+                "⚠️  [FileTransferManager] No se encontró transfer con stream_id {} para actualizar progreso",
+                stream_id
+            );
         }
     }
 
     pub fn set_state(&mut self, stream_id: u16, state: FileTransferState) {
         if let Some(transfer) = self.find_by_stream_id_mut(stream_id) {
-            eprintln!("🔄 [FileTransferManager] Cambiando estado de stream {} de {:?} a {:?}", 
-                     stream_id, transfer.state, state);
+            eprintln!(
+                "🔄 [FileTransferManager] Cambiando estado de stream {} de {:?} a {:?}",
+                stream_id, transfer.state, state
+            );
             transfer.state = state;
         } else {
-            eprintln!("⚠️  [FileTransferManager] No se encontró transfer con stream_id {}", stream_id);
-            eprintln!("   Transfers actuales: {:?}", 
-                     self.transfers.iter().map(|t| (t.stream_id, &t.state)).collect::<Vec<_>>());
+            eprintln!(
+                "⚠️  [FileTransferManager] No se encontró transfer con stream_id {}",
+                stream_id
+            );
+            eprintln!(
+                "   Transfers actuales: {:?}",
+                self.transfers
+                    .iter()
+                    .map(|t| (t.stream_id, &t.state))
+                    .collect::<Vec<_>>()
+            );
         }
     }
 
@@ -175,18 +172,11 @@ impl FileTransferManager {
         self.transfers.iter().find(|t| t.stream_id == stream_id)
     }
 
-    pub fn find_by_stream_id_mut(
-        &mut self,
-        stream_id: u16,
-    ) -> Option<&mut FileTransferItem> {
+    pub fn find_by_stream_id_mut(&mut self, stream_id: u16) -> Option<&mut FileTransferItem> {
         self.transfers.iter_mut().find(|t| t.stream_id == stream_id)
     }
 
-    // AGREGADO - Método para obtener el response_tx
-    pub fn take_response_tx(
-        &mut self,
-        stream_id: u16,
-    ) -> Option<Sender<UiEvent>> {
+    pub fn take_response_tx(&mut self, stream_id: u16) -> Option<Sender<UiEvent>> {
         if let Some(transfer) = self.find_by_stream_id_mut(stream_id) {
             transfer.response_tx.take()
         } else {
@@ -200,9 +190,9 @@ impl FileTransferManager {
 
         egui::Window::new("Transferencia de Archivos")
             .open(&mut is_open)
-            .fixed_size([600.0, 400.0])   // ← Tamaño fijo
-            .resizable(false)              // ← NO redimensionable
-            .collapsible(false)            // ← NO colapsable
+            .fixed_size([600.0, 400.0])
+            .resizable(false)
+            .collapsible(false)
             .show(ctx, |ui| {
                 if self.transfers.is_empty() {
                     ui.vertical_centered(|ui| {
@@ -222,7 +212,7 @@ impl FileTransferManager {
         let mut action = None;
 
         egui::ScrollArea::vertical()
-            .auto_shrink([false; 2])  // ← NO encogerse automáticamente
+            .auto_shrink([false; 2])
             .show(ui, |ui| {
                 for transfer in &self.transfers {
                     ui.group(|ui| {
@@ -240,23 +230,19 @@ impl FileTransferManager {
                                         transfer.formatted_transferred(),
                                         transfer.formatted_size()
                                     ));
-
                                     ui.label("|");
-
-                                    ui.colored_label(
-                                        transfer.state_color(),
-                                        transfer.state_text(),
-                                    );
+                                    ui.colored_label(transfer.state_color(), transfer.state_text());
                                 });
 
                                 if transfer.state == FileTransferState::Sending
                                     || transfer.state == FileTransferState::Receiving
                                 {
                                     let progress = transfer.progress_percentage() / 100.0;
-                                    let progress_bar = egui::ProgressBar::new(progress)
-                                        .show_percentage()
-                                        .animate(true);
-                                    ui.add(progress_bar);
+                                    ui.add(
+                                        egui::ProgressBar::new(progress)
+                                            .show_percentage()
+                                            .animate(true),
+                                    );
                                 }
                             });
 
@@ -276,15 +262,15 @@ impl FileTransferManager {
                                                 transfer.stream_id,
                                             ));
                                         }
-                                    } else if transfer.state == FileTransferState::Sending
+                                    // ✅ Fix: collapsible_if — condición + botón unidos con &&
+                                    } else if (transfer.state == FileTransferState::Sending
                                         || transfer.state == FileTransferState::Receiving
-                                        || transfer.state == FileTransferState::WaitingAccept
+                                        || transfer.state == FileTransferState::WaitingAccept)
+                                        && ui.button("Cancelar").clicked()
                                     {
-                                        if ui.button("Cancelar").clicked() {
-                                            action = Some(FileTransferAction::Cancel(
-                                                transfer.stream_id,
-                                            ));
-                                        }
+                                        action = Some(FileTransferAction::Cancel(
+                                            transfer.stream_id,
+                                        ));
                                     }
                                 },
                             );
@@ -300,7 +286,6 @@ impl FileTransferManager {
 
     pub fn find_by_path(&self, path: &std::path::Path) -> Option<u16> {
         let filename = path.file_name()?.to_str()?;
-        
         self.transfers
             .iter()
             .find(|t| t.filename == filename)

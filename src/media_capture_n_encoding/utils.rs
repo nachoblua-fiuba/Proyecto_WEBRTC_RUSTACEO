@@ -142,16 +142,14 @@ impl ReaderDemultiplexerThread{
                         packets_received += 1;
                         borrowed_buffer.set_len(bytes_read);
                         let data = borrowed_buffer.get_data();
-                        if let Some(message_type) = demultiplexing_function(data) {
-                            if let Some(sender) = map.get(&message_type) {
-                                match sender.send(borrowed_buffer) {
-                                    Ok(_) => packets_sent += 1,
-                                    Err(_) => {
-                                        send_failures += 1;
-                                        if send_failures % 100 == 0 {
-                                            logger.error(&format!("Channel send failed {} times! recv={} sent={}",
-                                                send_failures, packets_received, packets_sent));
-                                        }
+                        if let Some(message_type) = demultiplexing_function(data) && let Some(sender) = map.get(&message_type) {
+                            match sender.send(borrowed_buffer) {
+                                Ok(_) => packets_sent += 1,
+                                Err(_) => {
+                                    send_failures += 1;
+                                    if send_failures % 100 == 0 {
+                                        logger.error(&format!("Channel send failed {} times! recv={} sent={}",
+                                            send_failures, packets_received, packets_sent));
                                     }
                                 }
                             }

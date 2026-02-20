@@ -150,25 +150,25 @@ impl FrameJitterBuffer {
             .unwrap_or(false);
 
         // Timestamp-based pacing: check if it's too early to display the next frame
-        if let (Some(last_rtp), Some(last_time)) = (self.last_displayed_rtp, self.last_display_time) {
-            if let Some(front) = self.buffer.front() {
-                let current_rtp = front.rtp_timestamp;
-                // Calculate time delta based on RTP timestamps (90kHz clock for video)
-                let rtp_diff = current_rtp.wrapping_sub(last_rtp) as i32;
-                if rtp_diff > 0 {
-                    let expected_delay_ms = (rtp_diff as f64 / 90.0) as u64; // 90kHz -> ms
-                    let elapsed_ms = last_time.elapsed().as_millis() as u64;
-                    
-                    if elapsed_ms < expected_delay_ms {
-                        let wait_ms = expected_delay_ms - elapsed_ms;
-                        // Only wait if reasonable (< 200ms) to avoid stuck frames
-                        if wait_ms > 2 && wait_ms < 200 {
-                            return (None, Some(wait_ms));
-                        }
+        if let (Some(last_rtp), Some(last_time)) = (self.last_displayed_rtp, self.last_display_time) 
+            && let Some(front) = self.buffer.front() {
+            let current_rtp = front.rtp_timestamp;
+             // Calculate time delta based on RTP timestamps (90kHz clock for video)
+            let rtp_diff = current_rtp.wrapping_sub(last_rtp) as i32;
+            if rtp_diff > 0 {
+                let expected_delay_ms = (rtp_diff as f64 / 90.0) as u64; // 90kHz -> ms
+                let elapsed_ms = last_time.elapsed().as_millis() as u64;
+                
+                if elapsed_ms < expected_delay_ms {
+                    let wait_ms = expected_delay_ms - elapsed_ms;
+                    // Only wait if reasonable (< 200ms) to avoid stuck frames
+                    if wait_ms > 2 && wait_ms < 200 {
+                        return (None, Some(wait_ms));
                     }
                 }
             }
         }
+        
 
         // Check sync decision if avsync is enabled
         // Use a loop to handle Drop decisions without recursive borrow issues

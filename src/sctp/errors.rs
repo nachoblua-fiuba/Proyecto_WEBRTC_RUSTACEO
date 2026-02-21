@@ -1,8 +1,8 @@
 use std::fmt;
-use std::sync::mpsc;
-use std::net::AddrParseError;
-use std::sync::mpsc::RecvTimeoutError;
 use std::io;
+use std::net::AddrParseError;
+use std::sync::mpsc;
+use std::sync::mpsc::RecvTimeoutError;
 
 #[derive(Debug)]
 pub enum DcepError {
@@ -25,6 +25,14 @@ pub enum FileHandlerError<T> {
     InitializationFailed(String),
 }
 
+#[derive(Debug)]
+pub enum FileTransferError {
+    ChannelSendError,
+    IoError(std::io::Error),
+    WindowClosed,
+    StopChannelClosed,
+}
+
 impl<T> fmt::Display for FileHandlerError<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -32,7 +40,10 @@ impl<T> fmt::Display for FileHandlerError<T> {
                 write!(f, "network thread is not available (send channel closed)")
             }
             FileHandlerError::ReceiveChannelClosed => {
-                write!(f, "network thread is not available (receive channel closed)")
+                write!(
+                    f,
+                    "network thread is not available (receive channel closed)"
+                )
             }
             FileHandlerError::UnexpectedEvent(_) => {
                 write!(f, "received unexpected event from network thread")
@@ -44,7 +55,6 @@ impl<T> fmt::Display for FileHandlerError<T> {
     }
 }
 impl<T: fmt::Debug> std::error::Error for FileHandlerError<T> {}
-
 
 impl<T> From<mpsc::RecvError> for FileHandlerError<T> {
     fn from(_: mpsc::RecvError) -> Self {
@@ -82,9 +92,7 @@ impl<T> From<RecvTimeoutError> for FileHandlerError<T> {
             RecvTimeoutError::Timeout => {
                 FileHandlerError::InitializationFailed("operation timed out".to_string())
             }
-            RecvTimeoutError::Disconnected => {
-                FileHandlerError::ReceiveChannelClosed
-            }
+            RecvTimeoutError::Disconnected => FileHandlerError::ReceiveChannelClosed,
         }
     }
 }

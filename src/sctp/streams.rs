@@ -1,10 +1,10 @@
-use std::path::PathBuf;
-use std::sync::mpsc::{Sender, Receiver};
 use crate::sctp::file_transfer_message::SendState;
-use std::sync::mpsc;
-use std::net::{IpAddr};
-use std::net::SocketAddr;
 use sctp_proto::{Association, AssociationHandle};
+use std::net::IpAddr;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::sync::mpsc::{Receiver, Sender};
 
 #[derive(Clone)]
 pub struct NetworkAddrs {
@@ -28,7 +28,6 @@ pub struct OutgoingStream {
 }
 
 impl OutgoingStream {
-
     pub fn new(stream_id: u16, path: PathBuf) -> Self {
         let (stop_tx, stop_rx) = mpsc::channel();
 

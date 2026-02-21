@@ -1,12 +1,9 @@
+use crate::config::utils::{load_int_or_default, load_usize_or_default};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 use std::time::Instant;
-use crate::config::utils::{
-    load_int_or_default,
-    load_usize_or_default,
-};
 
 pub enum WriterInternalCommand {
     AcceptTransfer { stream_id: u16, path: PathBuf },
@@ -24,32 +21,12 @@ pub struct SctpBufferConfig {
 impl SctpBufferConfig {
     pub fn load() -> Self {
         Self {
-            small_file_max: load_int_or_default(
-                "sctp",
-                "small_file_max_bytes",
-                1_000_000,
-            ),
-            medium_file_max: load_int_or_default(
-                "sctp",
-                "medium_file_max_bytes",
-                100_000_000,
-            ),
+            small_file_max: load_int_or_default("sctp", "small_file_max_bytes", 1_000_000),
+            medium_file_max: load_int_or_default("sctp", "medium_file_max_bytes", 100_000_000),
 
-            buffer_small: load_usize_or_default(
-                "sctp",
-                "buffer_small",
-                8 * 1024,
-            ),
-            buffer_medium: load_usize_or_default(
-                "sctp",
-                "buffer_medium",
-                64 * 1024,
-            ),
-            buffer_large: load_usize_or_default(
-                "sctp",
-                "buffer_large",
-                1024 * 1024,
-            ),
+            buffer_small: load_usize_or_default("sctp", "buffer_small", 8 * 1024),
+            buffer_medium: load_usize_or_default("sctp", "buffer_medium", 64 * 1024),
+            buffer_large: load_usize_or_default("sctp", "buffer_large", 1024 * 1024),
         }
     }
 }
@@ -105,42 +82,26 @@ impl FileWriter {
     }
 
     /// Guarda la metadata temporalmente hasta que la UI decida
-    pub fn receive_metadata(
-        &mut self,
-        stream_id: u16,
-        filename: String,
-        total_size: u64,
-    ) {
+    pub fn receive_metadata(&mut self, stream_id: u16, filename: String, total_size: u64) {
         let pending = PendingTransfer {
             filename,
             total_size,
             received_at: Instant::now(),
         };
-        
         self.pending_metadata.insert(stream_id, pending);
     }
 
     /// La UI llama esto cuando el usuario acepta y elige la ruta
-    pub fn accept_transfer(
-        &mut self,
-        stream_id: u16,
-        save_path: PathBuf,
-    ) -> io::Result<()> {
-        let pending = self.pending_metadata.remove(&stream_id)
-            .ok_or_else(|| io::Error::new(
+    pub fn accept_transfer(&mut self, stream_id: u16, save_path: PathBuf) -> io::Result<()> {
+        let pending = self.pending_metadata.remove(&stream_id).ok_or_else(|| {
+            io::Error::new(
                 io::ErrorKind::NotFound,
-                "No hay metadata pendiente para este stream"
-            ))?;
-
-        // ← Resolver conflicto de nombre
+                "No hay metadata pendiente para este stream",
+            )
+        })?;
         let save_path = FileWriter::resolve_unique_path(save_path);
-
-        // Crear el archivo en la ruta elegida
         let file = File::create(&save_path)?;
-
-        // Buffer adaptativo según tamaño
         let cfg = SctpBufferConfig::load();
-
         let buffer_size = if pending.total_size < cfg.small_file_max {
             cfg.buffer_small
         } else if pending.total_size < cfg.medium_file_max {
@@ -148,9 +109,7 @@ impl FileWriter {
         } else {
             cfg.buffer_large
         };
-
         let file = BufWriter::with_capacity(buffer_size, file);
-
         let incoming = IncomingFile {
             file,
             filepath: save_path,
@@ -158,11 +117,9 @@ impl FileWriter {
             received_size: 0,
             last_chunk_time: Instant::now(),
         };
-
         self.active_files.insert(stream_id, incoming);
         Ok(())
     }
-
 
     /// La UI llama esto cuando el usuario rechaza
     pub fn reject_transfer(&mut self, stream_id: u16) -> bool {
@@ -191,7 +148,10 @@ impl FileWriter {
         } else {
             Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                format!("Stream {} no está activo (quizás no fue aceptado)", stream_id),
+                format!(
+                    "Stream {} no está activo (quizás no fue aceptado)",
+                    stream_id
+                ),
             ))
         }
     }
@@ -233,21 +193,17 @@ impl FileWriter {
         if !path.exists() {
             return path;
         }
-
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("file")
             .to_string();
-
         let ext = path
             .extension()
             .and_then(|e| e.to_str())
             .map(|e| format!(".{}", e))
             .unwrap_or_default();
-
         let parent = path.parent().unwrap_or(std::path::Path::new("."));
-
         let mut counter = 1u32;
         loop {
             let candidate = parent.join(format!("{} ({}){}", stem, counter, ext));
@@ -257,7 +213,6 @@ impl FileWriter {
             counter += 1;
         }
     }
-
 }
 
 impl Default for FileWriter {

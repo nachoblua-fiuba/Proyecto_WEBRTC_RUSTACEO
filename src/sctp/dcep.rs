@@ -1,5 +1,4 @@
-use crate::config::utils::{load_bool_or_default, load_u16_or_default,
-load_u32_or_default};
+use crate::config::utils::{load_bool_or_default, load_u16_or_default, load_u32_or_default};
 
 pub enum DcepDecision {
     Accept(Vec<u8>),
@@ -37,24 +36,24 @@ pub struct DcepPolicy {
 impl DcepPolicy {
     pub fn load() -> Self {
         Self {
-            allow_reliable_ordered: load_bool_or_default(
-                "sctp", "allow_reliable_ordered", true
-            ),
+            allow_reliable_ordered: load_bool_or_default("sctp", "allow_reliable_ordered", true),
             allow_reliable_unordered: load_bool_or_default(
-                "sctp", "allow_reliable_unordered", true
+                "sctp",
+                "allow_reliable_unordered",
+                true,
             ),
             allow_unreliable_ordered: load_bool_or_default(
-                "sctp", "allow_unreliable_ordered", false
+                "sctp",
+                "allow_unreliable_ordered",
+                false,
             ),
             allow_unreliable_unordered: load_bool_or_default(
-                "sctp", "allow_unreliable_unordered", false
+                "sctp",
+                "allow_unreliable_unordered",
+                false,
             ),
-            max_priority: load_u16_or_default(
-                "sctp", "max_priority", 1024
-            ),
-            max_reliability_param: load_u32_or_default(
-                "sctp", "max_reliability_param", 0
-            ),
+            max_priority: load_u16_or_default("sctp", "max_priority", 1024),
+            max_reliability_param: load_u32_or_default("sctp", "max_reliability_param", 0),
         }
     }
 }

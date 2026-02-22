@@ -6,6 +6,7 @@ use crate::ice_stun::IceTransport;
 use crate::logger::logger::Logger;
 use crate::media_capture_n_encoding::audio_manager::AudioManager;
 use crate::media_capture_n_encoding::avsync::{create_shared_avsync, SharedAVSync};
+use crate::media_capture_n_encoding::decodedframeiterator::H264Decoder;
 use crate::media_capture_n_encoding::frameassembly::{FrameAssemblerConfig, RtpFrameAssembler};
 use crate::media_capture_n_encoding::framejitterbuffer::FrameJitterBuffer;
 use crate::media_capture_n_encoding::mediaerror::MediaError;
@@ -314,11 +315,14 @@ impl BidirectionalMediaPipeline {
             Arc::clone(&shutdown_lock),
         )?;
 
+        let vid_decoder = H264Decoder::new().map_err(|e| MediaError::DecodingError(format!("no se pudo crear el decoder: {:?}", e)))?;
+
         let decoding_handle = Self::spawn_decoding_thread(
             assembled_rx,
             decoded_tx,
             rtcp_msg_tx.clone(),
             Arc::clone(&shutdown_lock),
+            vid_decoder,
         )?;
 
         let target_fps = load_u32_or_default("media", "target_fps", 60);
@@ -494,18 +498,19 @@ impl BidirectionalMediaPipeline {
             })
     }
 
-    fn spawn_decoding_thread(
+    fn spawn_decoding_thread<D: DecodeFrame + Send + 'static>(
         assembled_rx: Receiver<(EncodedFrame, u32)>,
         decoded_tx: SyncSender<(FrameRgb8, u32)>,
         rtcp_msg_tx: Sender<RtcpMessage>,
         shutdown_lock: Arc<RwLock<bool>>,
+        vid_decoder: D,
     ) -> Result<thread::JoinHandle<()>, MediaError> {
         let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
         thread::Builder::new()
             .name("bidir-decoding".to_string())
             .spawn(move || {
                 Self::run_with_error_logging("DECODING", shutdown_for_wrapper, || {
-                    Self::decoding_loop(assembled_rx, decoded_tx, rtcp_msg_tx, shutdown_lock)
+                    Self::decoding_loop(assembled_rx, decoded_tx, rtcp_msg_tx, shutdown_lock, vid_decoder)
                 });
             })
             .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de decoding".to_string()))
@@ -1004,14 +1009,13 @@ impl BidirectionalMediaPipeline {
     }
 
     /// loop de decodificacion - recibe frames codificados ensamblados y decodifica lo mas rapido posible
-    fn decoding_loop(
+    fn decoding_loop<D: DecodeFrame>(
         receiver: Receiver<(EncodedFrame, u32)>,
         sender: SyncSender<(FrameRgb8, u32)>,
         rtcp_msg_tx: Sender<RtcpMessage>,
         shutdown_lock: Arc<RwLock<bool>>,
+        mut vid_decoder: D,
     ) -> Result<(), MediaError> {
-        let mut decoder = decodedframeiterator::H264Decoder::new()
-            .map_err(|_| MediaError::DecodingError("no se pudo crear el decoder".to_string()))?;
 
         let decode_errors_before_decoder_reset =
             load_usize_or_default("media", "decode_errors_before_decoder_reset", 3);
@@ -1032,7 +1036,7 @@ impl BidirectionalMediaPipeline {
                 }
             };
 
-            match decoder.decode(&encoded_frame) {
+            match vid_decoder.decode(&encoded_frame) {
                 Ok(Some(frame)) => {
                     error_count = 0;
                     // Pass frame with RTP timestamp for A/V sync
@@ -1047,7 +1051,7 @@ impl BidirectionalMediaPipeline {
                     let _ = rtcp_msg_tx.send(RtcpMessage::RequestPli);
                     error_count += 1;
                     if error_count >= decode_errors_before_decoder_reset {
-                        let _ = decoder.reset_decoder();
+                        let _ = vid_decoder.reset_decoder();
                         error_count = 0;
                     }
                 }

@@ -276,12 +276,15 @@ impl BidirectionalMediaPipeline {
             Arc::clone(&shutdown_lock),
         )?;
 
+        let vid_encoder = H264Encoder::new().map_err(|e| MediaError::EncodingError(format!("no se pudo crear el encoder: {:?}", e)))?;
+
         let encoding_handle = Self::spawn_encoding_thread(
             Arc::clone(&buffer),
             encoded_tx,
             ready_rx,
             pli_rx,
             Arc::clone(&shutdown_lock),
+            vid_encoder,
         )?;
 
         let sending_handle = Self::spawn_sending_thread(
@@ -392,19 +395,20 @@ impl BidirectionalMediaPipeline {
             .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de captura".to_string()))
     }
 
-    fn spawn_encoding_thread(
+    fn spawn_encoding_thread<E: EncodeFrame + Send + 'static>(
         buffer: Arc<RwLock<Option<(FrameRgb8, u32)>>>,
         encoded_tx: SyncSender<(EncodedFrame, u32)>,
         ready_rx: Receiver<()>,
         pli_rx: Receiver<()>,
         shutdown_lock: Arc<RwLock<bool>>,
+        mut vid_encoder: E,
     ) -> Result<thread::JoinHandle<()>, MediaError> {
         let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
         thread::Builder::new()
             .name("bidir-encoding".to_string())
             .spawn(move || {
                 Self::run_with_error_logging("ENCODING", shutdown_for_wrapper, || {
-                    Self::encoding_loop(buffer, encoded_tx, ready_rx, pli_rx, shutdown_lock)
+                    Self::encoding_loop(buffer, encoded_tx, ready_rx, pli_rx, shutdown_lock, vid_encoder)
                 });
             })
             .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de encoding".to_string()))
@@ -727,15 +731,14 @@ impl BidirectionalMediaPipeline {
         }
     }
 
-    fn encoding_loop(
+    fn encoding_loop<E: EncodeFrame>(
         buffer: Arc<RwLock<Option<(FrameRgb8, u32)>>>,
         sender: SyncSender<(EncodedFrame, u32)>,
         receiver: Receiver<()>,
         pli_receiver: Receiver<()>,
         shutdown_lock: Arc<RwLock<bool>>,
+        mut vid_encoder: E,
     ) -> Result<(), MediaError> {
-        let mut encoder = H264Encoder::new()
-            .map_err(|_| MediaError::EncodingError("no se pudo crear el encoder".to_string()))?;
 
         let logger = Logger::new("BIDIR-ENCODING", "media_call.log");
         loop {
@@ -747,7 +750,7 @@ impl BidirectionalMediaPipeline {
             // PLI requests
             if pli_receiver.try_recv().is_ok() {
                 logger.info("PLI recibido, forzando keyframe");
-                encoder.force_intra_frame();
+                vid_encoder.force_intra_frame();
             }
 
             let (encoded, rtp_timestamp) = {
@@ -757,7 +760,7 @@ impl BidirectionalMediaPipeline {
 
                 match reader.as_ref() {
                     Some((frame, timestamp)) => {
-                        let encoded = encoder
+                        let encoded = vid_encoder
                             .encode(frame)
                             .map_err(|_| MediaError::EncodingError("fallo al encodear".to_string()))?;
                         (encoded, *timestamp)

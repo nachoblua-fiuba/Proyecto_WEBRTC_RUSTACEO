@@ -1,11 +1,39 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use opus::{Application, Channels, Decoder, Encoder};
 use std::collections::VecDeque;
+use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
 // Configuración igual a tu prueba
 const SAMPLE_RATE: u32 = 48000;
 const FRAME_SIZE: usize = 480; // 10ms a 48kHz (baja latencia)
+
+pub trait AudioCapture: Send + Sync {
+    type InputDevice;
+    type CaptureStream;
+
+    fn start_capture(
+        &self,
+        device: Self::InputDevice,
+        opus_sender: SyncSender<Vec<u8>>,
+    ) -> Result<Self::CaptureStream, String>;
+}
+
+pub trait AudioPlayback: Send + Sync {
+    type OutputDevice;
+    type PlaybackStream;
+
+    fn start_playback(&self, device: Self::OutputDevice) -> Result<Self::PlaybackStream, String>;
+
+    fn push_opus_packet(&self, payload: &[u8]);
+}
+
+pub trait AudioDeviceProvider {
+    type InputDevice;
+    type OutputDevice;
+
+    fn get_default_devices() -> Result<(Self::InputDevice, Self::OutputDevice), String>;
+}
 
 pub struct AudioDevices {
     pub input: cpal::Device,
@@ -45,12 +73,26 @@ impl AudioManager {
         
         Ok((input, output))
     }
+}
 
-    pub fn start_capture(
+impl AudioDeviceProvider for AudioManager {
+    type InputDevice = cpal::Device;
+    type OutputDevice = cpal::Device;
+
+    fn get_default_devices() -> Result<(Self::InputDevice, Self::OutputDevice), String> {
+        AudioManager::get_default_devices()
+    }
+}
+
+impl AudioCapture for AudioManager {
+    type InputDevice = cpal::Device;
+    type CaptureStream = cpal::Stream;
+
+    fn start_capture(
         &self,
-        device: cpal::Device, // Recibe el dispositivo ya seleccionado
-        opus_sender: std::sync::mpsc::SyncSender<Vec<u8>>,
-    ) -> Result<cpal::Stream, String> {
+        device: Self::InputDevice,
+        opus_sender: SyncSender<Vec<u8>>,
+    ) -> Result<Self::CaptureStream, String> {
         // Usar la config por defecto del dispositivo (esto soluciona el error de ALSA)
         let config: cpal::StreamConfig = device.default_input_config().map_err(|e| e.to_string())?.into();
         let channels = config.channels as usize;
@@ -91,11 +133,13 @@ impl AudioManager {
         stream.play().map_err(|e| e.to_string())?;
         Ok(stream)
     }
+}
 
-    pub fn start_playback(
-        &self, 
-        device: cpal::Device // Recibe el dispositivo ya seleccionado
-    ) -> Result<cpal::Stream, String> {
+impl AudioPlayback for AudioManager {
+    type OutputDevice = cpal::Device;
+    type PlaybackStream = cpal::Stream;
+
+    fn start_playback(&self, device: Self::OutputDevice) -> Result<Self::PlaybackStream, String> {
         let config: cpal::StreamConfig = device.default_output_config().map_err(|e| e.to_string())?.into();
         let channels = config.channels as usize;
         let output_buffer = self.output_buffer.clone();
@@ -128,7 +172,7 @@ impl AudioManager {
     }
 
     /// Recibe payload OPUS desde la red, decodifica y mete al buffer de salida
-    pub fn push_opus_packet(&self, payload: &[u8]) {
+    fn push_opus_packet(&self, payload: &[u8]) {
         if let Ok(mut dec) = self.decoder.lock() {
             let mut pcm_i16 = [0i16; 5760]; // Buffer grande
             

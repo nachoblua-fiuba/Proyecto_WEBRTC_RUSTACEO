@@ -4,7 +4,7 @@ use super::{decodedframeiterator, opencvsource};
 use crate::config::utils::{load_u32_or_default, load_u8_or_default, load_usize_or_default};
 use crate::ice_stun::IceTransport;
 use crate::logger::logger::Logger;
-use crate::media_capture_n_encoding::audio_manager::AudioManager;
+use crate::media_capture_n_encoding::audio_manager::{AudioManager, AudioCapture, AudioPlayback};
 use crate::media_capture_n_encoding::avsync::{create_shared_avsync, SharedAVSync};
 use crate::media_capture_n_encoding::decodedframeiterator::H264Decoder;
 use crate::media_capture_n_encoding::frameassembly::{FrameAssemblerConfig, RtpFrameAssembler};
@@ -652,9 +652,9 @@ impl BidirectionalMediaPipeline {
             .ok();
     }
 
-    fn spawn_audio_decoding_thread(
+    fn spawn_audio_decoding_thread<A: AudioPlayback + 'static>(
         opus_payload_rx: Receiver<Vec<u8>>,
-        audio_manager: Arc<AudioManager>,
+        audio_playback: Arc<A>,
     ) {
         thread::Builder::new()
             .name("bidir-audio-decoder".to_string())
@@ -662,7 +662,7 @@ impl BidirectionalMediaPipeline {
                 let logger = Logger::new("AUDIO-DECODER", "media_call.log");
                 logger.info("Hilo de decodificación de audio iniciado");
                 while let Ok(payload) = opus_payload_rx.recv() {
-                    audio_manager.push_opus_packet(&payload);
+                    audio_playback.push_opus_packet(&payload);
                 }
             })
             .ok();

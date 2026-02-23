@@ -272,7 +272,8 @@ impl BidirectionalMediaPipeline {
 
         // spawn de todas las threads
 
-        let capture_source = opencvsource::OpencvSource::new(0).map_err(|e| MediaError::CaptureError(format!("no se pudo iniciar fuente de video: {:?}", e)))?;
+        let camera_index = load_usize_or_default("media", "camera_index", 0) as i32;
+        let capture_source = opencvsource::OpencvSource::new(camera_index).map_err(|e| MediaError::CaptureError(format!("no se pudo iniciar fuente de video: {:?}", e)))?;
         let target_fps = load_u32_or_default("media", "target_fps", 30);
         let capture_handle = Self::spawn_capture_thread(
             Arc::clone(&buffer),

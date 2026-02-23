@@ -271,10 +271,15 @@ impl BidirectionalMediaPipeline {
         let local_audio_ssrc = self.local_audio_ssrc;
 
         // spawn de todas las threads
+
+        let capture_source = opencvsource::OpencvSource::new(0).map_err(|e| MediaError::CaptureError(format!("no se pudo iniciar fuente de video: {:?}", e)))?;
+        let target_fps = load_u32_or_default("media", "target_fps", 30);
         let capture_handle = Self::spawn_capture_thread(
             Arc::clone(&buffer),
             feed_local,
             Arc::clone(&shutdown_lock),
+            target_fps,
+            capture_source,
         )?;
 
         let vid_encoder = H264Encoder::new().map_err(|e| MediaError::EncodingError(format!("no se pudo crear el encoder: {:?}", e)))?;
@@ -383,17 +388,19 @@ impl BidirectionalMediaPipeline {
         Ok(())
     }
 
-    fn spawn_capture_thread(
+    fn spawn_capture_thread<S: GenerateFrameRgb8 + Send + 'static>(
         buffer: Arc<RwLock<Option<(FrameRgb8, u32)>>>,
         feed_local: Option<SyncSender<FrameRgb8>>,
         shutdown_lock: Arc<RwLock<bool>>,
+        target_fps: u32,
+        source: S,
     ) -> Result<thread::JoinHandle<()>, MediaError> {
         let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
         thread::Builder::new()
             .name("bidir-capture".to_string())
             .spawn(move || {
                 Self::run_with_error_logging("CAPTURE", shutdown_for_wrapper, || {
-                    Self::capture_loop(buffer, feed_local, shutdown_lock)
+                    Self::capture_loop(buffer, feed_local, shutdown_lock, target_fps, source)
                 });
             })
             .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de captura".to_string()))
@@ -661,33 +668,15 @@ impl BidirectionalMediaPipeline {
             .ok();
     }
 
-    fn capture_loop(
+    fn capture_loop<S: GenerateFrameRgb8>(
         buffer: Arc<RwLock<Option<(FrameRgb8, u32)>>>,
         feed_local: Option<SyncSender<FrameRgb8>>,
         shutdown_lock: Arc<RwLock<bool>>,
+        target_fps: u32,
+        mut source: S,
     ) -> Result<(), MediaError> {
         let logger = Logger::new("BIDIR-CAPTURE", "media_call.log");
-        let camera_index = load_usize_or_default("media", "camera_index", 0) as i32;
-        let target_fps = load_u32_or_default("media", "target_fps", 30);
         let frame_duration = Duration::from_secs_f64(1.0 / target_fps as f64);
-        
-        let mut source_opt = match opencvsource::OpencvSource::new(camera_index) {
-            Ok(s) => {
-                logger.info(&format!("Cámara iniciada correctamente (index {})", camera_index));
-                Some(s)
-            },
-            Err(e) => {
-                logger.warn(&format!("No se pudo abrir la cámara: {:?}. Iniciando modo SOLO AUDIO (video en negro).", e));
-                None
-            }
-        };
-
-        // Frame negro de respaldo
-        let dummy_width = 640;
-        let dummy_height = 480;
-        let dummy_data = vec![0u8; dummy_width * dummy_height * 3];
-        let dummy_frame = FrameRgb8::new(dummy_data, dummy_width, dummy_height)
-            .map_err(|e| MediaError::CaptureError(format!("Error creando dummy frame: {:?}", e)))?;
 
         let mut next_frame_time = Instant::now();
         
@@ -700,28 +689,22 @@ impl BidirectionalMediaPipeline {
                 break Ok(());
             }
 
-            let frame_to_send = if let Some(source) = source_opt.as_mut() {
-                // Intentar leer frame real
-                match source.next_frame() {
-                    Ok(f) => f,
-                    Err(_) => {
-                        // Si falla, usar dummy frame sin matar la llamada
-                        dummy_frame.clone()
-                    }
-                }
-            } else {
-                dummy_frame.clone()
+            let frame =match source.next_frame() {
+                Ok(f) => f,
+                Err(_) => {
+                    logger.error("Error capturando frame, intentando de nuevo...");
+                    continue;
+                },
             };
 
             let elapsed_micros = stream_start.elapsed().as_micros() as u64;
             let rtp_timestamp = ((elapsed_micros * 90) / 1000) as u32;
 
             if let Some(ref sender) = feed_local {
-                let _ = sender.try_send(frame_to_send.clone());
-            }
+                sender.try_send(frame.clone()).ok();
 
             if let Ok(mut writer) = buffer.write() {
-                *writer = Some((frame_to_send, rtp_timestamp));
+                *writer = Some((frame, rtp_timestamp));
             }
 
             // Timing preciso sin busy-wait
@@ -735,6 +718,7 @@ impl BidirectionalMediaPipeline {
             }
         }
     }
+}
 
     fn encoding_loop<E: EncodeFrame>(
         buffer: Arc<RwLock<Option<(FrameRgb8, u32)>>>,

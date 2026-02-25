@@ -328,21 +328,21 @@ impl Default for AVSyncManager {
     }
 }
 
-/// Decision for what to do with a video frame based on sync
+/// Decision sobre como manejar un frame de video basado en sincronizacion A/V
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SyncDecision {
-    /// Play the frame now
+    /// Reproducir el frame ahora
     Play,
-    /// Wait this many milliseconds before playing
+    /// Esperar esta cantidad de milisegundos antes de reproducir
     Wait(u64),
-    /// Drop the frame (too late)
+    /// Dropear the frame (demasiado tarde)
     Drop,
 }
 
-/// Thread-safe wrapper for AVSyncManager
+/// Thread-safe wrapper
 pub type SharedAVSync = Arc<RwLock<AVSyncManager>>;
 
-/// Create a new shared AVSyncManager
+/// Crear un nuevo AVSyncManager compartido
 pub fn create_shared_avsync() -> SharedAVSync {
     Arc::new(RwLock::new(AVSyncManager::new()))
 }
@@ -353,22 +353,22 @@ mod tests {
 
     #[test]
     fn test_rtp_to_ntp_conversion() {
-        // Simulate an SR with NTP = 1000.0 seconds, RTP = 90000
+        // Simular un SR con NTP = 1000.0 segundos, RTP = 90000
         let mapping = SyncMapping::new(
-            1000u64 << 32, // NTP seconds = 1000
+            1000u64 << 32, // NTP secs = 1000
             90000,         // RTP timestamp
             90000,         // Video clock rate
         );
 
-        // RTP 90000 -> should be NTP 1000.0
+        // RTP 90000 -> NTP 1000.0
         let ntp = mapping.rtp_to_ntp_seconds(90000);
         assert!((ntp - 1000.0).abs() < 0.001);
 
-        // RTP 180000 (1 second later at 90kHz) -> should be NTP 1001.0
+        // RTP 180000 (1 sec dsp a 90kHz) -> NTP 1001.0
         let ntp = mapping.rtp_to_ntp_seconds(180000);
         assert!((ntp - 1001.0).abs() < 0.001);
 
-        // RTP 45000 (0.5 seconds earlier) -> should be NTP 999.5
+        // RTP 45000 (0.5 sec antes) -> NTP 999.5
         let ntp = mapping.rtp_to_ntp_seconds(45000);
         assert!((ntp - 999.5).abs() < 0.001);
     }
@@ -377,7 +377,7 @@ mod tests {
     fn test_audio_video_sync() {
         let mut sync = AVSyncManager::new();
 
-        // Both streams report SR at the same NTP time (1000.0)
+        // Ambos streams reportan SR en el mismo tiempo NTP (1000.0)
         // Video RTP = 90000, Audio RTP = 48000
         sync.update_video_mapping(1000u64 << 32, 90000);
         sync.update_audio_mapping(1000u64 << 32, 48000);

@@ -2,7 +2,7 @@ use crate::ice_stun::{Component, IceTransport};
 use crate::logger::logger::SimpleLogger;
 use crate::media_capture_n_encoding::framergb8::FrameRgb8;
 use crate::media_capture_n_encoding::utils::{BorrowedBuffer, ConcurrentBufferPool, MessageType, ReaderDemultiplexerThread, UdpSocketSender, demultiplexing_function};
-use crate::media_capture_n_encoding::videopipeline::BidirectionalMediaPipeline;
+use crate::media_capture_n_encoding::videopipeline::{BidirectionalMediaPipeline, IceTransports, FrameFeeds, MediaChannels};
 use crate::peer::errors::PeerError;
 use crate::peer::peer_logic::Peer;
 use crate::rtp::rtcp_stats::RtcpStats;
@@ -420,16 +420,22 @@ fn setup_pipelines(
 
     thread::spawn(move || {
         if let Err(e) = pipeline.start(
-            rtp_transport,
-            rtp_transport_clone,
-            rtcp_transport,
-            Some(local_frame_tx),
-            remote_frame_tx,
-            rtp_video_rx,
-            rtp_audio_rx,
-            rtcp_rx,
-            rtp_send_tx,
-            rtcp_send_tx,
+            IceTransports {
+                rtp_send: rtp_transport,
+                rtp_recv: rtp_transport_clone,
+                rtcp: rtcp_transport,
+            },
+            FrameFeeds {
+                local: Some(local_frame_tx),
+                remote: remote_frame_tx,
+            },
+            MediaChannels {
+                rtp_video_rx,
+                rtp_audio_rx,
+                rtcp_rx,
+                rtp_send_tx,
+                rtcp_send_tx,
+            },
             Some(is_muted_clone)
         ) {
             let logger = SimpleLogger::new("PIPELINE-THREAD", "videocall.log");

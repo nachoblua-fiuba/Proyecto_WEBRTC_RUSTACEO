@@ -80,9 +80,9 @@ pub struct AVSyncManager {
     /// First audio NTP time received
     first_audio_ntp: Option<f64>,
     /// Last known audio RTP timestamp being played
-    last_audio_rtp: Option<u32>,
+    _last_audio_rtp: Option<u32>,
     /// When we received the last audio RTP update
-    last_audio_rtp_time: Option<Instant>,
+    _last_audio_rtp_time: Option<Instant>,
     /// Debug mode - just log, don't affect playback
     debug_only: bool,
     /// Accumulated drift correction (updated when we get fresh SR)
@@ -101,8 +101,8 @@ impl AVSyncManager {
             audio_playout_ntp: None,
             audio_start_time: None,
             first_audio_ntp: None,
-            last_audio_rtp: None,
-            last_audio_rtp_time: None,
+            _last_audio_rtp: None,
+            _last_audio_rtp_time: None,
             debug_only: false, // SYNC ACTIVE - will make Wait/Drop decisions
             drift_correction_secs: 0.0,
             last_sr_time: None,

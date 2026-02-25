@@ -135,7 +135,7 @@ impl ReaderDemultiplexerThread{
                     }
                 }
                 
-                let mut borrowed_buffer = (&mut buffer_pool).borrow_buffer();
+                let mut borrowed_buffer = buffer_pool.borrow_buffer();
                 let buffer = borrowed_buffer.get_buffer_mut();
                 match reader.recv(buffer) {
                     Ok(bytes_read) => {
@@ -206,7 +206,7 @@ pub fn demultiplexing_function(data: &[u8]) -> Option<MessageType>{
     // DTLS record detection (SCTP runs inside DTLS)
     // DTLS content types: 20=ChangeCipherSpec, 21=Alert, 22=Handshake, 23=ApplicationData, 24=Heartbeat, 25=ACK
     // DTLS version bytes follow (e.g., 0xFEFD for DTLS 1.2)
-    if first_byte >= 20 && first_byte <= 25 {
+    if (20..=25).contains(&first_byte) {
         return Some(MessageType::SCTP);
     }
     
@@ -231,28 +231,19 @@ pub fn demultiplexing_function(data: &[u8]) -> Option<MessageType>{
     
     let second_byte = data[1];
     
-    if second_byte >= 200 && second_byte <= 206 {
-        // RTCP packet
-        // if data.len() >= 8 {
-        //     let ssrc = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
-        //     Some(MessageType::SRTCP(ssrc))
-        // } else {
-        //     Some(MessageType::SRTCP(0))
-        // }
+    if (200..=206).contains(&second_byte) {
         Some(MessageType::SRTCP)
+    } else if data.len() >= 12 {
+        let ssrc = u32::from_be_bytes([data[8], data[9], data[10], data[11]]);
+        Some(MessageType::SRTP(ssrc))
     } else {
-        // RTP packet (payload type is in lower 7 bits, marker in MSB)
-        if data.len() >= 12 {
-            let ssrc = u32::from_be_bytes([data[8], data[9], data[10], data[11]]);
-            Some(MessageType::SRTP(ssrc))
-        } else {
-            Some(MessageType::SRTP(0))
-        }
+        Some(MessageType::SRTP(0))
     }
+
 }
 
 pub struct UdpSocketSender{
-    handle: std::thread::JoinHandle<()>,
+    _handle: std::thread::JoinHandle<()>,
     sender: std::sync::mpsc::Sender<Vec<u8>>,
 }
 
@@ -260,14 +251,14 @@ impl UdpSocketSender{
     pub fn new(socket: UdpSocket, target_addr: std::net::SocketAddr) -> Self{
         let (sender, receiver) = std::sync::mpsc::channel::<Vec<u8>>();
 
-        let handle = std::thread::spawn(move || {
+        let _handle = std::thread::spawn(move || {
             for buffer in receiver {
                 let _ = socket.send_to(&buffer, target_addr);
             }
         });
 
         Self{
-            handle,
+            _handle,
             sender,
         }
     }

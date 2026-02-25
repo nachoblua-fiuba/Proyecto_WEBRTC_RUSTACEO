@@ -1,6 +1,6 @@
 use super::encodedframergb8::{EncodeFrame, EncodedFrame, H264Encoder};
 use super::framergb8::{FrameRgb8, GenerateFrameRgb8};
-use super::{decodedframeiterator, opencvsource};
+use super::{opencvsource};
 use crate::config::utils::{load_u32_or_default, load_u8_or_default, load_usize_or_default};
 use crate::ice_stun::IceTransport;
 use crate::logger::logger::Logger;
@@ -10,13 +10,10 @@ use crate::media_capture_n_encoding::decodedframeiterator::H264Decoder;
 use crate::media_capture_n_encoding::frameassembly::{FrameAssemblerConfig, RtpFrameAssembler};
 use crate::media_capture_n_encoding::framejitterbuffer::FrameJitterBuffer;
 use crate::media_capture_n_encoding::mediaerror::MediaError;
-use crate::media_capture_n_encoding::utils::{
-    demultiplexing_function, BorrowedBuffer, ConcurrentBufferPool, MessageType,
-    ReaderDemultiplexerThread, UdpSocketSender,
-};
+use crate::media_capture_n_encoding::utils::BorrowedBuffer;
 use crate::rtp::h264rtp_packetizer::H264RtpPacketizer;
 use crate::rtp::opus_rtp_packetizer::OpusRtpPacketizer;
-use crate::rtp::rtcp::{self, Rtcp};
+use crate::rtp::rtcp::Rtcp;
 use crate::rtp::rtcp_stats::{RtcpStats, RtcpStatsTracker};
 use crate::rtp::srtcp::SrtcpContext;
 use crate::rtp::srtp::SrtpContext;
@@ -168,7 +165,7 @@ impl BidirectionalMediaPipeline {
     pub fn start(
         &mut self,
         rtp_send_transport: IceTransport,
-        rtp_recv_transport: IceTransport,
+        _rtp_recv_transport: IceTransport,
         rtcp_transport: IceTransport,
         feed_local: Option<SyncSender<FrameRgb8>>,
         feed_remote: SyncSender<FrameRgb8>,
@@ -203,7 +200,7 @@ impl BidirectionalMediaPipeline {
                 MediaError::CaptureError(e)
             })?;
         
-        let audio_manager = Arc::new(AudioManager::new().map_err(|e| MediaError::UnknownError(e))?);
+        let audio_manager = Arc::new(AudioManager::new().map_err(MediaError::UnknownError)?);
 
         // Canales para audio
         let (audio_opus_tx, audio_opus_rx) = std::sync::mpsc::sync_channel(50);
@@ -212,11 +209,11 @@ impl BidirectionalMediaPipeline {
         // Iniciar Streams de Audio
         let _input_stream = audio_manager
             .start_capture(input_device, audio_opus_tx)
-            .map_err(|e| MediaError::CaptureError(e))?;
+            .map_err(MediaError::CaptureError)?;
             
         let _output_stream = audio_manager
             .start_playback(output_device)
-            .map_err(|e| MediaError::CaptureError(e))?;
+            .map_err(MediaError::CaptureError)?;
 
         // ------------------------------------------------------------------
         // CONFIGURACIÓN DE RED (SOCKETS VIDEO/AUDIO)
@@ -413,7 +410,7 @@ impl BidirectionalMediaPipeline {
         ready_rx: Receiver<()>,
         pli_rx: Receiver<()>,
         shutdown_lock: Arc<RwLock<bool>>,
-        mut vid_encoder: E,
+        vid_encoder: E,
     ) -> Result<thread::JoinHandle<()>, MediaError> {
         let shutdown_for_wrapper = Arc::clone(&shutdown_lock);
         thread::Builder::new()
@@ -605,7 +602,7 @@ impl BidirectionalMediaPipeline {
     fn spawn_audio_sending_thread(
         opus_rx: Receiver<Vec<u8>>,
         socket: Sender<Vec<u8>>,
-        remote_addr: SocketAddr,
+        _remote_addr: SocketAddr,
         mut srtp_context: SrtpContext,
         ssrc: u32,
         audio_stats_tracker: Arc<Mutex<RtcpStatsTracker>>,
@@ -1233,7 +1230,7 @@ impl BidirectionalMediaPipeline {
     /// enviar paquete PLI (Picture Loss Indication)
     fn send_pli(
         socket_tx: &Sender<Vec<u8>>,
-        remote_addr: SocketAddr,
+        _remote_addr: SocketAddr,
         local_ssrc: u32,
         remote_ssrc: u32,
         srtcp_send: &mut SrtcpContext,
@@ -1278,7 +1275,7 @@ impl BidirectionalMediaPipeline {
     /// enviar paquete BYE
     fn send_bye(
         socket_tx: &Sender<Vec<u8>>,
-        remote_addr: SocketAddr,
+        _remote_addr: SocketAddr,
         local_ssrc: u32,
         srtcp_send: &mut SrtcpContext,
     ) {
@@ -1449,11 +1446,10 @@ impl BidirectionalMediaPipeline {
                 tracker.process_incoming_rr(rtcp);
             }
         } else if rtcp.es_pli() {
-            if let Some(ssrc_media) = rtcp.ssrc_media {
-                if ssrc_media == local_ssrc {
-                    logger.info("PLI recibido para nuestro stream");
-                    let _ = pli_tx.send(());
-                }
+            if let Some(ssrc_media) = rtcp.ssrc_media 
+                && ssrc_media == local_ssrc {
+                logger.info("PLI recibido para nuestro stream");
+                let _ = pli_tx.send(());
             }
         } else if rtcp.es_bye() {
             logger.info("BYE recibido");

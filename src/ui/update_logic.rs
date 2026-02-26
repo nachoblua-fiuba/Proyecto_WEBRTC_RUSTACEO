@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use std::path::PathBuf;
 
+/// Maneja el timeout de las llamadas entrantes, rechazando la llamada si el usuario no responde dentro del tiempo configurado.
 pub fn handle_call_timeout(app: &mut ChatApp) {
     if let Some(init_time) = app.call_recieved_time {
         let logger = SimpleLogger::new("UI_CALL_TIMEOUT", "videocall.log");
@@ -32,13 +33,13 @@ pub fn handle_call_timeout(app: &mut ChatApp) {
     }
 }
 
+/// Maneja la configuración de la llamada después de que se ha establecido, actualizando el estado de la aplicación para mostrar la pantalla de llamada.
 pub fn setup_call(app: &mut ChatApp) {
     if let Some(receiver) = &app.call_setup_receiver {
         match receiver.try_recv() {
             Ok(Ok(Some(mut setup))) => {
                 app.sctp_manager = setup.sctp_manager.take();
                 app.sctp_rx = setup.sctp_rx.take();
-                
                 app.call_setup = Some(setup);
                 app.call_setup_receiver = None;
                 app.state = AppState::InCall;
@@ -61,6 +62,7 @@ pub fn setup_call(app: &mut ChatApp) {
     }
 }
 
+/// Maneja el caso en el que no se pudo establecer la llamada.
 fn handle_no_call(app: &mut ChatApp) {
     let logger = SimpleLogger::new("UI_CALL_NO_TRANSPORT", "videocall.log");
     logger.error("Llamada no establecida - peer remoto rechazó o no hay transports");
@@ -77,6 +79,7 @@ fn handle_no_call(app: &mut ChatApp) {
     app.call_setup_receiver = None;
 }
 
+/// Maneja la recepción de llamadas entrantes.
 pub fn receive_call(app: &mut ChatApp) {
     if let Some(receiver) = &app.incoming_call_receiver {
         match receiver.try_recv() {
@@ -93,14 +96,17 @@ pub fn receive_call(app: &mut ChatApp) {
     }
 }
 
+/// Actualiza los frames de video durante una llamada.
 pub fn handle_frame_update(app: &mut ChatApp, ctx: &egui::Context) {
-    if app.state == AppState::InCall 
-        && let Some(setup) = app.call_setup.take() {
-            ui_logic::update_video_frames(app, ctx, &setup);
-            app.call_setup = Some(setup);
-        }
+    if app.state == AppState::InCall
+        && let Some(setup) = app.call_setup.take()
+    {
+        ui_logic::update_video_frames(app, ctx, &setup);
+        app.call_setup = Some(setup);
+    }
 }
 
+/// Refresca la lista de usuarios cada 2 segundos cuando se está en la pantalla de lista de usuarios o de llamada entrante.
 pub fn refresh_users(app: &mut ChatApp) {
     if (app.state == AppState::UserList || app.state == AppState::IncomingCall)
         && app.last_user_refresh.elapsed() > Duration::from_secs(2)
@@ -110,6 +116,7 @@ pub fn refresh_users(app: &mut ChatApp) {
     }
 }
 
+/// Maneja los eventos relacionados con la transferencia de archivos.
 pub fn handle_file_transfer_events(app: &mut ChatApp) {
     if app.state != AppState::InCall {
         return;
@@ -128,32 +135,24 @@ pub fn handle_file_transfer_events(app: &mut ChatApp) {
     }
 }
 
+/// Procesa los eventos relacionados con la transferencia de archivos.
 fn process_writer_event(app: &mut ChatApp, event: UiEvent) {
     match event {
         UiEvent::TransferStarted { path, stream_id } => {
-            eprintln!("📨 [UI] Transfer iniciado: {:?}, stream={}", path, stream_id);
-
             let updated = if let Some(transfer) = app.file_transfer_manager.transfers.iter_mut()
-                .find(|t| !t.is_incoming && t.stream_id == u16::MAX && t.path.as_ref() == Some(&path)) {
-                eprintln!("📨 [UI] Actualizando stream_id temporal {} → {}", u16::MAX, stream_id);
+                .find(|t| !t.is_incoming && t.stream_id == u16::MAX && t.path.as_ref() == Some(&path))
+            {
                 transfer.stream_id = stream_id;
                 true
             } else {
                 false
             };
 
-            if !updated {
-                eprintln!("⚠️  [UI] No se encontró transfer con ID temporal para {:?}", path);
-            }
-
+            let _ = updated;
             app.file_transfer_manager.set_state(stream_id, FileTransferState::Sending);
         }
-        UiEvent::TransferWaitingAccept { path } => {
-            eprintln!("📨 [UI] Esperando aceptación: {:?}", path);
-        }
+        UiEvent::TransferWaitingAccept { .. } => {}
         UiEvent::TransferReceived { file_name, size, stream_id, response_tx } => {
-            eprintln!("📨 [UI] Solicitud de archivo recibida: {} ({} bytes), stream={}", 
-                     file_name, size, stream_id);
             let transfer = FileTransferItem::new_incoming(
                 file_name,
                 size as u64,
@@ -162,48 +161,40 @@ fn process_writer_event(app: &mut ChatApp, event: UiEvent) {
             );
             app.file_transfer_manager.add_transfer(transfer);
         }
-        UiEvent::TransferSending { path: _, stream_id, total_size, bytes_sent } => {
-            eprintln!("📊 [UI] Progreso: stream={}, {}/{} bytes", stream_id, bytes_sent, total_size);
+        UiEvent::TransferSending { stream_id, total_size: _, bytes_sent, .. } => {
             app.file_transfer_manager.update_progress(stream_id, bytes_sent);
         }
-        UiEvent::TransferCompleted { path, stream_id } => {
-            eprintln!("✅ [UI] Transfer completado: {:?}, stream={}", path, stream_id);
+        UiEvent::TransferCompleted { path: _, stream_id } => {
             app.file_transfer_manager.set_state(stream_id, FileTransferState::Completed);
         }
         UiEvent::TransferFailed { path } => {
-            eprintln!("❌ [UI] Transfer fallido: {:?}", path);
             if let Some(stream_id) = app.file_transfer_manager.find_by_path(&path) {
                 app.file_transfer_manager.set_state(stream_id, FileTransferState::Failed);
             }
         }
         UiEvent::TransferCanceled { path } => {
-            eprintln!("🚫 [UI] Transfer cancelado: {:?}", path);
             if let Some(stream_id) = app.file_transfer_manager.find_by_path(&path) {
                 app.file_transfer_manager.set_state(stream_id, FileTransferState::Canceled);
             }
         }
         UiEvent::TransferRejected { path } => {
-            eprintln!("❌ [UI] Transfer rechazado: {:?}", path);
             if let Some(stream_id) = app.file_transfer_manager.find_by_path(&path) {
                 app.file_transfer_manager.set_state(stream_id, FileTransferState::Rejected);
             }
         }
-        _ => {
-            eprintln!("⚠️  [UI] Evento no manejado: {:?}", event);
-        }
+        _ => {}
     }
 }
 
+/// Maneja las acciones del usuario relacionadas con la transferencia de archivos (aceptar, rechazar, cancelar).
 pub fn handle_file_transfer_action(app: &mut ChatApp, action: FileTransferAction) {
     match action {
         FileTransferAction::Accept(stream_id) => {
-            eprintln!("✅ [UI-ACTION] Usuario aceptó transfer stream={}", stream_id);
             if let Some(response_tx) = app.file_transfer_manager.take_response_tx(stream_id) {
                 let downloads_dir = PathBuf::from("./downloads");
                 if !downloads_dir.exists()
-                    && let Err(e) = std::fs::create_dir_all(&downloads_dir)
+                    && let Err(_) = std::fs::create_dir_all(&downloads_dir)
                 {
-                    eprintln!("🔴 [UI-ACTION] Error creando carpeta downloads: {:?}", e);
                     return;
                 }
 
@@ -214,7 +205,6 @@ pub fn handle_file_transfer_action(app: &mut ChatApp, action: FileTransferAction
                 };
 
                 let save_path = downloads_dir.join(filename);
-                eprintln!("✅ [UI-ACTION] Guardando en: {:?}", save_path);
 
                 if let Some(transfer) = app.file_transfer_manager.find_by_stream_id_mut(stream_id) {
                     transfer.path = Some(save_path.clone());
@@ -225,14 +215,12 @@ pub fn handle_file_transfer_action(app: &mut ChatApp, action: FileTransferAction
             }
         }
         FileTransferAction::Reject(stream_id) => {
-            eprintln!("❌ [UI-ACTION] Usuario rechazó transfer stream={}", stream_id);
             if let Some(response_tx) = app.file_transfer_manager.take_response_tx(stream_id) {
                 let _ = response_tx.send(UiEvent::TransferRejectedWriter);
                 app.file_transfer_manager.set_state(stream_id, FileTransferState::Rejected);
             }
         }
         FileTransferAction::Cancel(stream_id) => {
-            eprintln!("🚫 [UI-ACTION] Usuario canceló transfer stream={}", stream_id);
             if let Some(ref sctp_manager) = app.sctp_manager {
                 let _ = sctp_manager.ui_tx.send(UiEvent::CancelFile { stream_id });
                 app.file_transfer_manager.set_state(stream_id, FileTransferState::Canceled);

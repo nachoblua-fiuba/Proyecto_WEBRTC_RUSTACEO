@@ -12,6 +12,7 @@ use std::thread;
 use std::time::Instant;
 use crate::ui::file_interface::FileTransferState;
 
+/// Pasamanos entre la interfaz de usuario y la lógica de login
 pub fn handle_login(app: &mut ChatApp) {
     match call_logic::login(
         &app.server_ip,
@@ -34,6 +35,7 @@ pub fn handle_login(app: &mut ChatApp) {
     }
 }
 
+/// Pasamanos entre la interfaz de usuario y la lógica de registro
 pub fn handle_register(app: &mut ChatApp) {
     match call_logic::register(
         &app.server_ip,
@@ -52,6 +54,7 @@ pub fn handle_register(app: &mut ChatApp) {
     }
 }
 
+/// Refresca lista de usuarios
 pub fn refresh_users(app: &mut ChatApp) {
     if let Some(peer) = &app.peer {
         let event_opt = {
@@ -83,6 +86,7 @@ pub fn refresh_users(app: &mut ChatApp) {
     }
 }
 
+/// Ordena la lista de usuarios por estado (connected > busy > disconnected) y luego por ID.
 fn sort_user(users_vec: &mut [UserInfo]) {
     users_vec.sort_by(|user1, user2| {
         let priority1 = match user1.status.as_str() {
@@ -106,6 +110,7 @@ fn sort_user(users_vec: &mut [UserInfo]) {
     });
 }
 
+/// Pasamanos de llamada entrante
 pub fn handle_incoming_call(app: &mut ChatApp, caller_id: u64, username: String) {
     app.call_recieved_time = Some(Instant::now());
     app.incoming_caller_id = Some(caller_id);
@@ -113,6 +118,7 @@ pub fn handle_incoming_call(app: &mut ChatApp, caller_id: u64, username: String)
     app.state = AppState::IncomingCall;
 }
 
+/// Inicia una llamada saliente
 pub fn initiate_call(app: &mut ChatApp, callee_id: u64) {
     if let Some(peer) = &app.peer {
         let (tx, rx) = mpsc::channel();
@@ -135,6 +141,7 @@ pub fn initiate_call(app: &mut ChatApp, callee_id: u64) {
     }
 }
 
+/// Cerrar sesión
 pub fn logout(app: &mut ChatApp) {
     if let Some(peer) = &app.peer {
         let mut peer_lock = match peer.lock() {
@@ -148,6 +155,7 @@ pub fn logout(app: &mut ChatApp) {
     *app = ChatApp::default();
 }
 
+/// Aceptar llamda entrante
 pub fn accept_incoming_call(app: &mut ChatApp) {
     if let (Some(peer), Some(caller_id)) = (&app.peer, app.incoming_caller_id) {
         let (tx, rx) = mpsc::channel();
@@ -175,6 +183,7 @@ pub fn accept_incoming_call(app: &mut ChatApp) {
     app.call_recieved_time = None;
 }
 
+/// Rechazar llamada entrante
 pub fn reject_incoming_call(app: &mut ChatApp) {
     if let (Some(peer), Some(caller_id)) = (&app.peer, app.incoming_caller_id) {
         let mut peer_lock = match peer.lock() {
@@ -191,6 +200,7 @@ pub fn reject_incoming_call(app: &mut ChatApp) {
     app.state = AppState::UserList;
 }
 
+/// Actualiza frames de video
 pub fn update_video_frames(app: &mut ChatApp, ctx: &egui::Context, setup: &CallSetup) {
     if let Some(ref stat_rx) = setup.stat_rx {
         while let Ok(stats) = stat_rx.try_recv() {
@@ -212,6 +222,7 @@ pub fn update_video_frames(app: &mut ChatApp, ctx: &egui::Context, setup: &CallS
     }
 }
 
+/// Actualiza frames de video remoto
 fn update_remote_frames(app: &mut ChatApp, ctx: &egui::Context, setup: &CallSetup) -> bool {
     let mut should_disconnect = false;
     loop {
@@ -239,6 +250,7 @@ fn update_remote_frames(app: &mut ChatApp, ctx: &egui::Context, setup: &CallSetu
     should_disconnect
 }
 
+/// Actualiza frames de video local
 fn update_local_frames(app: &mut ChatApp, ctx: &egui::Context, setup: &CallSetup) {
     while let Ok(frame) = setup.local_frame_rx.try_recv() {
         let video = frame.render_egui();
@@ -252,6 +264,7 @@ fn update_local_frames(app: &mut ChatApp, ctx: &egui::Context, setup: &CallSetup
     }
 }
 
+/// Finalizar llamada
 pub fn end_call(app: &mut ChatApp) {
     if let Some(ref sctp_manager) = app.sctp_manager {
         for transfer in &app.file_transfer_manager.transfers {
@@ -292,6 +305,7 @@ pub fn end_call(app: &mut ChatApp) {
     }
 }
 
+/// Enviar archivo
 pub fn send_file(app: &mut ChatApp, path: PathBuf) {
     let logger = SimpleLogger::new("SEND_FILE", "videocall.log");
     

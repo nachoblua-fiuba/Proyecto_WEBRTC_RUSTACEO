@@ -18,6 +18,7 @@ pub struct SctpManager {
     pub even_ids: bool,
 }
 
+/// Maneja la lógica relacionada con la transferencia de archivos, incluyendo la configuración de la conexión SCTP y el procesamiento de eventos relacionados con las transferencias.
 impl SctpManager {
     pub fn new(even_ids: bool) -> (Self, Receiver<UiEvent>) {
         let (ui_tx, ui_rx) = mpsc::channel::<UiEvent>();
@@ -29,7 +30,7 @@ impl SctpManager {
 
         (manager, ui_rx)
     }
-
+    /// Inicia la conexión SCTP para la transferencia de archivos
     pub fn start_sctp_connection(
         local_addr: SocketAddr,
         remote_addr: SocketAddr,
@@ -38,28 +39,19 @@ impl SctpManager {
         ui_rx_writer: Receiver<UiEvent>,
         ui_tx_writer_clone: Sender<UiEvent>,
     ) -> Result<(), FileHandlerError<NetworkCommand>> {
-        let file_handler = start_connection(
-            local_addr,
-            remote_addr,
-            udp_rx,
-            udp_tx,
-        )?;
+        let file_handler = start_connection(local_addr, remote_addr, udp_rx, udp_tx)?;
 
         let network_tx = file_handler.network_tx();
         let (_, network_rx) = file_handler.take_receivers();
 
         thread::spawn(move || {
-            file_transfers_thread_main(
-                network_rx,
-                network_tx,
-                ui_tx_writer_clone,
-                ui_rx_writer,
-            );
+            file_transfers_thread_main(network_rx, network_tx, ui_tx_writer_clone, ui_rx_writer);
         });
 
         Ok(())
     }
-    
+
+    /// Inicia la conexión SCTP para la transferencia de archivos
     pub fn start_sctp_with_ui_channels(
         local_addr: SocketAddr,
         remote_addr: SocketAddr,
@@ -68,12 +60,7 @@ impl SctpManager {
     ) -> Result<(SctpManager, Receiver<UiEvent>), FileHandlerError<NetworkCommand>> {
         let even_ids = local_addr > remote_addr;
 
-        let file_handler = start_connection(
-            local_addr,
-            remote_addr,
-            udp_rx,
-            udp_tx,
-        )?;
+        let file_handler = start_connection(local_addr, remote_addr, udp_rx, udp_tx)?;
 
         let network_tx = file_handler.network_tx();
         let (_, network_rx) = file_handler.take_receivers();
@@ -81,27 +68,12 @@ impl SctpManager {
         let (ui_tx_to_writer, ui_rx_from_ui) = mpsc::channel::<UiEvent>();
         let (ui_tx_from_writer, ui_rx_to_ui) = mpsc::channel::<UiEvent>();
 
-        eprintln!("🟡 [SCTP] Spawning writer thread...");
         thread::spawn(move || {
             use std::panic;
-
-            let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-                eprintln!("🟡 [WRITER THREAD] Thread iniciado, entrando en main loop");
-                file_transfers_thread_main(
-                    network_rx,
-                    network_tx,
-                    ui_tx_from_writer,
-                    ui_rx_from_ui,
-                );
+            let _ = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+                file_transfers_thread_main(network_rx, network_tx, ui_tx_from_writer, ui_rx_from_ui);
             }));
-
-            match result {
-                Ok(_) => eprintln!("🟡 [WRITER THREAD] Thread terminado normalmente"),
-                Err(e) => eprintln!("🔴 [WRITER THREAD] PANIC: {:?}", e),
-            }
         });
-
-        eprintln!("🟢 [SCTP] Thread spawned, creando SctpManager con even_ids={}", even_ids);
 
         let manager = SctpManager {
             ui_tx: ui_tx_to_writer,
@@ -112,6 +84,7 @@ impl SctpManager {
     }
 }
 
+/// Inicia la conexión SCTP para la transferencia de archivos.
 fn start_connection(
     local_addr: SocketAddr,
     remote_addr: SocketAddr,
@@ -126,20 +99,14 @@ fn start_connection(
         remote_addr,
         local_ip: Some(local_addr.ip()),
     };
-    
+
     let (cmd_tx, cmd_rx) = mpsc::sync_channel::<NetworkCommand>(8);
     let (evt_tx, evt_rx) = mpsc::sync_channel::<(u16, Vec<u8>)>(8);
     let (writer_to_reader_tx, writer_to_reader_rx) = mpsc::channel();
-    
+
     thread::spawn(move || {
-        network_loop(
-            (udp_rx, udp_tx),
-            cmd_rx,
-            evt_tx,
-            initial_stream_id,
-            addrs,
-        );
+        network_loop((udp_rx, udp_tx), cmd_rx, evt_tx, initial_stream_id, addrs);
     });
-    
+
     Ok(FileHandler::new(cmd_tx, evt_rx, writer_to_reader_tx, writer_to_reader_rx))
 }

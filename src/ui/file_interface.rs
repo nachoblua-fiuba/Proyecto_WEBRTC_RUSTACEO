@@ -117,65 +117,39 @@ impl FileTransferManager {
         self.transfers.push(transfer);
         self.show_window = true;
     }
-
+    /// actualiza el progreso de una transferencia, estableciendo el estado a "Enviando" o "Recibiendo" si aún no se ha establecido.
     pub fn update_progress(&mut self, stream_id: u16, bytes_transferred: u64) {
         if let Some(transfer) = self.find_by_stream_id_mut(stream_id) {
-            eprintln!(
-                "📊 [FileTransferManager] Actualizando progreso stream {}: {}/{} bytes ({:.1}%)",
-                stream_id,
-                bytes_transferred,
-                transfer.size,
-                (bytes_transferred as f64 / transfer.size as f64) * 100.0
-            );
             transfer.bytes_transferred = bytes_transferred;
             if transfer.started_at.is_none() {
                 transfer.started_at = Some(Instant::now());
-                if transfer.is_incoming {
-                    eprintln!("🔄 [FileTransferManager] Iniciando transferencia incoming, cambiando a Receiving");
-                    transfer.state = FileTransferState::Receiving;
+                transfer.state = if transfer.is_incoming {
+                    FileTransferState::Receiving
                 } else {
-                    eprintln!("🔄 [FileTransferManager] Iniciando transferencia outgoing, cambiando a Sending");
-                    transfer.state = FileTransferState::Sending;
-                }
+                    FileTransferState::Sending
+                };
             }
-        } else {
-            eprintln!(
-                "⚠️  [FileTransferManager] No se encontró transfer con stream_id {} para actualizar progreso",
-                stream_id
-            );
         }
     }
 
+    /// Establece el estado de una transferencia, como "Completado", "Fallido", "Rechazado" o "Cancelado".
     pub fn set_state(&mut self, stream_id: u16, state: FileTransferState) {
         if let Some(transfer) = self.find_by_stream_id_mut(stream_id) {
-            eprintln!(
-                "🔄 [FileTransferManager] Cambiando estado de stream {} de {:?} a {:?}",
-                stream_id, transfer.state, state
-            );
             transfer.state = state;
-        } else {
-            eprintln!(
-                "⚠️  [FileTransferManager] No se encontró transfer con stream_id {}",
-                stream_id
-            );
-            eprintln!(
-                "   Transfers actuales: {:?}",
-                self.transfers
-                    .iter()
-                    .map(|t| (t.stream_id, &t.state))
-                    .collect::<Vec<_>>()
-            );
         }
     }
 
+    /// Busca una transferencia por su stream_id, devolviendo una referencia a la transferencia si se encuentra.
     pub fn find_by_stream_id(&self, stream_id: u16) -> Option<&FileTransferItem> {
         self.transfers.iter().find(|t| t.stream_id == stream_id)
     }
 
+    /// Busca una transferencia por su stream_id.
     pub fn find_by_stream_id_mut(&mut self, stream_id: u16) -> Option<&mut FileTransferItem> {
         self.transfers.iter_mut().find(|t| t.stream_id == stream_id)
     }
 
+    /// Toma el canal de respuesta
     pub fn take_response_tx(&mut self, stream_id: u16) -> Option<Sender<UiEvent>> {
         if let Some(transfer) = self.find_by_stream_id_mut(stream_id) {
             transfer.response_tx.take()
@@ -184,6 +158,7 @@ impl FileTransferManager {
         }
     }
 
+    /// Muestra la ventana de transferencias de archivos, permitiendo al usuario aceptar, rechazar o cancelar transferencias.
     pub fn show_ui(&mut self, ctx: &egui::Context) -> Option<FileTransferAction> {
         let mut action = None;
         let mut is_open = self.show_window;
@@ -208,6 +183,7 @@ impl FileTransferManager {
         action
     }
 
+    /// muestra la lista de transferencias
     fn show_transfers_list(&mut self, ui: &mut egui::Ui) -> Option<FileTransferAction> {
         let mut action = None;
 
@@ -253,24 +229,17 @@ impl FileTransferManager {
                                         && transfer.state == FileTransferState::WaitingAccept
                                     {
                                         if ui.button("Aceptar").clicked() {
-                                            action = Some(FileTransferAction::Accept(
-                                                transfer.stream_id,
-                                            ));
+                                            action = Some(FileTransferAction::Accept(transfer.stream_id));
                                         }
                                         if ui.button("Rechazar").clicked() {
-                                            action = Some(FileTransferAction::Reject(
-                                                transfer.stream_id,
-                                            ));
+                                            action = Some(FileTransferAction::Reject(transfer.stream_id));
                                         }
-                                    // ✅ Fix: collapsible_if — condición + botón unidos con &&
                                     } else if (transfer.state == FileTransferState::Sending
                                         || transfer.state == FileTransferState::Receiving
                                         || transfer.state == FileTransferState::WaitingAccept)
                                         && ui.button("Cancelar").clicked()
                                     {
-                                        action = Some(FileTransferAction::Cancel(
-                                            transfer.stream_id,
-                                        ));
+                                        action = Some(FileTransferAction::Cancel(transfer.stream_id));
                                     }
                                 },
                             );
@@ -284,6 +253,7 @@ impl FileTransferManager {
         action
     }
 
+    /// busca una transferencia por su path, devolviendo el stream_id si se encuentra una transferencia con ese path.
     pub fn find_by_path(&self, path: &std::path::Path) -> Option<u16> {
         let filename = path.file_name()?.to_str()?;
         self.transfers
@@ -299,6 +269,7 @@ pub enum FileTransferAction {
     Cancel(u16),
 }
 
+/// Lógica relacionada con la transferencia de archivos
 fn format_bytes(bytes: u64) -> String {
     const KB: u64 = 1024;
     const MB: u64 = KB * 1024;

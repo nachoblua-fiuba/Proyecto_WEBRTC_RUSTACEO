@@ -107,10 +107,10 @@ pub fn initiate_call(
         Some(transports) => {
             let (rtp_transport, _rtcp_transport) = setup_secure_transports(transports, true, &logger)?;
             
-            // CAMBIO AQUI: Desempaquetar 4 valores
+            // Desempaquetar 4 valores
             let (v_send, v_recv, a_send, a_recv) = get_ssrcs(peer)?;
             
-            // CAMBIO AQUI: Pasar los 4 valores
+            // Pasar los 4 valores
             let setup = setup_pipelines(
                 rtp_transport,
                 v_send,
@@ -139,19 +139,17 @@ pub fn accept_call(
     let caller = users.iter().find(|u| u.id == caller_id);
     match caller {
         Some(caller) if (caller.status == "connected" || caller.status == "busy") => {
-            // CORRECCIÓN AQUÍ:
             let transports = peer.join_videocall(caller_id).map_err(|e| {
                 logger.error(&format!("Error uniéndose a llamada: {:?}", e));
                 format!("Error joining call: {:?}", e)
             })?; 
-            // Fin corrección
 
             let (rtp_transport, _rtcp_transport) = setup_secure_transports(transports, false, &logger)?;
 
-            // CAMBIO AQUI: Desempaquetar 4 valores
+            // Desempaquetar 4 valores
             let (v_send, v_recv, a_send, a_recv) = get_ssrcs(peer)?;
 
-            // CAMBIO AQUI: Pasar los 4 valores
+            // Pasar los 4 valores
             let setup = setup_pipelines(
                 rtp_transport,
                 v_send,
@@ -174,6 +172,7 @@ pub fn accept_call(
     }
 }
 
+/// Rechazar llamada
 pub fn reject_call(peer: &mut Peer, caller_id: u64, users: Vec<UserInfo>) -> Result<(), String> {
     let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
     let caller = users.iter().find(|u| u.id == caller_id);
@@ -194,6 +193,7 @@ pub fn reject_call(peer: &mut Peer, caller_id: u64, users: Vec<UserInfo>) -> Res
     Ok(())
 }
 
+/// envia timeout para llamada
 pub fn send_timeout(peer: &mut Peer, caller_id: u64) -> Result<(), String> {
     let logger = SimpleLogger::new("TIMEOUT LOGIC", "videocall.log");
     let _ = peer.send_timeout(caller_id);
@@ -202,12 +202,14 @@ pub fn send_timeout(peer: &mut Peer, caller_id: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// Espera llamada entrante 
 pub fn wait_for_incoming_call(peer: &mut Peer) -> Result<(u64, String), PeerError> {
     let (caller_id, caller_name) = peer.wait_for_incoming_call()?;
 
     Ok((caller_id, caller_name))
 }
 
+/// Colgar llamada
 pub fn hangup(peer: &mut Peer) -> Result<(), PeerError> {
     let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
     logger.info("[Logic] colgando");
@@ -238,6 +240,7 @@ fn split_rtp_rtcp(transports: Vec<IceTransport>) -> Result<(IceTransport, IceTra
     Ok((rtp, rtcp))
 }
 
+/// Setup de conexión segura (DTLS) para los transports de RTP y RTCP
 fn setup_secure_transports(
     transports: Vec<IceTransport>,
     is_caller: bool,
@@ -266,6 +269,7 @@ fn setup_secure_transports(
     Ok((rtp_transport, rtcp_transport))
 }
 
+/// Obtiene los SSRCs de sender y receiver para video y audio desde el peer, asumiendo un orden específico. Si no hay audio, se asigna 0 al SSRC de audio.
 fn get_ssrcs(peer: &Peer) -> Result<(u32, u32, u32, u32), String> {
     let ssrcs_sender = peer.get_ssrc_sender();
     let ssrcs_receiver = peer.get_ssrc_receiver();
@@ -275,7 +279,6 @@ fn get_ssrcs(peer: &Peer) -> Result<(u32, u32, u32, u32), String> {
         return Err("No SSRCs available".into());
     }
     // Asumimos orden: [0] es Video, [1] es Audio (según como los insertamos en create_media)
-    // Si no hay audio en el SDP, usamos 0.
     let video_ssrc_sender = ssrcs_sender[0].id();
     let audio_ssrc_sender = if ssrcs_sender.len() > 1 { ssrcs_sender[1].id() } else { 0 };
     let video_ssrc_receiver = ssrcs_receiver[0].id();
@@ -447,9 +450,7 @@ fn setup_pipelines(
     })
 }
 
-// ============================================================================
-// Funciones SCTP para socket compartido (NO socket separado)
-// ============================================================================
+// Funciones SCTP para socket compartido
 
 /// Inicializar SCTP usando canales (sin socket propio)
 fn init_sctp_shared_socket(

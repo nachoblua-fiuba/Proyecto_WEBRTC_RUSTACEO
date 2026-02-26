@@ -22,6 +22,7 @@ pub enum AppState {
     Waiting,
 }
 
+/// Estructura principal de la aplicación.
 pub struct ChatApp {
     pub state: AppState,
 
@@ -59,6 +60,7 @@ pub struct ChatApp {
     pub sctp_rx: Option<mpsc::Receiver<UiEvent>>,
 }
 
+/// Carga la configuración del servidor
 fn load_server() -> String {
     match load_string("ui", "server_ip") {
         Ok(ip) => ip,
@@ -66,6 +68,7 @@ fn load_server() -> String {
     }
 }
 
+/// Carga la configuración del puerto del servidor
 fn load_port() -> u16 {
     match load_int("ui", "server_port") {
         Ok(port) => port as u16,
@@ -150,7 +153,7 @@ impl ChatApp {
             self.buttons(ui);
         });
     }
-
+    /// input de credenciales para login y registro
     fn credentials_input(&mut self, ui: &mut egui::Ui) {
         ui.label("Usuario:");
         ui.text_edit_singleline(&mut self.username);
@@ -158,7 +161,7 @@ impl ChatApp {
         ui.label("Contraseña:");
         ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
     }
-
+    /// retorna mensajes de error o éxito después de intentar login o registro
     fn return_messages(&mut self, ui: &mut egui::Ui) {
         if let Some(error) = &self.error_message {
             ui.colored_label(egui::Color32::RED, error);
@@ -171,6 +174,7 @@ impl ChatApp {
         }
     }
 
+    /// botones para login, registro y navegación entre ambos
     fn buttons(&mut self, ui: &mut egui::Ui) {
         if self.show_register {
             if ui.button("Registrar").clicked() {
@@ -195,6 +199,7 @@ impl ChatApp {
         }
     }
 
+    /// muestra la pantalla principal con la lista de usuarios y opciones para iniciar llamadas o cerrar sesión
     fn show_user_list_screen(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             ui.add_space(20.0);
@@ -219,6 +224,7 @@ impl ChatApp {
         });
     }
 
+    /// Lista de usuarios con opción de iniciar llamada.
     fn user_list_scroll_area(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             for user in &self.users.clone() {
@@ -247,6 +253,7 @@ impl ChatApp {
         });
     }
 
+    /// Pantalla de espera
     fn show_waiting_screen(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             ui.add_space(220.0);
@@ -255,6 +262,7 @@ impl ChatApp {
         });
     }
 
+    /// pantalla de llamada entrante
     fn show_incoming_call_screen(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             ui.add_space(100.0);
@@ -280,6 +288,7 @@ impl ChatApp {
         });
     }
 
+    /// Muestra panel de estadisticas
     fn show_stats_panel(&self, ui: &mut egui::Ui) {
         if let Some(ref stats) = self.latest_stats {
             egui::Frame::group(ui.style())
@@ -297,6 +306,7 @@ impl ChatApp {
         }
     }
 
+    /// envia estadisticas
     fn sent_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats) {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Sent").strong());
@@ -304,6 +314,7 @@ impl ChatApp {
         });
     }
 
+    /// Recibe estadisticas
     fn received_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats) {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Recieved").strong());
@@ -311,6 +322,7 @@ impl ChatApp {
         });
     }
 
+    /// estadisticas de calidad de la llamada (lost, jitter, rtt)
     fn quality_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats) {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Quality").strong());
@@ -322,6 +334,7 @@ impl ChatApp {
         });
     }
 
+    /// muestra la pantalla de llamada con video remoto, local y opciones para colgar, mutear, enviar archivos o ver transferencias
     fn show_call_screen(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.vertical_centered(|ui| {
@@ -365,6 +378,7 @@ impl ChatApp {
         });
     }
 
+    /// Muestra el video remoto si está disponible, o un mensaje de espera si no lo está.
     fn remote_video(&mut self, ui: &mut egui::Ui) {
         ui.group(|ui| {
             ui.set_max_size(egui::vec2(750.0, 400.0));
@@ -380,6 +394,7 @@ impl ChatApp {
         });
     }
 
+    /// Muestra el video local si está disponible, o un mensaje de espera si no lo está.
     fn local_video(&mut self, ui: &mut egui::Ui) {
         ui.group(|ui| {
             ui.set_max_size(egui::vec2(300.0, 200.0));

@@ -2,10 +2,10 @@ use crate::ice_stun::{Component, IceTransport};
 use crate::logger::logger::SimpleLogger;
 use crate::media_capture_n_encoding::framergb8::FrameRgb8;
 use crate::media_capture_n_encoding::utils::{BorrowedBuffer, ConcurrentBufferPool, MessageType, ReaderDemultiplexerThread, UdpSocketSender, demultiplexing_function};
-use crate::media_capture_n_encoding::videopipeline::{BidirectionalMediaPipeline, IceTransports, FrameFeeds, MediaChannels};
+use crate::media_capture_n_encoding::videopipeline::{BidirectionalMediaPipeline, FrameFeeds, MediaChannels};
 use crate::peer::errors::PeerError;
 use crate::peer::peer_logic::Peer;
-use crate::rtp::rtcp_stats::RtcpStats;
+use crate::rtp_tools::rtcp_stats::RtcpStats;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, RwLock};
 use std::thread;
@@ -413,18 +413,11 @@ fn setup_pipelines(
         })?;
     logger.info("[Logic] Claves SRTP inicializadas correctamente");
 
-    let rtp_transport_clone = rtp_transport.clone();
-
     let is_muted = Arc::new(AtomicBool::new(false));
     let is_muted_clone = Arc::clone(&is_muted);
 
     thread::spawn(move || {
         if let Err(e) = pipeline.start(
-            IceTransports {
-                rtp_send: rtp_transport,
-                rtp_recv: rtp_transport_clone,
-                rtcp: rtcp_transport,
-            },
             FrameFeeds {
                 local: Some(local_frame_tx),
                 remote: remote_frame_tx,

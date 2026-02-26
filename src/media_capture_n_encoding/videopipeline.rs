@@ -2,7 +2,6 @@ use super::encodedframergb8::{EncodeFrame, EncodedFrame, H264Encoder};
 use super::framergb8::{FrameRgb8, GenerateFrameRgb8};
 use super::opencvsource;
 use crate::config::utils::{load_u32_or_default, load_u8_or_default, load_usize_or_default};
-use crate::ice_stun::IceTransport;
 use crate::logger::logger::Logger;
 use crate::media_capture_n_encoding::audio_manager::{AudioManager, AudioCapture, AudioPlayback};
 use crate::media_capture_n_encoding::avsync::{create_shared_avsync, SharedAVSync};
@@ -11,12 +10,12 @@ use crate::media_capture_n_encoding::frameassembly::{FrameAssemblerConfig, RtpFr
 use crate::media_capture_n_encoding::framejitterbuffer::FrameJitterBuffer;
 use crate::media_capture_n_encoding::mediaerror::MediaError;
 use crate::media_capture_n_encoding::utils::BorrowedBuffer;
-use crate::rtp::h264rtp_packetizer::H264RtpPacketizer;
-use crate::rtp::opus_rtp_packetizer::OpusRtpPacketizer;
-use crate::rtp::rtcp::Rtcp;
-use crate::rtp::rtcp_stats::{RtcpStats, RtcpStatsTracker};
-use crate::rtp::srtcp::SrtcpContext;
-use crate::rtp::srtp::SrtpContext;
+use crate::rtp_tools::h264rtp_packetizer::H264RtpPacketizer;
+use crate::rtp_tools::opus_rtp_packetizer::OpusRtpPacketizer;
+use crate::rtp_tools::rtcp::Rtcp;
+use crate::rtp_tools::rtcp_stats::{RtcpStats, RtcpStatsTracker};
+use crate::rtp_tools::srtcp::SrtcpContext;
+use crate::rtp_tools::srtp::SrtpContext;
 
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, RwLock};
@@ -68,9 +67,6 @@ pub struct RtcpChannels {
 
 /// DTO: Parametros para crear el pipeline bidireccional
 pub struct PipelineParams<'a> {
-    pub rtp_send_transport: IceTransport,
-    pub rtp_recv_transport: IceTransport,
-    pub rtcp_transport: IceTransport,
     pub ssrc_config: SsrcConfig,
     pub dtls_keying_material: &'a [u8],
     pub i_am_client: bool,
@@ -84,13 +80,6 @@ pub struct PipelineParams<'a> {
     pub rtp_send_tx: Sender<Vec<u8>>,
     pub rtcp_send_tx: Sender<Vec<u8>>,
     pub is_muted: Option<Arc<AtomicBool>>,
-}
-
-/// DTO: Agrupa los transportes ICE
-pub struct IceTransports {
-    pub rtp_send: IceTransport,
-    pub rtp_recv: IceTransport,
-    pub rtcp: IceTransport,
 }
 
 /// DTO: Agrupa los canales de media (envio y recepcion)
@@ -248,13 +237,11 @@ impl BidirectionalMediaPipeline {
 
     pub fn start(
         &mut self,
-        transports: IceTransports,
         feeds: FrameFeeds,
         channels: MediaChannels,
         is_muted: Option<Arc<AtomicBool>>
     ) -> Result<(), MediaError> {
         // Desempaquetar DTOs
-        let IceTransports { rtp_send: rtp_send_transport, rtp_recv: _rtp_recv_transport, rtcp: rtcp_transport } = transports;
         let FrameFeeds { local: feed_local, remote: feed_remote } = feeds;
         let MediaChannels { rtp_video_rx, rtp_audio_rx, rtcp_rx, rtp_send_tx, rtcp_send_tx } = channels;
 
@@ -1525,9 +1512,6 @@ impl BidirectionalMediaPipeline {
 
 pub fn create_bidirectional_pipeline(params: PipelineParams) -> Result<(), MediaError> {
     let PipelineParams {
-        rtp_send_transport,
-        rtp_recv_transport,
-        rtcp_transport,
         ssrc_config,
         dtls_keying_material,
         i_am_client,
@@ -1553,11 +1537,6 @@ pub fn create_bidirectional_pipeline(params: PipelineParams) -> Result<(), Media
     );
     pipeline.initialize_srtp(dtls_keying_material, i_am_client)?;
     pipeline.start(
-        IceTransports {
-            rtp_send: rtp_send_transport,
-            rtp_recv: rtp_recv_transport,
-            rtcp: rtcp_transport,
-        },
         FrameFeeds {
             local: feed_local,
             remote: feed_remote,

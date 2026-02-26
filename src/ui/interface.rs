@@ -1,6 +1,6 @@
 use crate::config::utils::{load_int, load_string};
 use crate::peer::peer_logic::Peer;
-use crate::rtp::rtcp_stats::RtcpStats;
+use crate::rtp_tools::rtcp_stats::RtcpStats;
 use crate::sctp::file_transfer_message::UiEvent;
 use crate::ui::call_logic::{CallSetup, UserInfo};
 use crate::ui::ui_logic;

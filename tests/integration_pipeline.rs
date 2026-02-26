@@ -15,7 +15,7 @@ mod tests {
     use roomrtc::media_capture_n_encoding::frameassembly::{
         FrameAssemblerConfig, RtpFrameAssembler,
     };
-    use roomrtc::rtp::h264rtp_packetizer::H264RtpPacketizer;
+    use roomrtc::rtp_tools::h264rtp_packetizer::H264RtpPacketizer;
 
     // ── helpers ───────────────────────────────────────────────────────────────
 
@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn test_audio_pipeline() {
         use opus::{Application, Channels, Encoder};
-        use roomrtc::rtp::opus_rtp_packetizer::OpusRtpPacketizer;
+        use roomrtc::rtp_tools::opus_rtp_packetizer::OpusRtpPacketizer;
 
         let mut opus_enc = Encoder::new(48000, Channels::Mono, Application::Voip).unwrap();
         let mut packetizer = OpusRtpPacketizer::new(111, 0xABCD_1234);

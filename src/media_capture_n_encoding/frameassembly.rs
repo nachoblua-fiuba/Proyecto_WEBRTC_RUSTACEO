@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use super::encodedframergb8::EncodedFrame;
 use crate::config::utils::{load_u16_or_default, load_usize_or_default};
 use crate::logger::logger::Logger;
-use crate::rtp;
+use crate::rtp_tools;
 
 /// configuracion para el RTP frame assembler
 #[derive(Clone)]
@@ -137,7 +137,7 @@ impl RtpFrameAssembler {
     pub fn add_packet(&mut self, rtp_packet: &[u8]) -> Option<(EncodedFrame, u32)> {
         self.stats.packets_received += 1;
 
-        let rtp_info = rtp::h264rtp_packetizer::parse_rtp_packet(rtp_packet)?;
+        let rtp_info = rtp_tools::h264rtp_packetizer::parse_rtp_packet(rtp_packet)?;
 
         let packet_info = RtpPacketInfo {
             sequence_number: rtp_info.sequence_number,
@@ -321,7 +321,7 @@ impl RtpFrameAssembler {
                 }
                 24 => {
                     // STAP-A (agregacion)
-                    let nals = rtp::h264rtp_packetizer::depacketize_rtp_payload(&packet.payload);
+                    let nals = rtp_tools::h264rtp_packetizer::depacketize_rtp_payload(&packet.payload);
                     frame_nals.extend(nals);
                 }
                 28 => {

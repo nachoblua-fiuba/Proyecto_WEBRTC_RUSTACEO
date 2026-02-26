@@ -1,4 +1,4 @@
-use crate::logger::logger::SimpleLogger;
+use crate::logging::logger::SimpleLogger;
 use crate::peer::errors::PeerError;
 use crate::peer::transport::Transport;
 use crate::protocol::peer_server::{ACTION_LIST_CALLS, decode_message};

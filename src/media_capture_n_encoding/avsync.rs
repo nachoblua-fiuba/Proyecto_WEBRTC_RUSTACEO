@@ -4,7 +4,7 @@
 //! Convierte timestamps RTP de diferentes tasas de reloj (90kHz para video,
 //! 48kHz para audio) a una referencia de tiempo NTP común para la sync.
 
-use crate::logger::logger::Logger;
+use crate::logging::logger::Logger;
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 

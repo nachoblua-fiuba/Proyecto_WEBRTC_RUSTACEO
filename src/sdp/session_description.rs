@@ -1,5 +1,5 @@
 use crate::ice_stun::credentials::IceCredentials;
-use crate::logger::logger::SimpleLogger;
+use crate::logging::logger::SimpleLogger;
 use crate::sdp::errors::ErrorSDP;
 use crate::sdp::media_attribute::MediaAttribute;
 use crate::sdp::media_description::MediaDescription;
@@ -254,7 +254,7 @@ mod tests {
         // Validación del medio
         let media = resultado
             .media_descriptions()
-            .get(0)
+            .first()
             .expect("Debe existir al menos un medio");
         assert_eq!(media.media_type(), "video");
         assert_eq!(media.puerto(), 50000);

@@ -2,7 +2,7 @@ use super::encodedframergb8::{EncodeFrame, EncodedFrame, H264Encoder};
 use super::framergb8::{FrameRgb8, GenerateFrameRgb8};
 use super::opencvsource;
 use crate::config::utils::{load_u32_or_default, load_u8_or_default, load_usize_or_default};
-use crate::logger::logger::Logger;
+use crate::logging::logger::Logger;
 use crate::media_capture_n_encoding::audio_manager::{AudioManager, AudioCapture, AudioPlayback};
 use crate::media_capture_n_encoding::avsync::{create_shared_avsync, SharedAVSync};
 use crate::media_capture_n_encoding::decodedframeiterator::H264Decoder;

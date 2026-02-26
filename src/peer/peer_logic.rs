@@ -1,7 +1,7 @@
 use crate::config::utils::load_int;
 use crate::ice_stun::agent::IceAgent;
 use crate::ice_stun::ice_transport::IceTransport;
-use crate::logger::logger::SimpleLogger;
+use crate::logging::logger::SimpleLogger;
 use crate::peer::authenticator::ProcessedEvent;
 use crate::peer::authenticator::TlsAuthClient;
 use crate::peer::errors::PeerError;

@@ -1,4 +1,4 @@
-use crate::logger::logger::SimpleLogger;
+use crate::logging::logger::SimpleLogger;
 use rustls::{ClientConfig, RootCertStore};
 use rustls_pemfile::certs;
 use std::fs::File;

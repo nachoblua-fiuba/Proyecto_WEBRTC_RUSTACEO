@@ -1,5 +1,5 @@
 use crate::config::utils::{load_int_or_default, load_u8_or_default};
-use crate::logger::Logger;
+use crate::logging::Logger;
 use crate::sctp::dcep::{DcepDecision, DcepPolicy};
 use crate::sctp::file_transfer_message::{FileMessageTypes, NetworkCommand, UiEvent};
 use crate::sctp::streams::OutgoingStream;

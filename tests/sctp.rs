@@ -2,7 +2,6 @@
 mod integration_tests {
     use roomrtc::config::utils::load_u8_or_default;
     use roomrtc::media_capture_n_encoding::utils::BorrowedBuffer;
-    use roomrtc::sctp::utils_network::create_stream_finished_signal;
     use roomrtc::sctp::{
         FileHandler, FileTransferMessage, NetworkCommand, network::network_loop,
         streams::NetworkAddrs,
@@ -15,6 +14,8 @@ mod integration_tests {
     use std::time::Duration;
 
     static NEXT_PORT: AtomicU16 = AtomicU16::new(10000);
+
+    type ChannelPair<T,U> = (Sender<T>, Receiver<U>);
 
     fn vec_to_borrowed_buffer(data: Vec<u8>) -> BorrowedBuffer {
         let (return_tx, _return_rx) = mpsc::channel();
@@ -34,8 +35,8 @@ mod integration_tests {
         fn split(
             self,
         ) -> (
-            (Sender<Vec<u8>>, Receiver<BorrowedBuffer>),
-            (Sender<Vec<u8>>, Receiver<BorrowedBuffer>),
+            ChannelPair<Vec<u8>, BorrowedBuffer>,
+            ChannelPair<Vec<u8>, BorrowedBuffer>,
         ) {
             let (p1_to_p2_tx, p1_to_p2_rx) = mpsc::channel::<Vec<u8>>();
             let (p2_to_p1_tx, p2_to_p1_rx) = mpsc::channel::<Vec<u8>>();
@@ -95,15 +96,6 @@ mod integration_tests {
         ) -> Result<(), mpsc::SendError<NetworkCommand>> {
             self.network_tx
                 .send(NetworkCommand::WriteStream { stream_id, data })
-        }
-
-        fn close_stream(&self, stream_id: u16) -> Result<(), mpsc::SendError<NetworkCommand>> {
-            self.network_tx
-                .send(NetworkCommand::CloseStream { stream_id })
-        }
-
-        fn read_event(&self, timeout: Duration) -> Result<(u16, Vec<u8>), mpsc::RecvTimeoutError> {
-            self.network_rx.recv_timeout(timeout)
         }
 
         fn collect_events(&self, count: usize, timeout: Duration) -> Vec<(u16, Vec<u8>)> {

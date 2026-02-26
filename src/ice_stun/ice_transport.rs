@@ -1,6 +1,6 @@
 use crate::dtls::dtls_wrapper::{DtlsError, DtlsTransport, SrtpKeys};
 use crate::ice_stun::component::Component;
-use crate::logger::logger::SimpleLogger;
+use crate::logging::logger::SimpleLogger;
 use std::fmt;
 use std::net::SocketAddr;
 use std::net::UdpSocket;

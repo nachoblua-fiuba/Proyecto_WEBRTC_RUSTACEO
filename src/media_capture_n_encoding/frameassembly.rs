@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use super::encodedframergb8::EncodedFrame;
 use crate::config::utils::{load_u16_or_default, load_usize_or_default};
-use crate::logger::logger::Logger;
+use crate::logging::logger::Logger;
 use crate::rtp_tools;
 
 /// configuracion para el RTP frame assembler

@@ -15,7 +15,7 @@ use crate::ice_stun::ice_transport::IceTransport;
 use crate::ice_stun::pair::CandidatePair;
 use crate::ice_stun::utils::{generate_pwd, generate_ufrag};
 use crate::ice_stun::utils_gatherer::create_host_candidates_from_raw;
-use crate::logger::logger::SimpleLogger;
+use crate::logging::logger::SimpleLogger;
 use std::sync::Arc;
 
 pub struct IceAgent {

@@ -1,5 +1,5 @@
 use crate::config::AppConfig;
-use crate::logger::logger::SimpleLogger;
+use crate::logging::logger::SimpleLogger;
 use crate::user_storage::FileError;
 use std::sync::OnceLock;
 

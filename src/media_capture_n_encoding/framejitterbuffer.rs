@@ -1,5 +1,5 @@
 use crate::config::utils::load_usize_or_default;
-use crate::logger::logger::Logger;
+use crate::logging::logger::Logger;
 use crate::media_capture_n_encoding::avsync::{SharedAVSync, SyncDecision};
 use crate::media_capture_n_encoding::framergb8::FrameRgb8;
 use std::collections::VecDeque;

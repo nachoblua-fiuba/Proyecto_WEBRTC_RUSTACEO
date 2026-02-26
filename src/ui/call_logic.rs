@@ -1,5 +1,5 @@
 use crate::ice_stun::{Component, IceTransport};
-use crate::logger::logger::SimpleLogger;
+use crate::logging::logger::SimpleLogger;
 use crate::media_capture_n_encoding::framergb8::FrameRgb8;
 use crate::media_capture_n_encoding::utils::{BorrowedBuffer, ConcurrentBufferPool, MessageType, ReaderDemultiplexerThread, UdpSocketSender, demultiplexing_function};
 use crate::media_capture_n_encoding::videopipeline::{BidirectionalMediaPipeline, FrameFeeds, MediaChannels};
@@ -105,7 +105,7 @@ pub fn initiate_call(
 
     match transports {
         Some(transports) => {
-            let (rtp_transport, rtcp_transport) = setup_secure_transports(transports, true, &logger)?;
+            let (rtp_transport, _rtcp_transport) = setup_secure_transports(transports, true, &logger)?;
             
             // CAMBIO AQUI: Desempaquetar 4 valores
             let (v_send, v_recv, a_send, a_recv) = get_ssrcs(peer)?;
@@ -113,7 +113,6 @@ pub fn initiate_call(
             // CAMBIO AQUI: Pasar los 4 valores
             let setup = setup_pipelines(
                 rtp_transport,
-                rtcp_transport,
                 v_send,
                 v_recv,
                 a_send,
@@ -147,7 +146,7 @@ pub fn accept_call(
             })?; 
             // Fin corrección
 
-            let (rtp_transport, rtcp_transport) = setup_secure_transports(transports, false, &logger)?;
+            let (rtp_transport, _rtcp_transport) = setup_secure_transports(transports, false, &logger)?;
 
             // CAMBIO AQUI: Desempaquetar 4 valores
             let (v_send, v_recv, a_send, a_recv) = get_ssrcs(peer)?;
@@ -155,7 +154,6 @@ pub fn accept_call(
             // CAMBIO AQUI: Pasar los 4 valores
             let setup = setup_pipelines(
                 rtp_transport,
-                rtcp_transport,
                 v_send,
                 v_recv,
                 a_send,
@@ -292,7 +290,6 @@ fn get_ssrcs(peer: &Peer) -> Result<(u32, u32, u32, u32), String> {
 /// Setup de pipelines de video (sender y receiver)
 fn setup_pipelines(
     rtp_transport: IceTransport,
-    rtcp_transport: IceTransport,
     ssrc_sender: u32,
     ssrc_receiver: u32,
     audio_ssrc_sender: u32,

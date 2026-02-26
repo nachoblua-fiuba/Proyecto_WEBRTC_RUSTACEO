@@ -6,7 +6,7 @@ use crate::ice_stun::ice_transport::IceTransport;
 use crate::ice_stun::pair::CandidatePair;
 use crate::ice_stun::stun_request::StunRequest;
 use crate::ice_stun::stun_response::StunResponse;
-use crate::logger::logger::SimpleLogger;
+use crate::logging::logger::SimpleLogger;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::net::UdpSocket;

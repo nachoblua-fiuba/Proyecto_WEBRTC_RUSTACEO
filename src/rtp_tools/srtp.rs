@@ -3,7 +3,7 @@ use openssl::pkey::PKey;
 use openssl::sign::Signer;
 use openssl::symm::{Cipher, encrypt};
 
-use crate::logger::logger::Logger;
+use crate::logging::logger::Logger;
 
 /// Errores SRTP
 #[derive(Debug, Clone, PartialEq)]

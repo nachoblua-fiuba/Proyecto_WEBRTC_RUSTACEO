@@ -1,4 +1,4 @@
-use crate::logger::logger::Logger;
+use crate::logging::logger::Logger;
 use crate::media_capture_n_encoding::framergb8::FrameRgb8;
 
 pub struct EncodedFrame {

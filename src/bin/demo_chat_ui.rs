@@ -1,6 +1,6 @@
 use roomrtc::config::init::init_config;
-use roomrtc::logger::logger::SimpleLogger;
-use roomrtc::logger::{init_logger_default, shutdown_logger};
+use roomrtc::logging::logger::SimpleLogger;
+use roomrtc::logging::{init_logger_default, shutdown_logger};
 use roomrtc::ui::ChatApp;
 use std::env;
 

@@ -1,5 +1,5 @@
 use crate::config::utils::load_int;
-use crate::logger::SimpleLogger;
+use crate::logging::SimpleLogger;
 use crate::ui::call_logic;
 use crate::ui::interface::{AppState, ChatApp};
 use crate::ui::ui_logic;

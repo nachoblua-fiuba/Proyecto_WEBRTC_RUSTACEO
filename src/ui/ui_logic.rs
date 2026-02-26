@@ -1,4 +1,4 @@
-use crate::logger::SimpleLogger;
+use crate::logging::SimpleLogger;
 use crate::peer::authenticator::ProcessedEvent;
 use crate::ui::call_logic::{self, CallSetup, UserInfo};
 use crate::ui::interface::{AppState, ChatApp};

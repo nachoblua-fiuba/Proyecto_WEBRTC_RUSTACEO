@@ -1,4 +1,4 @@
-use crate::logger::SimpleLogger;
+use crate::logging::SimpleLogger;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, UdpSocket};
 use udp_dtls::{Certificate, DtlsAcceptor, DtlsConnector, DtlsStream, Identity, UdpChannel};

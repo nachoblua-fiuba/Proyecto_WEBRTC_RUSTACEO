@@ -1,6 +1,6 @@
 use super::rtcp::{ReportBlock, Rtcp, SenderInfo, get_ntp_timestamp};
 use crate::config::utils::load_u32_or_default;
-use crate::logger::logger::Logger;
+use crate::logging::logger::Logger;
 use std::sync::mpsc::Sender;
 use std::time::Instant;
 

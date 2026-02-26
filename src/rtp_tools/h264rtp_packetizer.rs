@@ -1,6 +1,6 @@
 use super::rtp::RtpHeader;
 use crate::config::utils::load_usize_or_default;
-use crate::logger::logger::Logger;
+use crate::logging::logger::Logger;
 
 // re-export para backwards compatibility
 pub use super::rtp::parse_rtp_packet;

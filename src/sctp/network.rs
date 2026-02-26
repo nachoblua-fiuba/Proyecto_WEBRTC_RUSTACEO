@@ -19,7 +19,7 @@ use std::net::IpAddr;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 type UdpChannels = (Receiver<BorrowedBuffer>, Sender<Vec<u8>>);
-use crate::logger::Logger;
+use crate::logging::Logger;
 use crate::sctp::streams::NetworkAddrs;
 
 pub fn send_transmit_via_udp(association: &mut Option<Association>, udp_tx: &Sender<Vec<u8>>) {

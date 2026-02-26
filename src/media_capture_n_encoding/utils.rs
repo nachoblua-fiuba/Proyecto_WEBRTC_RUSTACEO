@@ -79,7 +79,7 @@ impl ConcurrentBufferPool{
             // Pool exhausted - allocate new buffer
             let count = self.pool_exhausted_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if count % 100 == 0 {
-                let logger = crate::logger::logger::Logger::new("BUFFER-POOL", "media_call.log");
+                let logger = crate::logging::logger::Logger::new("BUFFER-POOL", "media_call.log");
                 logger.error(&format!("BUFFER POOL EXHAUSTED {} times! total_borrowed={}", 
                     count, self.total_borrowed.load(std::sync::atomic::Ordering::Relaxed)));
             }
@@ -121,7 +121,7 @@ impl ReaderDemultiplexerThread{
         let shutdown_signal_clone = shutdown_signal.clone();
 
         let handle = std::thread::spawn(move || {
-            let logger = crate::logger::logger::Logger::new("DEMUX", "media_call.log");
+            let logger = crate::logging::logger::Logger::new("DEMUX", "media_call.log");
             let mut packets_received = 0u64;
             let mut packets_sent = 0u64;
             let mut send_failures = 0u64;

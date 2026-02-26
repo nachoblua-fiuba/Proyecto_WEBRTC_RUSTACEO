@@ -1,27 +1,27 @@
-//! Audio/Video Synchronization using RTCP SR NTP↔RTP mappings
+//! Audio/Video Synchronization usando RTCP SR NTP↔RTP mapping
 //!
-//! This module implements lip-sync based on RFC 3550 RTCP Sender Reports.
-//! It converts RTP timestamps from different clock rates (90kHz for video,
-//! 48kHz for audio) to a common NTP time reference for synchronization.
+//! Este modulo implementa lip-sync basado en Sender Reports.
+//! Convierte timestamps RTP de diferentes tasas de reloj (90kHz para video,
+//! 48kHz para audio) a una referencia de tiempo NTP común para la sync.
 
 use crate::logger::logger::Logger;
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
-/// Clock rates for RTP streams
-pub const VIDEO_CLOCK_RATE: u32 = 90_000; // 90kHz for H.264 video
-pub const AUDIO_CLOCK_RATE: u32 = 48_000; // 48kHz for Opus audio
+/// Clock rates para RTP streams
+pub const VIDEO_CLOCK_RATE: u32 = 90_000; // 90kHz para H.264 video
+pub const AUDIO_CLOCK_RATE: u32 = 48_000; // 48kHz para Opus audio
 
-/// NTP↔RTP mapping from an RTCP Sender Report
+/// NTP↔RTP mapping a partir de un RTCP Sender Report
 #[derive(Debug, Clone, Copy)]
 pub struct SyncMapping {
-    /// NTP timestamp from SR (64-bit: seconds since 1900 + fraction)
+    /// NTP timestamp a partir de SR (64-bit: seconds since 1900 + fraction)
     pub ntp_timestamp: u64,
-    /// RTP timestamp from SR
+    /// RTP timestamp a partir de SR
     pub rtp_timestamp: u32,
-    /// Clock rate for this stream (90000 for video, 48000 for audio)
+    /// Clock rate para este stream (90000 para video, 48000 para audio)
     pub clock_rate: u32,
-    /// When this mapping was received (local time)
+    /// Cuando se recibio este mapping (hora local)
     pub received_at: Instant,
 }
 
@@ -35,59 +35,59 @@ impl SyncMapping {
         }
     }
 
-    /// Convert an RTP timestamp to NTP time using this mapping
+    /// Convierte un timestamp RTP a tiempo NTP usando este mapping
     /// Formula: NTP_packet = NTP_sr + (RTP_packet - RTP_sr) / clock_rate
-    /// Returns NTP time as f64 seconds (for easier comparison)
+    /// Returns NTP time como f64 en segundos (para una comparación mas facil)
     pub fn rtp_to_ntp_seconds(&self, rtp_timestamp: u32) -> f64 {
-        // Handle wraparound with signed arithmetic
+        // Manejar wraparound de RTP timestamp usando wrapping_sub
         let rtp_diff = rtp_timestamp.wrapping_sub(self.rtp_timestamp) as i32;
         let seconds_diff = rtp_diff as f64 / self.clock_rate as f64;
 
-        // Convert NTP timestamp to seconds
+        // Convertir timestamp NTP a segundos
         let ntp_seconds = self.ntp_to_seconds();
 
         ntp_seconds + seconds_diff
     }
 
-    /// Convert 64-bit NTP timestamp to seconds (f64)
+    /// Convertir 64-bit NTP timestamp a segundos (f64)
     fn ntp_to_seconds(&self) -> f64 {
         let seconds = (self.ntp_timestamp >> 32) as f64;
         let fraction = (self.ntp_timestamp & 0xFFFFFFFF) as f64 / (1u64 << 32) as f64;
         seconds + fraction
     }
 
-    /// Check if this mapping is still valid (not too old)
+    /// Verifica si este mapping sigue siendo válido (no demasiado antiguo)
     pub fn is_valid(&self, max_age_secs: u64) -> bool {
         self.received_at.elapsed().as_secs() < max_age_secs
     }
 }
 
-/// Manages A/V synchronization state for a call
+/// Maneja el estado de sincronizacion A/V para una llamada
 #[derive(Debug)]
 pub struct AVSyncManager {
-    /// Mapping for remote video stream
+    /// Mapping para el stream de video remoto
     video_mapping: Option<SyncMapping>,
-    /// Mapping for remote audio stream  
+    /// Mapping para el stream de audio remoto
     audio_mapping: Option<SyncMapping>,
-    /// Whether we have enough data to sync
+    /// Tenemos suficiente data para sync ya? (ambos mappings validos)
     sync_ready: bool,
-    /// Maximum age of mappings before they're considered stale (seconds)
+    /// Tiempo maximo de los mappings antes de considerarlos obsoletos (segundos)
     max_mapping_age_secs: u64,
-    /// Current audio playout position in NTP time
+    /// Posicion actual de reproduccion de audio en tiempo NTP
     audio_playout_ntp: Option<f64>,
-    /// Audio playout start time (local)
+    /// Tiempo de inicio de reproduccion de audio (local)
     audio_start_time: Option<Instant>,
-    /// First audio NTP time received
+    /// Primer timestamp NTP de audio recibido
     first_audio_ntp: Option<f64>,
-    /// Last known audio RTP timestamp being played
+    /// Ultimo timestamp RTP de audio conocido que se esta reproduciendo
     _last_audio_rtp: Option<u32>,
-    /// When we received the last audio RTP update
+    /// Cuando recibimos la ultima actualizacion de audio RTP (para tracking de playout)
     _last_audio_rtp_time: Option<Instant>,
-    /// Debug mode - just log, don't affect playback
+    /// Modo debug - solo log, no afecta la reproduccion
     debug_only: bool,
-    /// Accumulated drift correction (updated when we get fresh SR)
+    /// Correccion acumulada de drift (actualizada cuando recibimos un SR fresco)
     drift_correction_secs: f64,
-    /// Last SR update time for drift tracking
+    /// Ultima actualizacion de SR para tracking de drift
     last_sr_time: Option<Instant>,
 }
 
@@ -97,24 +97,24 @@ impl AVSyncManager {
             video_mapping: None,
             audio_mapping: None,
             sync_ready: false,
-            max_mapping_age_secs: 30, // Mappings valid for 30 seconds
+            max_mapping_age_secs: 30, // Mappings validos por 30 segundos
             audio_playout_ntp: None,
             audio_start_time: None,
             first_audio_ntp: None,
             _last_audio_rtp: None,
             _last_audio_rtp_time: None,
-            debug_only: false, // SYNC ACTIVE - will make Wait/Drop decisions
+            debug_only: false, // SYNC ACTIVADO - Toma decisiones, no solo log
             drift_correction_secs: 0.0,
             last_sr_time: None,
         }
     }
     
-    /// Enable or disable debug-only mode (when true, always returns Play)
+    /// Habilitar o deshabilitar el modo solo debug (cuando es true, siempre devuelve Play)
     pub fn set_debug_only(&mut self, debug: bool) {
         self.debug_only = debug;
     }
 
-    /// Update the video sync mapping from an incoming SR
+    /// Updatear el mapping de sincronizacion de video desde un SR recibido
     pub fn update_video_mapping(&mut self, ntp_timestamp: u64, rtp_timestamp: u32) {
         let logger = Logger::new("AVSYNC", "media_call.log");
         let ntp_secs = {
@@ -130,7 +130,7 @@ impl AVSyncManager {
         self.check_sync_ready();
     }
 
-    /// Update the audio sync mapping from an incoming SR
+    /// Updatear el mapping de sincronizacion de audio desde un SR recibido
     pub fn update_audio_mapping(&mut self, ntp_timestamp: u64, rtp_timestamp: u32) {
         let logger = Logger::new("AVSYNC", "media_call.log");
         let ntp_secs = {
@@ -139,14 +139,14 @@ impl AVSyncManager {
             seconds + fraction
         };
         
-        // Calculate drift correction if we have a previous reference
+        // Calcular la correccion de drift si tenemos una referencia previa
         if let (Some(first_ntp), Some(start_time)) = (self.first_audio_ntp, self.audio_start_time) {
             let elapsed = start_time.elapsed().as_secs_f64();
             let expected_ntp = first_ntp + elapsed + self.drift_correction_secs;
             let actual_ntp = ntp_secs;
             let drift = actual_ntp - expected_ntp;
             
-            // Only apply correction if drift is significant (> 10ms) but not huge (< 500ms)
+            // Solamente aplicar correccion si el drift es significativo (> 10ms) pero no enorme (< 500ms)
             if drift.abs() > 0.010 && drift.abs() < 0.500 {
                 self.drift_correction_secs += drift;
                 logger.info(&format!(
@@ -163,8 +163,8 @@ impl AVSyncManager {
             ntp_timestamp, ntp_secs, rtp_timestamp
         ));
         
-        // IMPORTANT: When we get an audio SR, also initialize audio playout tracking
-        // This assumes audio is being played as it arrives (which is typical)
+        // importante: Cuando recibimos un SR de audio, también inicializamos el tracking de playout de audio
+        // Esto asume que el audio se está reproduciendo a medida que llega (lo cual es tipico), y nos da una referencia de tiempo para interpolar la posicion de audio en el futuro.
         if self.first_audio_ntp.is_none() {
             self.first_audio_ntp = Some(ntp_secs);
             self.audio_start_time = Some(Instant::now());
@@ -174,7 +174,6 @@ impl AVSyncManager {
         self.check_sync_ready();
     }
 
-    /// Check if we have valid mappings for both streams
     fn check_sync_ready(&mut self) {
         let video_ok = self.video_mapping
             .as_ref()
@@ -195,7 +194,7 @@ impl AVSyncManager {
         }
     }
 
-    /// Convert a video RTP timestamp to NTP time
+    /// Convertir un video RTP timestamp a tiempo NTP
     pub fn video_rtp_to_ntp(&self, rtp_timestamp: u32) -> Option<f64> {
         self.video_mapping
             .as_ref()
@@ -203,7 +202,7 @@ impl AVSyncManager {
             .map(|m| m.rtp_to_ntp_seconds(rtp_timestamp))
     }
 
-    /// Convert an audio RTP timestamp to NTP time
+    /// Convertir un audio RTP timestamp a tiempo NTP
     pub fn audio_rtp_to_ntp(&self, rtp_timestamp: u32) -> Option<f64> {
         self.audio_mapping
             .as_ref()
@@ -211,8 +210,8 @@ impl AVSyncManager {
             .map(|m| m.rtp_to_ntp_seconds(rtp_timestamp))
     }
 
-    /// Update the current audio playout position
-    /// Called when audio starts playing or periodically to update position
+    /// Actualizar la posicion de reproduccion de audio actual
+    /// Llamado cuando el audio comienza a reproducirse o periodicamente para actualizar la posicion
     pub fn update_audio_playout_position(&mut self, audio_rtp_timestamp: u32) {
         if let Some(ntp) = self.audio_rtp_to_ntp(audio_rtp_timestamp) {
             if self.first_audio_ntp.is_none() {
@@ -223,7 +222,7 @@ impl AVSyncManager {
         }
     }
 
-    /// Get current audio playout NTP time (interpolated from local clock with drift correction)
+    /// Obtener el tiempo NTP actual de reproduccion de audio (interpolado desde el reloj local con correccion de drift)
     pub fn get_current_audio_ntp(&self) -> Option<f64> {
         match (self.first_audio_ntp, self.audio_start_time) {
             (Some(first_ntp), Some(start_time)) => {
@@ -234,10 +233,7 @@ impl AVSyncManager {
         }
     }
 
-    /// Calculate the sync offset for a video frame
-    /// Returns the time difference (in seconds) between video and audio
-    /// Positive = video is ahead of audio (should wait)
-    /// Negative = video is behind audio (might need to drop)
+    /// Calcular el offset de sincronización para un frame de video dado el timestamp RTP del video
     pub fn calculate_video_sync_offset(&self, video_rtp_timestamp: u32) -> Option<f64> {
         let video_ntp = self.video_rtp_to_ntp(video_rtp_timestamp)?;
         let audio_ntp = self.get_current_audio_ntp()?;
@@ -245,12 +241,12 @@ impl AVSyncManager {
         Some(video_ntp - audio_ntp)
     }
 
-    /// Determine if a video frame should be displayed, waited, or dropped
-    /// based on audio sync
+    /// Determinar si un frame de video debe ser mostrado, esperado o dropeado
+    /// basado en audio sync
     pub fn get_sync_decision(&self, video_rtp_timestamp: u32) -> SyncDecision {
         let logger = Logger::new("AVSYNC", "media_call.log");
         
-        // If sync isn't ready, just play the video
+        // Si sync no esta lista, reproducir el video
         if !self.sync_ready {
             logger.debug(&format!(
                 "Sync not ready - video_mapping: {}, audio_mapping: {}",
@@ -272,10 +268,9 @@ impl AVSyncManager {
             Some(offset) => {
                 let offset_ms = offset * 1000.0;
                 
-                // Thresholds - more tolerant to reduce frame drops
-                // Human perception tolerates ~120ms lip-sync error
-                const MAX_AHEAD_MS: f64 = 80.0;   // If video is >80ms ahead, wait
-                const MAX_BEHIND_MS: f64 = -150.0; // If video is >150ms behind, drop
+                // Limites para mostrar o dropear frames - mas tolerante para reducir la perdida de frames
+                const MAX_AHEAD_MS: f64 = 80.0;   // Si el video esta >80ms adelantado, esperar
+                const MAX_BEHIND_MS: f64 = -150.0; // Si el video esta >150ms atrasado, dropear
                 
                 let decision = if offset_ms > MAX_AHEAD_MS {
                     SyncDecision::Wait((offset_ms - MAX_AHEAD_MS) as u64)
@@ -285,14 +280,14 @@ impl AVSyncManager {
                     SyncDecision::Play
                 };
                 
-                // Log every decision for debugging
+                // Loggear cada decision para debugging
                 logger.debug(&format!(
                     "SYNC DECISION: offset={:.1}ms -> {:?}{}",
                     offset_ms, decision,
                     if self.debug_only { " (DEBUG_ONLY - returning Play)" } else { "" }
                 ));
                 
-                // In debug mode, always return Play to not affect playback
+                // En modo debug, siempre retornar Play para no afectar la reproducción
                 if self.debug_only {
                     return SyncDecision::Play;
                 }
@@ -301,17 +296,17 @@ impl AVSyncManager {
             }
             None => {
                 logger.debug("No sync offset available, playing");
-                SyncDecision::Play // No sync data, just play
+                SyncDecision::Play // No sync data, play
             }
         }
     }
 
-    /// Check if sync is ready
+    /// Checkear si la sync esta lista (tenemos mappings validos para ambos streams)
     pub fn is_sync_ready(&self) -> bool {
         self.sync_ready
     }
 
-    /// Get sync status for logging
+    /// Obtener el estado de la sync para logging
     pub fn get_sync_status(&self) -> String {
         format!(
             "AVSync: ready={}, video_mapping={}, audio_mapping={}",
@@ -384,13 +379,13 @@ mod tests {
 
         assert!(sync.is_sync_ready());
 
-        // Video frame at RTP 90000 and Audio at RTP 48000 should be synced
+        // Video frame con RTP 90000 y Audio con RTP 48000 deberían estar sincronizados
         let video_ntp = sync.video_rtp_to_ntp(90000).unwrap();
         let audio_ntp = sync.audio_rtp_to_ntp(48000).unwrap();
         assert!((video_ntp - audio_ntp).abs() < 0.001);
 
-        // Video frame 1 second later (RTP 180000) 
-        // Audio 1 second later (RTP 96000)
+        // Video frame 1 segundo desp (RTP 180000) 
+        // Audio 1 segundo despues (RTP 96000)
         let video_ntp = sync.video_rtp_to_ntp(180000).unwrap();
         let audio_ntp = sync.audio_rtp_to_ntp(96000).unwrap();
         assert!((video_ntp - audio_ntp).abs() < 0.001);

@@ -1,7 +1,7 @@
-use crate::media_capture_n_encoding::mediaerror::MediaError;
+use crate::media_capture_and_processing::mediaerror::MediaError;
 use openh264::{decoder, formats::YUVSource};
 
-use crate::media_capture_n_encoding::{encodedframergb8::EncodedFrame, framergb8::FrameRgb8};
+use crate::media_capture_and_processing::{frame_encoding::EncodedFrame, framergb8::FrameRgb8};
 
 pub trait DecodeFrame {
     type Error;

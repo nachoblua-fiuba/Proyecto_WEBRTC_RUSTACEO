@@ -1,4 +1,4 @@
-use crate::media_capture_n_encoding::utils::BorrowedBuffer;
+use crate::media_capture_and_processing::utils::BorrowedBuffer;
 use crate::sctp::file_handler::FileHandler;
 use crate::sctp::file_transfer_message::{UiEvent, NetworkCommand};
 use crate::sctp::network::network_loop;

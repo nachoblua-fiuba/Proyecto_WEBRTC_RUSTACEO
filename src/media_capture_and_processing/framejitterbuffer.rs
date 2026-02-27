@@ -1,11 +1,11 @@
 use crate::config::utils::load_usize_or_default;
 use crate::logging::logger::Logger;
-use crate::media_capture_n_encoding::avsync::{SharedAVSync, SyncDecision};
-use crate::media_capture_n_encoding::framergb8::FrameRgb8;
+use crate::media_capture_and_processing::avsync::{SharedAVSync, SyncDecision};
+use crate::media_capture_and_processing::framergb8::FrameRgb8;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-/// Frame with its RTP timestamp for sync purposes
+/// Frame con su timestamp RTP correspondiente para sincronizacion A/V
 pub struct TimestampedFrame {
     pub frame: FrameRgb8,
     pub rtp_timestamp: u32,
@@ -19,7 +19,7 @@ pub struct FrameJitterBuffer {
     buffering_start: Option<Instant>,
     initial_delay: Duration,
 
-    // A/V sync manager (optional - if None, no sync is performed)
+    // A/V sync manager (opcional)
     avsync: Option<SharedAVSync>,
 
     // stats
@@ -28,12 +28,11 @@ pub struct FrameJitterBuffer {
     total_drops: u64,
     total_sync_waits: u64,
     total_sync_drops: u64,
-    // Adaptive buffering - tracks recent underruns to adjust min_frames
+    // buffering dinamico - se usan los underruns recientes para ajustar min_frames
     recent_underruns: u32,
     last_underrun_check: Option<Instant>,
-    // Grace period after buffering to prevent immediate sync drops
+    // periodo de gracia desp del buffering para prevenir drops inmediatos por sincronizacion
     buffering_grace_until: Option<Instant>,
-    // Timestamp-based pacing
     last_displayed_rtp: Option<u32>,
     last_display_time: Option<Instant>,
 }
@@ -66,7 +65,7 @@ impl FrameJitterBuffer {
         }
     }
 
-    /// Create a new jitter buffer with A/V sync support
+    /// Crear un nuevo jitter buffer con soporte de sincronizacion A/V
     pub fn with_avsync(initial_delay: Duration, avsync: SharedAVSync) -> Self {
         let mut buffer = Self::new(initial_delay);
         buffer.avsync = Some(avsync);
@@ -75,7 +74,7 @@ impl FrameJitterBuffer {
         buffer
     }
 
-    /// Push a frame with its RTP timestamp
+    /// Push a frame con su timestamp RTP correspondiente
     pub fn push_with_timestamp(&mut self, frame: FrameRgb8, rtp_timestamp: u32) {
         self.total_pushes += 1;
         let logger = Logger::new("JITTER-BUFFER", "media_call.log");
@@ -104,13 +103,13 @@ impl FrameJitterBuffer {
         self.buffer.push_back(TimestampedFrame { frame, rtp_timestamp });
     }
 
-    /// Push a frame without timestamp (backwards compatibility)
+    /// Pushear un frame sin timestamp (compatibilidad con no uso de sincronizacion A/V)
     pub fn push(&mut self, frame: FrameRgb8) {
         self.push_with_timestamp(frame, 0);
     }
 
-    /// Get the next frame if ready, considering A/V sync
-    /// Returns (frame, should_wait_ms) where should_wait_ms is Some if we should wait
+    /// Obtener el siguiente frame si esta listo, considerando la sincronizacion A/V
+    /// Devuelve (frame, should_wait_ms) donde should_wait_ms es Some si debemos esperar
     pub fn pop_with_sync(&mut self) -> (Option<FrameRgb8>, Option<u64>) {
         let logger = Logger::new("JITTER-BUFFER", "media_call.log");
         
@@ -123,8 +122,8 @@ impl FrameJitterBuffer {
 
                 if have_enough && delay_passed {
                     self.buffering = false;
-                    // Set a grace period (200ms) where we won't drop frames for sync
-                    // This allows the audio reference to stabilize
+                    // Establecer un periodo de gracia (200ms) donde no se descartarán frames por sincronización
+                    // Esto permite que la estabilizacion del buffer para no causar drops inmediates por decisiones de sync
                     self.buffering_grace_until = Some(Instant::now() + Duration::from_millis(200));
                     logger.info(&format!(
                         "buffering completo: {} frames, {:?} transcurridos",
@@ -139,21 +138,21 @@ impl FrameJitterBuffer {
             }
         }
 
-        // Check if we have a frame
+        // tenemos un frame para mostrar?
         if self.buffer.is_empty() {
             return (None, None);
         }
 
-        // Check if we're in the grace period after buffering
+        // estamos en el periodo de gracia?
         let in_grace_period = self.buffering_grace_until
             .map(|t| Instant::now() < t)
             .unwrap_or(false);
 
-        // Timestamp-based pacing: check if it's too early to display the next frame
+        // checkeamos si es demasiado temprano para mostrar el siguiente frame
         if let (Some(last_rtp), Some(last_time)) = (self.last_displayed_rtp, self.last_display_time) 
             && let Some(front) = self.buffer.front() {
             let current_rtp = front.rtp_timestamp;
-             // Calculate time delta based on RTP timestamps (90kHz clock for video)
+             // Calcular dif de tiempo basado en timestamps RTP (reloj de 90kHz para video)
             let rtp_diff = current_rtp.wrapping_sub(last_rtp) as i32;
             if rtp_diff > 0 {
                 let expected_delay_ms = (rtp_diff as f64 / 90.0) as u64; // 90kHz -> ms
@@ -161,7 +160,7 @@ impl FrameJitterBuffer {
                 
                 if elapsed_ms < expected_delay_ms {
                     let wait_ms = expected_delay_ms - elapsed_ms;
-                    // Only wait if reasonable (< 200ms) to avoid stuck frames
+                    // Solo esperar si es razonable (< 200ms) para evitar frames atascados
                     if wait_ms > 2 && wait_ms < 200 {
                         return (None, Some(wait_ms));
                     }
@@ -170,8 +169,8 @@ impl FrameJitterBuffer {
         }
         
 
-        // Check sync decision if avsync is enabled
-        // Use a loop to handle Drop decisions without recursive borrow issues
+        // Checkeamos la decision de sync si avsync esta habilitado
+        // Usamos un loop para manejar decisiones de Drop sin problemas de borrow recursivo
         loop {
             if self.buffer.is_empty() {
                 return (None, None);
@@ -190,7 +189,7 @@ impl FrameJitterBuffer {
 
             match sync_decision {
                 Some(SyncDecision::Wait(ms)) => {
-                    // During grace period, don't wait - just play
+                    // Durante el periodo de gracia, simplemente mostramos el proximo frame sin esperar para evitar retrasos iniciales
                     if in_grace_period {
                         break;
                     }
@@ -204,11 +203,11 @@ impl FrameJitterBuffer {
                     return (None, Some(ms));
                 }
                 Some(SyncDecision::Drop) => {
-                    // During grace period, don't drop - just play
+                    // Durante el periodo de gracia, no descartamos, simplemente mostramos
                     if in_grace_period {
                         break;
                     }
-                    // Drop this frame - it's too late
+                    // Descartamos este frame - es demasiado viejo
                     self.buffer.pop_front();
                     self.total_sync_drops += 1;
                     if self.total_sync_drops % 10 == 1 {
@@ -217,11 +216,11 @@ impl FrameJitterBuffer {
                             self.total_sync_drops
                         ));
                     }
-                    // Loop continues to try next frame
+                    // Loop continua para intentar con el siguiente frame
                     continue;
                 }
                 Some(SyncDecision::Play) | None => {
-                    // Good to play (or no avsync configured)
+                    // Listo para mostrar (o no hay avsync configurado)
                     break;
                 }
             }
@@ -231,24 +230,24 @@ impl FrameJitterBuffer {
         if let Some(timestamped) = self.buffer.pop_front() {
             self.total_pops += 1;
             
-            // Track this frame for timestamp-based pacing
+            // registramos este frame para el pacing basado en timestamps
             self.last_displayed_rtp = Some(timestamped.rtp_timestamp);
             self.last_display_time = Some(Instant::now());
 
-            // Trigger underrun when buffer is empty
+            // underrun cuando el buffer está vacío
             if self.buffer.is_empty() {
                 logger.info("underrun, re-buffering");
                 self.buffering = true;
                 self.buffering_start = None;
                 
-                // Adaptive buffering: track recent underruns
+                // buffering adaptativo: registramos los underruns recientes
                 self.recent_underruns += 1;
                 let now = Instant::now();
                 
-                // Reset underrun counter every 10 seconds
+                // Reseteamos el contador de underrun cada 10 segundos
                 if let Some(last_check) = self.last_underrun_check {
                     if now.duration_since(last_check) > Duration::from_secs(10) {
-                        // If we had many underruns, increase min_frames (up to max_capacity/2)
+                        // Si tuvimos muchos underruns, aumentamos min_frames (hasta max_capacity/2)
                         if self.recent_underruns > 5 && self.min_frames < self.max_capacity / 2 {
                             self.min_frames += 1;
                             logger.info(&format!(

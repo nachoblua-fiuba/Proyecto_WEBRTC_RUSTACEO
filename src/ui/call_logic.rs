@@ -1,8 +1,9 @@
 use crate::ice_stun::{Component, IceTransport};
 use crate::logging::logger::SimpleLogger;
-use crate::media_capture_n_encoding::framergb8::FrameRgb8;
-use crate::media_capture_n_encoding::utils::{BorrowedBuffer, ConcurrentBufferPool, MessageType, ReaderDemultiplexerThread, UdpSocketSender, demultiplexing_function};
-use crate::media_capture_n_encoding::videopipeline::{BidirectionalMediaPipeline, FrameFeeds, MediaChannels};
+use crate::media_capture_and_processing::framergb8::FrameRgb8;
+use crate::media_capture_and_processing::utils::{BorrowedBuffer, ConcurrentBufferPool};
+use crate::media_capture_and_processing::multiplexing_n_demultiplexing::{MessageType, ReaderDemultiplexerThread, UdpSocketSender, demultiplexing_function};
+use crate::media_capture_and_processing::media_pipeline::{BidirectionalMediaPipeline, FrameFeeds, MediaChannels};
 use crate::peer::errors::PeerError;
 use crate::peer::peer_logic::Peer;
 use crate::rtp_tools::rtcp_stats::RtcpStats;
@@ -341,6 +342,7 @@ fn setup_pipelines(
     let mux_thread = UdpSocketSender::new(
         rtp_send_socket,
         remote_rtp_addr,
+        Some(shutdown.clone())
     );
 
     let rtp_send_tx = mux_thread.request_sender();

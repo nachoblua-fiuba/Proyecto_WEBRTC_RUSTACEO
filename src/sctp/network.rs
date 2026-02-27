@@ -11,7 +11,7 @@ use std::{
 };
 
 use crate::config::utils::load_int_or_default;
-use crate::media_capture_n_encoding::utils::BorrowedBuffer;
+use crate::media_capture_and_processing::utils::BorrowedBuffer;
 use sctp_proto::{
     Association, ClientConfig, DatagramEvent, Endpoint, EndpointConfig, Payload, ServerConfig,
 };

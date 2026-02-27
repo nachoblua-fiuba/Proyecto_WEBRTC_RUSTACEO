@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use super::encodedframergb8::EncodedFrame;
+use super::frame_encoding::EncodedFrame;
 use crate::config::utils::{load_u16_or_default, load_usize_or_default};
 use crate::logging::logger::Logger;
 use crate::rtp_tools;

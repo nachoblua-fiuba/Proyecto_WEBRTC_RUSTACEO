@@ -2,11 +2,12 @@ pub mod framergb8;
 pub mod opencvsource;
 
 pub mod avsync;
-pub mod decodedframeiterator;
-pub mod encodedframergb8;
+pub mod frame_decoding;
+pub mod frame_encoding;
 pub mod frameassembly;
 pub mod framejitterbuffer;
 pub mod mediaerror;
-pub mod videopipeline;
+pub mod media_pipeline;
 pub mod utils;
 pub mod audio_manager;
+pub mod multiplexing_n_demultiplexing;

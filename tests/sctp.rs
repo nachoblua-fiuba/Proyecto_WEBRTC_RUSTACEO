@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod integration_tests {
     use roomrtc::config::utils::load_u8_or_default;
-    use roomrtc::media_capture_n_encoding::utils::BorrowedBuffer;
+    use roomrtc::media_capture_and_processing::utils::BorrowedBuffer;
     use roomrtc::sctp::{
         FileHandler, FileTransferMessage, NetworkCommand, network::network_loop,
         streams::NetworkAddrs,

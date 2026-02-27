@@ -1,15 +1,15 @@
-use super::encodedframergb8::{EncodeFrame, EncodedFrame, H264Encoder};
+use super::frame_encoding::{EncodeFrame, EncodedFrame, H264Encoder};
 use super::framergb8::{FrameRgb8, GenerateFrameRgb8};
 use super::opencvsource;
 use crate::config::utils::{load_u32_or_default, load_u8_or_default, load_usize_or_default};
 use crate::logging::logger::Logger;
-use crate::media_capture_n_encoding::audio_manager::{AudioManager, AudioCapture, AudioPlayback};
-use crate::media_capture_n_encoding::avsync::{create_shared_avsync, SharedAVSync};
-use crate::media_capture_n_encoding::decodedframeiterator::H264Decoder;
-use crate::media_capture_n_encoding::frameassembly::{FrameAssemblerConfig, RtpFrameAssembler};
-use crate::media_capture_n_encoding::framejitterbuffer::FrameJitterBuffer;
-use crate::media_capture_n_encoding::mediaerror::MediaError;
-use crate::media_capture_n_encoding::utils::BorrowedBuffer;
+use crate::media_capture_and_processing::audio_manager::{AudioManager, AudioCapture, AudioPlayback};
+use crate::media_capture_and_processing::avsync::{create_shared_avsync, SharedAVSync};
+use crate::media_capture_and_processing::frame_decoding::H264Decoder;
+use crate::media_capture_and_processing::frameassembly::{FrameAssemblerConfig, RtpFrameAssembler};
+use crate::media_capture_and_processing::framejitterbuffer::FrameJitterBuffer;
+use crate::media_capture_and_processing::mediaerror::MediaError;
+use crate::media_capture_and_processing::utils::{self, BorrowedBuffer};
 use crate::rtp_tools::h264rtp_packetizer::H264RtpPacketizer;
 use crate::rtp_tools::opus_rtp_packetizer::OpusRtpPacketizer;
 use crate::rtp_tools::rtcp::Rtcp;
@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicBool, Ordering};
-use super::decodedframeiterator::DecodeFrame;
+use super::frame_decoding::DecodeFrame;
 
 /// Claves SRTP: (send_key, send_salt, recv_key, recv_salt)
 type SrtpKeys = ([u8; 16], [u8; 14], [u8; 16], [u8; 14]);
@@ -729,7 +729,7 @@ impl BidirectionalMediaPipeline {
         logger.info("Usando timestamps RTP basados en reloj 90kHz");
 
         loop {
-            if Self::check_shutdown(&shutdown_lock) {
+            if utils::check_shutdown(&shutdown_lock) {
                 logger.info("Shutdown");
                 break Ok(());
             }
@@ -776,7 +776,7 @@ impl BidirectionalMediaPipeline {
 
         let logger = Logger::new("BIDIR-ENCODING", "media_call.log");
         loop {
-            if Self::check_shutdown(&shutdown_lock) {
+            if utils::check_shutdown(&shutdown_lock) {
                 logger.info("Shutdown");
                 break Ok(());
             }
@@ -836,7 +836,7 @@ impl BidirectionalMediaPipeline {
         logger.info("Usando timestamps RTP del momento de captura (90kHz)");
         
         loop {
-            if Self::check_shutdown(&shutdown_lock) {
+            if utils::check_shutdown(&shutdown_lock) {
                 logger.info("Shutdown");
                 break Ok(());
             }
@@ -917,7 +917,7 @@ impl BidirectionalMediaPipeline {
         let mut last_log = Instant::now();
 
         loop {
-            if Self::check_shutdown(&shutdown_lock) {
+            if utils::check_shutdown(&shutdown_lock) {
                 logger.info(&format!(
                     "shutdown - processed={} srtp_fails={} send_fails={}",
                     packets_processed, srtp_failures, decoder_send_failures
@@ -988,7 +988,7 @@ impl BidirectionalMediaPipeline {
         let mut last_log = Instant::now();
 
         loop {
-            if Self::check_shutdown(&shutdown_lock) {
+            if utils::check_shutdown(&shutdown_lock) {
                 logger.info(&format!("shutdown - processed={} packets", packets_processed));
                 break Ok(());
             }
@@ -1052,7 +1052,7 @@ impl BidirectionalMediaPipeline {
         let mut error_count = 0;
 
         loop {
-            if Self::check_shutdown(&shutdown_lock) {
+            if utils::check_shutdown(&shutdown_lock) {
                 logger.info("Shutdown");
                 break Ok(());
             }
@@ -1106,7 +1106,7 @@ impl BidirectionalMediaPipeline {
         let mut next_display_time = Instant::now();
 
         loop {
-            if Self::check_shutdown(&shutdown_lock) {
+            if utils::check_shutdown(&shutdown_lock) {
                 logger.info("Shutdown");
                 break Ok(());
             }
@@ -1182,7 +1182,7 @@ impl BidirectionalMediaPipeline {
         let mut rtcp_buffer = vec![0u8; rtcp_buffer_size];
 
         loop {
-            if Self::check_shutdown(&shutdown_lock) {
+            if utils::check_shutdown(&shutdown_lock) {
                 logger.info("shutdown, enviando BYE (video y audio)");
                 Self::send_bye(&socket_tx, local_ssrc, &mut srtcp_send);
                 Self::send_bye(&socket_tx, local_audio_ssrc, &mut srtcp_send_audio);
@@ -1470,7 +1470,7 @@ impl BidirectionalMediaPipeline {
             }
         } else if rtcp.es_bye() {
             logger.info("BYE recibido");
-            Self::trigger_shutdown(shutdown_lock);
+            utils::trigger_shutdown(shutdown_lock);
             return true;
         }
         false
@@ -1478,18 +1478,6 @@ impl BidirectionalMediaPipeline {
 
     pub fn get_shutdown_lock(&self) -> Arc<RwLock<bool>> {
         Arc::clone(&self.shutdown_lock)
-    }
-
-    /// verificar si se ha senalado shutdown
-    fn check_shutdown(shutdown_lock: &Arc<RwLock<bool>>) -> bool {
-        shutdown_lock.read().map(|lock| *lock).unwrap_or(false)
-    }
-
-    /// disparar senal de shutdown
-    fn trigger_shutdown(shutdown_lock: &Arc<RwLock<bool>>) {
-        if let Ok(mut lock) = shutdown_lock.write() {
-            *lock = true;
-        }
     }
 
     /// wrapper para ejecutar loops con logging de errores
@@ -1506,7 +1494,7 @@ impl BidirectionalMediaPipeline {
                 logger.error(&format!("thread terminada con error: {:?}", e));
             }
         }
-        Self::trigger_shutdown(&shutdown_lock);
+        utils::trigger_shutdown(&shutdown_lock);
     }
 }
 

@@ -5,7 +5,7 @@ use opencv::{
     videoio::{self, CAP_PROP_FRAME_HEIGHT, CAP_PROP_FRAME_WIDTH, VideoCapture},
 };
 
-use crate::media_capture_n_encoding::framergb8::{CaptureError, FrameRgb8, GenerateFrameRgb8};
+use crate::media_capture_and_processing::framergb8::{CaptureError, FrameRgb8, GenerateFrameRgb8};
 
 #[derive(Debug)]
 pub enum OpencvError {

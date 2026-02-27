@@ -11,7 +11,7 @@ pub mod config;
 pub mod dtls;
 pub mod ice_stun;
 pub mod logging;
-pub mod media_capture_n_encoding;
+pub mod media_capture_and_processing;
 pub mod peer;
 pub mod rtp_tools;
 pub mod sdp;

@@ -5,14 +5,14 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use roomrtc::media_capture_n_encoding::{
-        encodedframergb8::{EncodeFrame, EncodedFrame, EncodingError},
-        decodedframeiterator::DecodeFrame,
+    use roomrtc::media_capture_and_processing::{
+        frame_encoding::{EncodeFrame, EncodedFrame, EncodingError},
+        frame_decoding::DecodeFrame,
         framergb8::FrameRgb8,
         audio_manager::{AudioManager, AudioPlayback},
         mediaerror::MediaError,
     };
-    use roomrtc::media_capture_n_encoding::frameassembly::{
+    use roomrtc::media_capture_and_processing::frameassembly::{
         FrameAssemblerConfig, RtpFrameAssembler,
     };
     use roomrtc::rtp_tools::h264rtp_packetizer::H264RtpPacketizer;

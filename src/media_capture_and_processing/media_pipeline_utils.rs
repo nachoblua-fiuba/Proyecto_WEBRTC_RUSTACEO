@@ -280,3 +280,146 @@ impl BidirectionalMediaPipeline {
     }
 
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    /// crea un paquete RTP minimo con seq y timestamp especificados
+    fn create_rtp_packet(seq: u16, timestamp: u32) -> Vec<u8> {
+        let mut packet = vec![0u8; 12]; // header RTP minimo de 12 bytes
+        // Byte 0: V=2, P=0, X=0, CC=0 -> 0x80
+        packet[0] = 0x80;
+        // Byte 1: M=0, PT=96 -> 0x60
+        packet[1] = 0x60;
+        // Bytes 2-3: sequence number (big endian)
+        packet[2] = (seq >> 8) as u8;
+        packet[3] = seq as u8;
+        // Bytes 4-7: timestamp (big endian)
+        packet[4] = (timestamp >> 24) as u8;
+        packet[5] = (timestamp >> 16) as u8;
+        packet[6] = (timestamp >> 8) as u8;
+        packet[7] = timestamp as u8;
+        // Bytes 8-11: SSRC (can be any value for these tests)
+        packet[8..12].copy_from_slice(&[0x12, 0x34, 0x56, 0x78]);
+        packet
+    }
+
+    #[test]
+    fn test_track_received_packet_parses_correctly() {
+        let stats_tracker = Arc::new(Mutex::new(RtcpStatsTracker::new(
+            0x11111111,  // local_ssrc
+            0x22222222,  // remote_ssrc
+            None,
+        )));
+
+        let seq: u16 = 1234;
+        let timestamp: u32 = 90000;
+        let rtp_packet = create_rtp_packet(seq, timestamp);
+
+        BidirectionalMediaPipeline::track_received_packet(&rtp_packet, &stats_tracker);
+
+        let tracker = stats_tracker.lock().unwrap();
+        assert_eq!(tracker.receiver_stats.packets_received, 1);
+        assert_eq!(tracker.receiver_stats.highest_seq, seq as u32);
+    }
+
+    #[test]
+    fn test_track_received_packet_ignores_short_packets() {
+        let stats_tracker = Arc::new(Mutex::new(RtcpStatsTracker::new(
+            0x11111111,
+            0x22222222,
+            None,
+        )));
+
+        // Paquete demasiado corto (< 12 bytes)
+        let short_packet = vec![0u8; 8];
+
+        BidirectionalMediaPipeline::track_received_packet(&short_packet, &stats_tracker);
+
+        let tracker = stats_tracker.lock().unwrap();
+        // No deberia haber registrado nada
+        assert_eq!(tracker.receiver_stats.packets_received, 0);
+    }
+
+    #[test]
+    fn test_track_received_packet_multiple_packets() {
+        let stats_tracker = Arc::new(Mutex::new(RtcpStatsTracker::new(
+            0x11111111,
+            0x22222222,
+            None,
+        )));
+
+        // Enviar varios paquetes en secuencia
+        for i in 0..5 {
+            let rtp_packet = create_rtp_packet(100 + i, 90000 + (i as u32 * 3000));
+            BidirectionalMediaPipeline::track_received_packet(&rtp_packet, &stats_tracker);
+        }
+
+        let tracker = stats_tracker.lock().unwrap();
+        assert_eq!(tracker.receiver_stats.packets_received, 5);
+        assert_eq!(tracker.receiver_stats.highest_seq, 104);
+    }
+
+    #[test]
+    fn test_process_rtcp_messages_request_pli() {
+        let (tx, rx) = mpsc::channel::<RtcpMessage>();
+        let mut pending_pli = false;
+        let mut current_timestamp = 0u32;
+
+        tx.send(RtcpMessage::RequestPli).unwrap();
+
+        BidirectionalMediaPipeline::process_rtcp_messages(&rx, &mut pending_pli, &mut current_timestamp);
+
+        assert!(pending_pli);
+        assert_eq!(current_timestamp, 0); // no deberia cambiar
+    }
+
+    #[test]
+    fn test_process_rtcp_messages_sent_rtp_packet() {
+        let (tx, rx) = mpsc::channel::<RtcpMessage>();
+        let mut pending_pli = false;
+        let mut current_timestamp = 0u32;
+
+        tx.send(RtcpMessage::SentRtpPacket {
+            timestamp: 180000,
+            payload_size: 1024,
+        }).unwrap();
+
+        BidirectionalMediaPipeline::process_rtcp_messages(&rx, &mut pending_pli, &mut current_timestamp);
+
+        assert!(!pending_pli);
+        assert_eq!(current_timestamp, 180000);
+    }
+
+    #[test]
+    fn test_process_rtcp_messages_multiple_messages() {
+        let (tx, rx) = mpsc::channel::<RtcpMessage>();
+        let mut pending_pli = false;
+        let mut current_timestamp = 0u32;
+
+        // Enviar varios mensajes
+        tx.send(RtcpMessage::SentRtpPacket { timestamp: 90000, payload_size: 512 }).unwrap();
+        tx.send(RtcpMessage::RequestPli).unwrap();
+        tx.send(RtcpMessage::SentRtpPacket { timestamp: 180000, payload_size: 1024 }).unwrap();
+
+        BidirectionalMediaPipeline::process_rtcp_messages(&rx, &mut pending_pli, &mut current_timestamp);
+
+        assert!(pending_pli);
+        assert_eq!(current_timestamp, 180000); // ultimo timestamp
+    }
+
+    #[test]
+    fn test_process_rtcp_messages_empty_channel() {
+        let (_tx, rx) = mpsc::channel::<RtcpMessage>();
+        let mut pending_pli = false;
+        let mut current_timestamp = 12345u32;
+
+        // Canal vacio, no deberia cambiar nada
+        BidirectionalMediaPipeline::process_rtcp_messages(&rx, &mut pending_pli, &mut current_timestamp);
+
+        assert!(!pending_pli);
+        assert_eq!(current_timestamp, 12345);
+    }
+}

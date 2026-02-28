@@ -7,10 +7,12 @@ use crate::media_capture_and_processing::media_pipeline::{BidirectionalMediaPipe
 use crate::peer::errors::PeerError;
 use crate::peer::peer_logic::Peer;
 use crate::rtp_tools::rtcp_stats::RtcpStats;
+use crate::config::utils::load_int_or_default;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, RwLock};
 use std::thread;
 use std::net::{SocketAddr};
+use std::time::Duration;
 use crate::ui::file_transfer_logic::SctpManager;
 use crate::sctp::file_transfer_message::UiEvent;
 use std::sync::atomic::AtomicBool;
@@ -331,11 +333,18 @@ fn setup_pipelines(
         .map_err(|_| "fallo al clonar socket RTP recv".to_string())?;
     
     let buffer_pool = ConcurrentBufferPool::new(2048, 1000);
+    let inactivity_timeout_ms = load_int_or_default("media", "socket_read_timeout_ms", 5000);
+    let inactivity_timeout = if inactivity_timeout_ms > 0 {
+        Some(Duration::from_millis(inactivity_timeout_ms))
+    } else {
+        None
+    };
     let demux_thread = UdpSocketDemultiplexerThread::new(
         buffer_pool,
         map,
         demultiplexing_function,
         rtp_recv_socket,
+        inactivity_timeout,
     );
 
     let remote_rtp_addr = *rtp_transport.remote_addr();

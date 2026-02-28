@@ -1,4 +1,4 @@
-use std::{net::UdpSocket, sync::{Arc, RwLock,}};
+use std::{net::UdpSocket, sync::{Arc, RwLock,}, time::Duration};
 
 use crate::media_capture_and_processing::utils::{self, BorrowedBuffer, ConcurrentBufferPool};
 
@@ -21,9 +21,13 @@ impl UdpSocketDemultiplexerThread{
         map: std::collections::HashMap<MessageType, std::sync::mpsc::Sender<BorrowedBuffer>>,
         demultiplexing_function: fn(&[u8]) -> Option<MessageType>,
         reader: UdpSocket,
+        inactivity_timeout: Option<Duration>,
     ) -> Self{
         let shutdown_signal = Arc::new(RwLock::new(false));
         let shutdown_signal_clone = shutdown_signal.clone();
+
+        // Set socket timeout to the inactivity timeout (if provided)
+        let _ = reader.set_read_timeout(inactivity_timeout);
 
         let handle = std::thread::spawn(move || {
             let logger = crate::logging::logger::Logger::new("DEMUX", "media_call.log");
@@ -31,6 +35,7 @@ impl UdpSocketDemultiplexerThread{
             let mut packets_sent = 0u64;
             let mut send_failures = 0u64;
             let mut last_log = std::time::Instant::now();
+            let mut last_packet_time = std::time::Instant::now();
             
             loop {
                 if utils::check_shutdown(&shutdown_signal_clone) {
@@ -42,6 +47,7 @@ impl UdpSocketDemultiplexerThread{
                 let buffer = borrowed_buffer.get_buffer_mut();
                 match reader.recv(buffer) {
                     Ok(bytes_read) => {
+                        last_packet_time = std::time::Instant::now();
                         packets_received += 1;
                         borrowed_buffer.set_len(bytes_read);
                         let data = borrowed_buffer.get_data();
@@ -60,6 +66,16 @@ impl UdpSocketDemultiplexerThread{
                     }
                     Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock 
                                || e.kind() == std::io::ErrorKind::TimedOut => {
+                        // Check if inactivity timeout exceeded
+                        if let Some(timeout) = inactivity_timeout && last_packet_time.elapsed() > timeout {
+                                logger.info(&format!(
+                                    "Inactivity timeout ({:?}) reached, triggering shutdown.",
+                                    timeout
+                                ));
+                                utils::trigger_shutdown(&shutdown_signal_clone);
+                                break;
+                            
+                        }
                         continue;
                     }
                     Err(e) => {
@@ -85,6 +101,10 @@ impl UdpSocketDemultiplexerThread{
             handle:Some(handle),
             shutdown_signal,
         }
+    }
+    
+    pub fn get_shutdown_signal(&self) -> Arc<RwLock<bool>> {
+        self.shutdown_signal.clone()
     }
 }
 

@@ -14,7 +14,7 @@ use std::path::PathBuf;
 pub fn handle_call_timeout(app: &mut ChatApp) {
     if let Some(init_time) = app.call_recieved_time {
         let logger = SimpleLogger::new("UI_CALL_TIMEOUT", "videocall.log");
-        let timer_callee = load_int("peer", "timer_callee").unwrap_or(28);
+        let timer_callee = load_int("ui", "timer_callee").unwrap_or(28);
         if init_time.elapsed() > Duration::from_secs(timer_callee) {
             logger.info("se acabo el tiempo, rechazando llamada");
             if let (Some(peer), Some(caller_id)) = (&app.peer, app.incoming_caller_id) {

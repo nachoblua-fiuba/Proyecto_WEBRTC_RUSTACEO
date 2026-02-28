@@ -10,12 +10,12 @@ pub enum MessageType {
     SCTP,
 }
 
-pub struct ReaderDemultiplexerThread{
+pub struct UdpSocketDemultiplexerThread{
     handle: Option<std::thread::JoinHandle<()>>,
     shutdown_signal: Arc<RwLock<bool>>,
 }
 
-impl ReaderDemultiplexerThread{
+impl UdpSocketDemultiplexerThread{
     pub fn new(
         mut buffer_pool: ConcurrentBufferPool,
         map: std::collections::HashMap<MessageType, std::sync::mpsc::Sender<BorrowedBuffer>>,
@@ -88,7 +88,7 @@ impl ReaderDemultiplexerThread{
     }
 }
 
-impl Drop for ReaderDemultiplexerThread{
+impl Drop for UdpSocketDemultiplexerThread{
     fn drop(&mut self) {
         {
             let mut shutdown = self.shutdown_signal.write().unwrap();
@@ -129,13 +129,13 @@ pub fn demultiplexing_function(data: &[u8]) -> Option<MessageType>{
 
 }
 
-pub struct UdpSocketSender{
+pub struct UdpSocketMultiplexerThread{
     _handle: std::thread::JoinHandle<()>,
     sender: std::sync::mpsc::Sender<Vec<u8>>,
     shutdown_signal: Arc<RwLock<bool>>,
 }
 
-impl UdpSocketSender{
+impl UdpSocketMultiplexerThread{
     pub fn new(socket: UdpSocket, target_addr: std::net::SocketAddr, shutdown_signal: Option<Arc<RwLock<bool>>>) -> Self{
         let (sender, receiver) = std::sync::mpsc::channel::<Vec<u8>>();
         let shutdown_signal = shutdown_signal.unwrap_or_else(|| Arc::new(RwLock::new(false)));

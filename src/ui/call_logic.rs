@@ -2,7 +2,7 @@ use crate::ice_stun::{Component, IceTransport};
 use crate::logging::logger::SimpleLogger;
 use crate::media_capture_and_processing::framergb8::FrameRgb8;
 use crate::media_capture_and_processing::utils::{BorrowedBuffer, ConcurrentBufferPool};
-use crate::media_capture_and_processing::multiplexing_n_demultiplexing::{MessageType, ReaderDemultiplexerThread, UdpSocketSender, demultiplexing_function};
+use crate::media_capture_and_processing::multiplexing_n_demultiplexing::{MessageType, UdpSocketDemultiplexerThread, UdpSocketMultiplexerThread, demultiplexing_function};
 use crate::media_capture_and_processing::media_pipeline::{BidirectionalMediaPipeline, FrameFeeds, MediaChannels};
 use crate::peer::errors::PeerError;
 use crate::peer::peer_logic::Peer;
@@ -30,8 +30,8 @@ pub struct CallSetup {
     pub stat_rx: Option<Receiver<RtcpStats>>,
     pub sctp_manager: Option<SctpManager>,
     pub sctp_rx: Option<Receiver<UiEvent>>,
-    pub demux_thread: ReaderDemultiplexerThread,
-    pub mux_thread: UdpSocketSender,
+    pub demux_thread: UdpSocketDemultiplexerThread,
+    pub mux_thread: UdpSocketMultiplexerThread,
     pub is_muted: Arc<AtomicBool>,
 }
 
@@ -331,7 +331,7 @@ fn setup_pipelines(
         .map_err(|_| "fallo al clonar socket RTP recv".to_string())?;
     
     let buffer_pool = ConcurrentBufferPool::new(2048, 1000);
-    let demux_thread = ReaderDemultiplexerThread::new(
+    let demux_thread = UdpSocketDemultiplexerThread::new(
         buffer_pool,
         map,
         demultiplexing_function,
@@ -339,7 +339,7 @@ fn setup_pipelines(
     );
 
     let remote_rtp_addr = *rtp_transport.remote_addr();
-    let mux_thread = UdpSocketSender::new(
+    let mux_thread = UdpSocketMultiplexerThread::new(
         rtp_send_socket,
         remote_rtp_addr,
         Some(shutdown.clone())

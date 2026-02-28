@@ -212,7 +212,7 @@ impl BidirectionalMediaPipeline {
                         Ok(p) => p,
                         Err(e) => {
                             srtp_failures += 1;
-                            if srtp_failures % 100 == 0 {
+                            if srtp_failures.is_multiple_of(100){
                                 logger.error(&format!(
                                     "SRTP unprotect failed {} times! Last error: {:?}",
                                     srtp_failures, e
@@ -228,7 +228,7 @@ impl BidirectionalMediaPipeline {
                         // try_send en vez de send para no bloquear
                         if assembled_tx.try_send((frame, ts)).is_err() {
                             decoder_send_failures += 1;
-                            if decoder_send_failures % 10 == 0 {
+                            if decoder_send_failures.is_multiple_of(10) {
                                 logger.warn(&format!(
                                     "Decoder channel full {} times, dropping frame",
                                     decoder_send_failures

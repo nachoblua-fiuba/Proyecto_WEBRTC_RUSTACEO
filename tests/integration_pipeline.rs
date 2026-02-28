@@ -98,6 +98,7 @@ mod tests {
     }
 
     /// Simula un par de sockets UDP con canales mpsc.
+    type ChannelPair<T, U> = (Sender<T>, Receiver<U>);
     struct MockUdpPair;
 
     impl MockUdpPair {
@@ -108,8 +109,8 @@ mod tests {
         fn split(
             self,
         ) -> (
-            (Sender<Vec<u8>>, Receiver<BorrowedBuffer>),
-            (Sender<Vec<u8>>, Receiver<BorrowedBuffer>),
+            ChannelPair<Vec<u8>, BorrowedBuffer>,
+            ChannelPair<Vec<u8>, BorrowedBuffer>,
         ) {
             let (p1_to_p2_tx, p1_to_p2_rx) = mpsc::channel::<Vec<u8>>();
             let (p2_to_p1_tx, p2_to_p1_rx) = mpsc::channel::<Vec<u8>>();

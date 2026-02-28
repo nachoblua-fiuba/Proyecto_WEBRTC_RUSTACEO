@@ -80,7 +80,7 @@ impl ConcurrentBufferPool {
             let count = self
                 .pool_exhausted_count
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if count % 100 == 0 {
+            if count.is_multiple_of(100){
                 let logger = crate::logging::logger::Logger::new("BUFFER-POOL", "media_call.log");
                 logger.error(&format!(
                     "BUFFER POOL EXHAUSTED {} times! total_borrowed={}",

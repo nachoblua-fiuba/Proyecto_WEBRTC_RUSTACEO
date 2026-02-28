@@ -62,7 +62,7 @@ impl UdpSocketDemultiplexerThread {
                                 Ok(_) => packets_sent += 1,
                                 Err(_) => {
                                     send_failures += 1;
-                                    if send_failures % 100 == 0 {
+                                    if send_failures.is_multiple_of(100) {
                                         logger.error(&format!(
                                             "Channel send failed {} times! recv={} sent={}",
                                             send_failures, packets_received, packets_sent

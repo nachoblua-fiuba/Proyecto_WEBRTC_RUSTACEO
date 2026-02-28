@@ -283,7 +283,7 @@ impl Rtcp {
             buffer.extend_from_slice(bytes_razon);
 
             // padding a limite de 32 bits
-            while buffer.len() % 4 != 0 {
+            while !buffer.len().is_multiple_of(4) {
                 buffer.push(0);
             }
         }

@@ -17,6 +17,17 @@ mod tests {
     use opus::{Application, Channels, Encoder};
     use roomrtc::rtp_tools::opus_rtp_packetizer::OpusRtpPacketizer;
 
+    use roomrtc::rtp_tools::srtp::{SrtpContext, SrtpError};
+    use roomrtc::rtp_tools::srtcp::SrtcpContext;
+    use roomrtc::rtp_tools::rtcp::{Rtcp, SenderInfo};
+
+    // ── claves de prueba (simulan salida de DTLS) ─────────────────────────────
+    // En producción estas vienen del handshake DTLS-SRTP.
+    // Son fijas para que los tests sean deterministas.
+    const TEST_MASTER_KEY:  [u8; 16] = [0xAB; 16];
+    const TEST_MASTER_SALT: [u8; 14] = [0xCD; 14];
+    const TEST_SSRC:         u32     = 0x12345678;
+
     /// Genera un frame RGB8 con ruido aleatorio
     fn crear_noisy_frame(width: usize, height: usize, seed: u8) -> FrameRgb8 {
         let mut data = Vec::with_capacity(width * height * 3);
@@ -28,8 +39,21 @@ mod tests {
         FrameRgb8::new(data, width, height).unwrap()
     }
 
-    // ── mocks ─────────────────────────────────────────────────────────────────
+    /// construye un paquete RTP mínimo con header y payload dado.
+    fn crear_rtp_packet(seq: u16, ts: u32, ssrc: u32, payload: &[u8]) -> Vec<u8> {
+        let mut pkt = vec![
+            0x80, 0x60,                                 
+            (seq >> 8) as u8, seq as u8,               
+            (ts >> 24) as u8, (ts >> 16) as u8,
+            (ts >> 8) as u8,  ts as u8,                
+            (ssrc >> 24) as u8, (ssrc >> 16) as u8,
+            (ssrc >> 8) as u8,  ssrc as u8,            
+        ];
+        pkt.extend_from_slice(payload);
+        pkt
+    }
 
+    // mocks
     /// mock de encoder que simula el comportamiento de openh264
     struct MockEncoder {
         pub encode_calls: usize,
@@ -239,9 +263,132 @@ mod tests {
         }
     }
 
+    //_____________________________________________________________________________________________________________________
+
+    //  tests SRTP
+
+    /// Verifica el ciclo completo protect → unprotect de SRTP.
+    #[test]
+    fn test_srtp_protect_unprotect() {
+        let mut sender = SrtpContext::new(TEST_MASTER_KEY, TEST_MASTER_SALT, TEST_SSRC);
+        let mut receiver = SrtpContext::new(TEST_MASTER_KEY, TEST_MASTER_SALT, TEST_SSRC);
+
+        let rtp_original = crear_rtp_packet(1, 3000, TEST_SSRC, b"payload de prueba");
+
+        let srtp = sender.protect(&rtp_original)
+            .expect("protect no debe fallar con un paquete RTP válido");
+        assert_eq!(srtp.len(), rtp_original.len() + 10,
+            "SRTP debe agregar exactamente 10 bytes de auth tag");
+
+        let rtp_recuperado = receiver.unprotect(&srtp)
+            .expect("unprotect no debe fallar con el mismo contexto SRTP");
+        assert_eq!(rtp_recuperado, rtp_original,
+            "el payload debe ser == al original tras el ciclo protect/unprotect");
+    }
+
+
+    /// Verifica que SRTP detecta y rechaza paquetes manipulados.
+    #[test]
+    fn test_srtp_packet_manipulado_rejected() {
+        let mut sender   = SrtpContext::new(TEST_MASTER_KEY, TEST_MASTER_SALT, TEST_SSRC);
+        let mut receiver = SrtpContext::new(TEST_MASTER_KEY, TEST_MASTER_SALT, TEST_SSRC);
+
+        let rtp = crear_rtp_packet(1, 3000, TEST_SSRC, b"datos sensibles");
+        let mut srtp = sender.protect(&rtp).unwrap();
+
+        // modificar un byte del payload 
+        srtp[14] ^= 0xFF;
+
+        let result = receiver.unprotect(&srtp);
+        assert!(
+            matches!(result, Err(SrtpError::AuthenticationFailed)),
+            "un paquete manipulado debe ser rechazado con AuthenticationFailed"
+        );
+    }
+
+    //  tests SRTCP
+
+    /// Verifica el ciclo completo protect → unprotect de SRTCP con un SR.
+    #[test]
+    fn test_srtcp_protect_unprotect() {
+        let mut sender   = SrtcpContext::new(TEST_MASTER_KEY, TEST_MASTER_SALT, TEST_SSRC);
+        let mut receiver = SrtcpContext::new(TEST_MASTER_KEY, TEST_MASTER_SALT, TEST_SSRC);
+
+        let sr = Rtcp::nuevo_sr(
+            TEST_SSRC,
+            SenderInfo {
+                ntp_timestamp: 0xAABBCCDDEEFF0011,
+                rtp_timestamp: 0x12345678,
+                packet_count: 100,
+                octet_count: 50_000,
+            },
+            vec![],
+        );
+
+        let rtcp_bytes = sr.a_bytes();
+        let srtcp = sender.protect(&rtcp_bytes)
+            .expect("protect SRTCP no debe fallar con un SR válido");
+
+        // SRTCP agrega: SRTCP index (4 bytes) + auth tag (10 bytes)
+        assert!(srtcp.len() > rtcp_bytes.len(),
+            "el paquete SRTCP debe ser más largo que el RTCP original");
+
+        let rtcp_recuperado = receiver.unprotect(&srtcp)
+            .expect("unprotect SRTCP no debe fallar con el mismo contexto");
+
+        assert_eq!(rtcp_recuperado, rtcp_bytes,
+            "el SR recuperado debe ser idéntico al original");
+    }
+
+    /// Verifica el ciclo protect → unprotect de SRTCP con un PLI.
+    /// El PLI es el paquete RTCP más frecuente en la llamada: se envía cada vez que el decoder falla y necesita un keyframe del remoto.
+    #[test]
+    fn test_srtcp_protect_unprotect_pli() {
+        let ssrc_media = 0xDEADBEEF;
+        let mut sender   = SrtcpContext::new(TEST_MASTER_KEY, TEST_MASTER_SALT, TEST_SSRC);
+        let mut receiver = SrtcpContext::new(TEST_MASTER_KEY, TEST_MASTER_SALT, TEST_SSRC);
+
+        let pli = Rtcp::nuevo_pli(TEST_SSRC, ssrc_media);
+        let rtcp_bytes = pli.a_bytes();
+
+        let srtcp = sender.protect(&rtcp_bytes)
+            .expect("protect SRTCP no debe fallar con un PLI válido");
+        let rtcp_recuperado = receiver.unprotect(&srtcp)
+            .expect("unprotect SRTCP no debe fallar");
+
+        // verificar que el PLI se puede parsear correctamente tras el ciclo
+        let pli_recuperado = Rtcp::desde_bytes(&rtcp_recuperado)
+            .expect("el PLI recuperado debe ser parseable");
+        assert!(pli_recuperado.es_pli(), "el paquete recuperado debe ser un PLI");
+        assert_eq!(pli_recuperado.ssrc_emisor, TEST_SSRC);
+        assert_eq!(pli_recuperado.ssrc_media, Some(ssrc_media));
+    }
+
+    /// Verifica que SRTCP rechaza paquetes RTCP manipulados.
+    #[test]
+    fn test_srtcp_packet_manipulado_rejected() {
+        let mut sender   = SrtcpContext::new(TEST_MASTER_KEY, TEST_MASTER_SALT, TEST_SSRC);
+        let mut receiver = SrtcpContext::new(TEST_MASTER_KEY, TEST_MASTER_SALT, TEST_SSRC);
+
+        let bye = Rtcp::nuevo_bye(TEST_SSRC, Some("fin de llamada".into()));
+        let mut srtcp = sender.protect(&bye.a_bytes()).unwrap();
+
+        // manipular un byte del payload cifrado
+        srtcp[10] ^= 0xFF;
+
+        let result = receiver.unprotect(&srtcp);
+        assert!(
+            matches!(result, Err(SrtpError::AuthenticationFailed)),
+            "un paquete RTCP manipulado debe ser rechazado"
+        );
+    }
+    
+    //__________________________________________________________________________________________________________________
+
+
 
     /// Simula una llamada en curso replicando los threads de BidirectionalMediaPipeline.
-    /// Levanta 8 threads, 5 de video y 3 de audio conectados por los mismos canales mpsc que usa el código de producción
+    /// Levanta 8 threads, 5 de video, 3 de audio y 2 de rtcp conectados por los mismos canales mpsc que usa el código de producción
     #[test]
     fn test_full_call_pipeline_thread_communication() {
         use opus::{Application, Channels, Encoder as OpusEncoder};
@@ -263,8 +410,11 @@ mod tests {
         let (opus_tx,    opus_rx)    = mpsc::sync_channel::<Vec<u8>>(10);
         let (rtp_aud_tx, rtp_aud_rx) = mpsc::sync_channel::<Vec<u8>>(50);
 
+        let (srtcp_tx, srtcp_rx) = mpsc::sync_channel::<Vec<u8>>(10);
+
         let audio_manager   = Arc::new(AudioManager::new().unwrap());
         let audio_processed = Arc::new(Mutex::new(0usize));
+        let srs_received    = Arc::new(Mutex::new(0usize));
 
         // threadcapture 
         let capture = thread::spawn(move || {
@@ -290,24 +440,30 @@ mod tests {
         // thread sending
         let sending = thread::spawn(move || {
             let mut packetizer = H264RtpPacketizer::new(1400, 96, 0xAABBCCDD);
+            let mut srtp = SrtpContext::new(TEST_MASTER_KEY, TEST_MASTER_SALT, 0xAABBCCDD);
 
             while let Ok((encoded, ts)) = encoded_rx.recv() {
-                for pkt in packetizer.packetize(&encoded.data, ts) {
-                    rtp_vid_tx.send(pkt).unwrap();
+                for rtp_pkt in packetizer.packetize(&encoded.data, ts) {
+                    let srtp_pkt = srtp.protect(&rtp_pkt)
+                        .expect("SRTP protect no debe fallar en el thread de sending");
+                    rtp_vid_tx.send(srtp_pkt).unwrap();
                 }
             }
         });
 
         // receiving thread
         let receiving = thread::spawn(move || {
+            let mut srtp = SrtpContext::new(TEST_MASTER_KEY, TEST_MASTER_SALT, 0xAABBCCDD);
             let mut assembler = RtpFrameAssembler::new(FrameAssemblerConfig {
                 max_wait_time: Duration::from_millis(150),
                 max_frames_buffered: 5,
                 max_seq_gap: 50,
             });
 
-            while let Ok(pkt) = rtp_vid_rx.recv() {
-                if let Some((assembled, ts)) = assembler.add_packet(&pkt) {
+            while let Ok(srtp_pkt) = rtp_vid_rx.recv() {
+                let rtp_pkt = srtp.unprotect(&srtp_pkt)
+                    .expect("SRTP unprotect no debe fallar con paquetes válidos");
+                if let Some((assembled, ts)) = assembler.add_packet(&rtp_pkt) {
                     assembled_tx.send((assembled, ts)).unwrap();
                 }
             }
@@ -343,9 +499,13 @@ mod tests {
         // thread audio sending
         let audio_sending = thread::spawn(move || {
             let mut packetizer = OpusRtpPacketizer::new(111, 0x11223344);
+            let mut srtp = SrtpContext::new(TEST_MASTER_KEY, TEST_MASTER_SALT, 0x11223344);
 
             while let Ok(payload) = opus_rx.recv() {
-                rtp_aud_tx.send(packetizer.packetize(&payload)).unwrap();
+                let rtp_pkt = packetizer.packetize(&payload);
+                let srtp_pkt = srtp.protect(&rtp_pkt)
+                    .expect("SRTP protect no debe fallar en audio sending");
+                rtp_aud_tx.send(srtp_pkt).unwrap();
             }
         });
 
@@ -353,21 +513,64 @@ mod tests {
         let manager_clone = Arc::clone(&audio_manager);
         let counter_clone = Arc::clone(&audio_processed);
         let audio_decoding = thread::spawn(move || {
-            while let Ok(rtp_pkt) = rtp_aud_rx.recv() {
-                assert!(rtp_pkt.len() > 12);
+            let mut srtp = SrtpContext::new(TEST_MASTER_KEY, TEST_MASTER_SALT, 0x11223344);
+
+            while let Ok(srtp_pkt) = rtp_aud_rx.recv() {
+                let rtp_pkt = srtp.unprotect(&srtp_pkt)
+                    .expect("SRTP unprotect no debe fallar en audio decoding");
+                assert!(rtp_pkt.len() > 12, "el paquete RTP debe tener header y payload");
                 manager_clone.push_opus_packet(&rtp_pkt[12..]);
                 *counter_clone.lock().unwrap() += 1;
             }
         });
 
-        capture.join().expect("thread capture no debe hacer panic");
-        encoding.join().expect("thread encoding no debe hacer panic");
-        sending.join().expect("thread sending no debe hacer panic");
-        receiving.join().expect("thread receiving no debe hacer panic");
-        decoding.join().expect("thread decoding no debe hacer panic");
-        audio_capture.join().expect("thread audio_capture no debe hacer panic");
-        audio_sending.join().expect("thread audio_sending no debe hacer panic");
+        //thread: RTCP sender (genera SR cifrados con SRTCP) 
+        let rtcp_sending = thread::spawn(move || {
+            let mut srtcp = SrtcpContext::new(TEST_MASTER_KEY, TEST_MASTER_SALT, 0xAABBCCDD);
+
+            for i in 0..3u32 {
+                let sr = Rtcp::nuevo_sr(
+                    0xAABBCCDD,
+                    SenderInfo {
+                        ntp_timestamp: 0xAABBCCDDEEFF0011_u64.wrapping_add(i as u64),
+                        rtp_timestamp: i * 3000,
+                        packet_count: i * 5,
+                        octet_count: i * 5 * 100,
+                    },
+                    vec![],
+                );
+                let srtcp_pkt = srtcp.protect(&sr.a_bytes())
+                    .expect("SRTCP protect no debe fallar para el SR");
+                srtcp_tx.send(srtcp_pkt).unwrap();
+            }
+        });
+
+        // RTCP receiver (descifra SRTCP + parsea SR) 
+        let srs_clone = Arc::clone(&srs_received);
+        let rtcp_receiving = thread::spawn(move || {
+            let mut srtcp = SrtcpContext::new(TEST_MASTER_KEY, TEST_MASTER_SALT, 0xAABBCCDD);
+
+            while let Ok(srtcp_pkt) = srtcp_rx.recv() {
+                let rtcp_bytes = srtcp.unprotect(&srtcp_pkt)
+                    .expect("SRTCP unprotect no debe fallar con paquetes válidos");
+                let rtcp = Rtcp::desde_bytes(&rtcp_bytes)
+                    .expect("el SR descifrado debe ser parseable");
+                assert!(rtcp.es_sr(), "el paquete RTCP debe ser un SR");
+                assert_eq!(rtcp.ssrc_emisor, 0xAABBCCDD);
+                *srs_clone.lock().unwrap() += 1;
+            }
+        });
+
+        capture.join()       .expect("thread capture no debe hacer panic");
+        encoding.join()      .expect("thread encoding no debe hacer panic");
+        sending.join()       .expect("thread sending no debe hacer panic");
+        receiving.join()     .expect("thread receiving no debe hacer panic");
+        decoding.join()      .expect("thread decoding no debe hacer panic");
+        audio_capture.join() .expect("thread audio_capture no debe hacer panic");
+        audio_sending.join() .expect("thread audio_sending no debe hacer panic");
         audio_decoding.join().expect("thread audio_decoding no debe hacer panic");
+        rtcp_sending.join()  .expect("thread rtcp_sending no debe hacer panic");
+        rtcp_receiving.join().expect("thread rtcp_receiving no debe hacer panic");
 
         // verificando resultados
         let mut video_frames_at_display = 0;
@@ -376,18 +579,16 @@ mod tests {
             assert_eq!(frame.data().len(), WIDTH * HEIGHT * 3);
             video_frames_at_display += 1;
         }
-        assert!(
-            video_frames_at_display > 0,
-            "al menos un frame de video debe llegar al display"
-        );
+        assert!(video_frames_at_display > 0,
+            "al menos un frame de video debe llegar al display tras pasar por SRTP");
 
-        assert_eq!(
-            *audio_processed.lock().unwrap(),
-            AUDIO_PACKETS,
-            "todos los paquetes de audio deben procesarse"
-        );
+        assert_eq!(*audio_processed.lock().unwrap(), AUDIO_PACKETS,
+            "todos los paquetes de audio deben procesarse a través de SRTP");
+
+        assert_eq!(*srs_received.lock().unwrap(), 3,
+            "los 3 Sender Reports deben llegar íntegros a través de SRTCP");
     }
-
+    
     /// Verifica que el mecanismo de shutdown detiene todos los threads correctamente.
     #[test]
     fn test_shutdown_stops_all_threads() {
@@ -396,16 +597,12 @@ mod tests {
         let (frame_tx,   frame_rx)   = mpsc::sync_channel::<FrameRgb8>(2);
         let (encoded_tx, encoded_rx) = mpsc::sync_channel::<(EncodedFrame, u32)>(2);
 
-        // encoding thread corre hasta que shutdown se activa
         let shutdown_enc = Arc::clone(&shutdown);
         let encoding = thread::spawn(move || {
             let mut encoder = MockEncoder::new();
             let mut ts: u32 = 0;
-
             loop {
-                if *shutdown_enc.read().unwrap() {
-                    break;
-                }
+                if *shutdown_enc.read().unwrap() { break; }
                 match frame_rx.try_recv() {
                     Ok(frame) => {
                         let encoded = encoder.encode(&frame)
@@ -418,19 +615,13 @@ mod tests {
             }
         });
 
-        // sending thread
         let shutdown_send = Arc::clone(&shutdown);
         let sending = thread::spawn(move || {
             let mut packetizer = H264RtpPacketizer::new(1400, 96, 0xAABBCCDD);
-
             loop {
-                if *shutdown_send.read().unwrap() {
-                    break;
-                }
+                if *shutdown_send.read().unwrap() { break; }
                 match encoded_rx.try_recv() {
-                    Ok((encoded, ts)) => {
-                        let _ = packetizer.packetize(&encoded.data, ts);
-                    }
+                    Ok((encoded, ts)) => { let _ = packetizer.packetize(&encoded.data, ts); }
                     Err(_) => thread::sleep(Duration::from_millis(5)),
                 }
             }
@@ -440,14 +631,10 @@ mod tests {
             frame_tx.send(crear_noisy_frame(320, 240, i * 30)).unwrap();
         }
 
-        // dar tiempo a que los threads procesen los frames antes de parar
         thread::sleep(Duration::from_millis(50));
-
-        // activar el shutdown 
         *shutdown.write().unwrap() = true;
 
-        // si algún thread ignora el shutdown este join nunca retorna
         encoding.join().expect("thread encoding no debe hacer panic tras el shutdown");
-        sending.join().expect("thread sending no debe hacer panic tras el shutdown");
+        sending.join() .expect("thread sending no debe hacer panic tras el shutdown");
     }
 }

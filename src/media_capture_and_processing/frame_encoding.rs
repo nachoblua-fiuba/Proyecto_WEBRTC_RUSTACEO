@@ -1,5 +1,5 @@
-use crate::logger::logger::Logger;
-use crate::media_capture_n_encoding::framergb8::FrameRgb8;
+use crate::logging::logger::Logger;
+use crate::media_capture_and_processing::framergb8::FrameRgb8;
 
 pub struct EncodedFrame {
     pub data: Vec<u8>,
@@ -30,6 +30,7 @@ pub trait EncodeFrame {
     type Error;
 
     fn encode(&mut self, frame: &FrameRgb8) -> Result<EncodedFrame, Self::Error>;
+    fn force_intra_frame(&mut self);
 }
 
 #[derive(Debug)]
@@ -49,12 +50,6 @@ impl H264Encoder {
     pub fn new() -> Result<Self, EncodingError<openh264::Error>> {
         let encoder = encoder::Encoder::new().map_err(EncodingError::CantCreateEncoder)?;
         Ok(Self { encoder })
-    }
-
-    pub fn force_intra_frame(&mut self) {
-        self.encoder.force_intra_frame();
-        let logger = Logger::new("H264Encoder", "media_call.log");
-        logger.info("el encoder fue forzado a producir un nuevo keyframe");
     }
 }
 
@@ -79,5 +74,11 @@ impl EncodeFrame for H264Encoder {
             data: encoded_data,
             dimensions: (width, height),
         })
+    }
+
+    fn force_intra_frame(&mut self) {
+        self.encoder.force_intra_frame();
+        let logger = Logger::new("H264Encoder", "media_call.log");
+        logger.info("el encoder fue forzado a producir un nuevo keyframe");
     }
 }

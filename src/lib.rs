@@ -10,10 +10,11 @@ pub mod protocol {
 pub mod config;
 pub mod dtls;
 pub mod ice_stun;
-pub mod logger;
-pub mod media_capture_n_encoding;
+pub mod logging;
+pub mod media_capture_and_processing;
 pub mod peer;
-pub mod rtp;
+pub mod rtp_tools;
+pub mod sctp;
 pub mod sdp;
 pub mod signaling_server;
 pub mod ui;

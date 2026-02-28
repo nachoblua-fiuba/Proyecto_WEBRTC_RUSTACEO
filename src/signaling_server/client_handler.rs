@@ -1,4 +1,4 @@
-use crate::logger::SimpleLogger;
+use crate::logging::SimpleLogger;
 use crate::protocol::message::Message;
 use crate::protocol::responses::build_ack;
 use crate::signaling_server::server_state::ServerState;

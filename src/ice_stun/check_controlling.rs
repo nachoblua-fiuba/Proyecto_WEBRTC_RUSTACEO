@@ -6,12 +6,18 @@ use crate::ice_stun::ice_transport::IceTransport;
 use crate::ice_stun::pair::CandidatePair;
 use crate::ice_stun::stun_request::StunRequest;
 use crate::ice_stun::stun_response::StunResponse;
-use crate::logger::logger::SimpleLogger;
+use crate::logging::logger::SimpleLogger;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::net::UdpSocket;
 use std::sync::Arc;
 use std::time::Duration;
+
+pub struct Credentials<'a> {
+    pub local_ufrag: &'a str,
+    pub remote_ufrag: &'a str,
+    pub password: &'a str,
+}
 
 pub fn build_stun_binding_request(
     local_ufrag: &str,
@@ -107,16 +113,14 @@ pub fn stun_binding_request(
     use_candidate: bool,
     controlling: bool,
     timeout: Duration,
-    local_ufrag: &str,
-    remote_ufrag: &str,
-    _password: &str,
+    credentials: Credentials,
     local_priority: u32,
 ) -> Result<SocketAddr, IceError> {
     let logger = SimpleLogger::new("STUN_Binding", "ice.log");
 
     let req_bytes = build_stun_binding_request(
-        local_ufrag,
-        remote_ufrag,
+        credentials.local_ufrag,
+        credentials.remote_ufrag,
         local_priority,
         use_candidate,
         controlling,
@@ -308,16 +312,13 @@ fn try_pair_nomination(
         return Ok(None);
     }
 
-    let transport = perform_nomination(
-        &sock_ref,
-        pair,
-        remote,
-        component_id,
+    let creds = Credentials {
         local_ufrag,
         remote_ufrag,
         password,
-        local_priority,
-    )?;
+    };
+    let transport =
+        perform_nomination(&sock_ref, pair, remote, component_id, creds, local_priority)?;
 
     Ok(Some(transport))
 }
@@ -350,17 +351,12 @@ fn perform_connectivity_checks(
                 context: Some(format!("set_read_timeout failed: {}", e)),
             })?;
 
-        match stun_binding_request(
-            sock_ref,
-            remote,
-            false,
-            true,
-            rto,
+        let creds = Credentials {
             local_ufrag,
             remote_ufrag,
             password,
-            local_priority,
-        ) {
+        };
+        match stun_binding_request(sock_ref, remote, false, true, rto, creds, local_priority) {
             Ok(_) => {
                 logger.debug(&format!(
                     "Verificación de conectividad exitosa en intento {} con {}",
@@ -395,9 +391,7 @@ fn perform_nomination(
     pair: &mut CandidatePair,
     remote: SocketAddr,
     component_id: u8,
-    local_ufrag: &str,
-    remote_ufrag: &str,
-    password: &str,
+    creds: Credentials,
     local_priority: u32,
 ) -> Result<IceTransport, IceError> {
     let logger = SimpleLogger::new("ICE_Nomination", "ice.log");
@@ -414,25 +408,16 @@ fn perform_nomination(
         component, remote
     ));
 
-    stun_binding_request(
-        sock_ref,
-        remote,
-        true, // use-candidate
-        true, // controlling
-        rto,
-        local_ufrag,
-        remote_ufrag,
-        password,
-        local_priority,
-    )
-    .map_err(|e| {
-        logger.error(&format!("Nominación fallida para par {}: {}", pair.id(), e));
-        pair.mark_failed();
-        IceError::NominationFailed {
-            candidate_pair: format!("pair {}", pair.id()),
-            reason: Some("STUN nomination failed".into()),
-        }
-    })?;
+    stun_binding_request(sock_ref, remote, true, true, rto, creds, local_priority).map_err(
+        |e| {
+            logger.error(&format!("Nominación fallida para par {}: {}", pair.id(), e));
+            pair.mark_failed();
+            IceError::NominationFailed {
+                candidate_pair: format!("pair {}", pair.id()),
+                reason: Some("STUN nomination failed".into()),
+            }
+        },
+    )?;
 
     pair.nominate();
     logger.debug(&format!("Par {} nominado exitosamente", pair.id()));

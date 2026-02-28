@@ -273,10 +273,10 @@ pub fn shutdown_logger() {
 /// fuerza flush de todos los archivos de log
 pub fn flush_logger() {
     let handle = get_global_handle();
-    if let Ok(guard) = handle.lock() {
-        if let Some(h) = guard.as_ref() {
-            let _ = h.sender.send(BackendCommand::Flush);
-        }
+    if let Ok(guard) = handle.lock()
+        && let Some(h) = guard.as_ref()
+    {
+        let _ = h.sender.send(BackendCommand::Flush);
     }
 }
 

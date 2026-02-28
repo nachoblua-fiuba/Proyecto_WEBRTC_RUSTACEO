@@ -1,10 +1,14 @@
-use crate::config::utils::load_string;
-use crate::peer::peer::Peer;
-use crate::rtp::rtcp_stats::RtcpStats;
+use crate::config::utils::{load_int, load_string};
+use crate::peer::peer_logic::Peer;
+use crate::rtp_tools::rtcp_stats::RtcpStats;
+use crate::sctp::file_transfer_message::UiEvent;
 use crate::ui::call_logic::{CallSetup, UserInfo};
+use crate::ui::file_interface::FileTransferManager;
+use crate::ui::file_transfer_logic::SctpManager;
 use crate::ui::ui_logic;
 use crate::ui::update_logic;
 use eframe::egui;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
@@ -18,11 +22,10 @@ pub enum AppState {
     Waiting,
 }
 
+/// Estructura principal de la aplicación.
 pub struct ChatApp {
-    // Estado actual
     pub state: AppState,
 
-    // Login/Register
     pub server_ip: String,
     pub server_port: u16,
     pub username: String,
@@ -37,36 +40,50 @@ pub struct ChatApp {
     pub users: Vec<UserInfo>,
     pub last_user_refresh: Instant,
 
-    // Llamada entrante
     pub incoming_caller_id: Option<u64>,
     pub incoming_caller_name: Option<String>,
 
     pub incoming_call_receiver: Option<mpsc::Receiver<(u64, String)>>,
     pub call_setup_receiver: Option<mpsc::Receiver<Result<Option<CallSetup>, String>>>,
 
-    // Llamada activa
     pub call_setup: Option<CallSetup>,
     pub remote_texture: Option<egui::TextureHandle>,
     pub local_texture: Option<egui::TextureHandle>,
 
     pub latest_stats: Option<RtcpStats>,
     pub call_recieved_time: Option<Instant>,
+
+    pub is_muted: bool,
+
+    pub file_transfer_manager: FileTransferManager,
+    pub sctp_manager: Option<SctpManager>,
+    pub sctp_rx: Option<mpsc::Receiver<UiEvent>>,
+}
+
+/// Carga la configuración del servidor
+fn load_server() -> String {
+    match load_string("ui", "server_ip") {
+        Ok(ip) => ip,
+        Err(_) => "192.168.1.50".to_string(),
+    }
+}
+
+/// Carga la configuración del puerto del servidor
+fn load_port() -> u16 {
+    match load_int("ui", "server_port") {
+        Ok(port) => port as u16,
+        Err(_) => 9000,
+    }
 }
 
 impl Default for ChatApp {
     fn default() -> Self {
-        fn load_server() -> String {
-            match load_string("ui", "server_ip") {
-                Ok(ip) => ip,
-                Err(_) => "192.168.1.50".to_string(),
-            }
-        }
         Self {
             state: AppState::Login,
             server_ip: load_server(),
-            server_port: 9000,
-            username: "Mateo".to_string(), //String::new(),
-            password: "1234".to_string(),  //String::new(),
+            server_port: load_port(),
+            username: String::new(),
+            password: String::new(),
             error_message: None,
             success_message: None,
             show_register: false,
@@ -83,6 +100,10 @@ impl Default for ChatApp {
             local_texture: None,
             latest_stats: None,
             call_recieved_time: None,
+            is_muted: false,
+            file_transfer_manager: FileTransferManager::default(),
+            sctp_manager: None,
+            sctp_rx: None,
         }
     }
 }
@@ -94,6 +115,10 @@ impl eframe::App for ChatApp {
         update_logic::receive_call(self);
         update_logic::handle_frame_update(self, ctx);
         update_logic::refresh_users(self);
+        update_logic::handle_file_transfer_events(self);
+        if let Some(action) = self.file_transfer_manager.show_ui(ctx) {
+            update_logic::handle_file_transfer_action(self, action);
+        }
 
         ctx.request_repaint();
 
@@ -128,7 +153,7 @@ impl ChatApp {
             self.buttons(ui);
         });
     }
-
+    /// input de credenciales para login y registro
     fn credentials_input(&mut self, ui: &mut egui::Ui) {
         ui.label("Usuario:");
         ui.text_edit_singleline(&mut self.username);
@@ -136,7 +161,7 @@ impl ChatApp {
         ui.label("Contraseña:");
         ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
     }
-
+    /// retorna mensajes de error o éxito después de intentar login o registro
     fn return_messages(&mut self, ui: &mut egui::Ui) {
         if let Some(error) = &self.error_message {
             ui.colored_label(egui::Color32::RED, error);
@@ -149,6 +174,7 @@ impl ChatApp {
         }
     }
 
+    /// botones para login, registro y navegación entre ambos
     fn buttons(&mut self, ui: &mut egui::Ui) {
         if self.show_register {
             if ui.button("Registrar").clicked() {
@@ -173,6 +199,7 @@ impl ChatApp {
         }
     }
 
+    /// muestra la pantalla principal con la lista de usuarios y opciones para iniciar llamadas o cerrar sesión
     fn show_user_list_screen(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             ui.add_space(20.0);
@@ -197,6 +224,7 @@ impl ChatApp {
         });
     }
 
+    /// Lista de usuarios con opción de iniciar llamada.
     fn user_list_scroll_area(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             for user in &self.users.clone() {
@@ -205,7 +233,7 @@ impl ChatApp {
                         ui.set_min_width(600.0);
 
                         ui.vertical(|ui| {
-                            ui.label(format!("{}", user.name));
+                            ui.label(user.name.to_string());
                             ui.label(format!("Estado: {}", user.status));
                         });
 
@@ -225,6 +253,7 @@ impl ChatApp {
         });
     }
 
+    /// Pantalla de espera
     fn show_waiting_screen(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             ui.add_space(220.0);
@@ -233,6 +262,7 @@ impl ChatApp {
         });
     }
 
+    /// pantalla de llamada entrante
     fn show_incoming_call_screen(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             ui.add_space(100.0);
@@ -258,6 +288,7 @@ impl ChatApp {
         });
     }
 
+    /// Muestra panel de estadisticas
     fn show_stats_panel(&self, ui: &mut egui::Ui) {
         if let Some(ref stats) = self.latest_stats {
             egui::Frame::group(ui.style())
@@ -275,6 +306,7 @@ impl ChatApp {
         }
     }
 
+    /// envia estadisticas
     fn sent_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats) {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Sent").strong());
@@ -282,6 +314,7 @@ impl ChatApp {
         });
     }
 
+    /// Recibe estadisticas
     fn received_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats) {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Recieved").strong());
@@ -289,6 +322,7 @@ impl ChatApp {
         });
     }
 
+    /// estadisticas de calidad de la llamada (lost, jitter, rtt)
     fn quality_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats) {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Quality").strong());
@@ -300,6 +334,7 @@ impl ChatApp {
         });
     }
 
+    /// muestra la pantalla de llamada con video remoto, local y opciones para colgar, mutear, enviar archivos o ver transferencias
     fn show_call_screen(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.vertical_centered(|ui| {
@@ -313,13 +348,37 @@ impl ChatApp {
 
                 ui.add_space(10.0);
 
-                if ui.button("Colgar").clicked() {
-                    ui_logic::end_call(self);
-                }
+                ui.horizontal(|ui| {
+                    if ui.button("Colgar").clicked() {
+                        ui_logic::end_call(self);
+                    }
+                    if let Some(ref call_setup) = self.call_setup {
+                        let is_muted = call_setup.is_muted.load(Ordering::Relaxed);
+                        let mute_text = if is_muted { "Unmute" } else { "Mute" };
+
+                        if ui.button(mute_text).clicked() {
+                            // Invertir el estado
+                            call_setup.is_muted.store(!is_muted, Ordering::Relaxed);
+                            // Actualizar también el campo local
+                            self.is_muted = !is_muted;
+                        }
+                    }
+                    if ui.button("Enviar archivo").clicked()
+                        && let Some(path) = rfd::FileDialog::new()
+                            .set_title("Seleccionar archivo")
+                            .pick_file()
+                    {
+                        ui_logic::send_file(self, path);
+                    }
+                    if ui.button("Ver transferencias").clicked() {
+                        self.file_transfer_manager.show_window = true;
+                    }
+                });
             });
         });
     }
 
+    /// Muestra el video remoto si está disponible, o un mensaje de espera si no lo está.
     fn remote_video(&mut self, ui: &mut egui::Ui) {
         ui.group(|ui| {
             ui.set_max_size(egui::vec2(750.0, 400.0));
@@ -335,6 +394,7 @@ impl ChatApp {
         });
     }
 
+    /// Muestra el video local si está disponible, o un mensaje de espera si no lo está.
     fn local_video(&mut self, ui: &mut egui::Ui) {
         ui.group(|ui| {
             ui.set_max_size(egui::vec2(300.0, 200.0));

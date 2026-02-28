@@ -16,7 +16,6 @@ pub struct Candidate {
     priority: u32,
     socket: Option<Arc<UdpSocket>>,
     id: u64,
-    base_id: Option<u64>,
     related_addr: Option<IpAddr>,
     related_port: Option<u16>,
 }
@@ -28,12 +27,11 @@ impl Candidate {
         candidate_type: CandidateType,
         addr: SocketAddr,
         socket: Option<Arc<UdpSocket>>,
-        id: u64,
-        base_id: Option<u64>,
         related_addr: Option<IpAddr>,
         related_port: Option<u16>,
     ) -> Self {
         let priority = Self::calc_priority_static(&component, &candidate_type);
+        let id = rand::random::<u64>();
 
         Candidate {
             foundation,
@@ -43,7 +41,6 @@ impl Candidate {
             priority,
             socket,
             id,
-            base_id,
             related_addr,
             related_port,
         }
@@ -55,10 +52,10 @@ impl Candidate {
         candidate_type: CandidateType,
         addr: SocketAddr,
         remote_priority: u32,
-        id: u64,
         related_addr: Option<IpAddr>,
         related_port: Option<u16>,
     ) -> Self {
+        let id = rand::random::<u64>();
         Candidate {
             foundation,
             component,
@@ -67,7 +64,6 @@ impl Candidate {
             priority: remote_priority,
             socket: None,
             id,
-            base_id: None,
             related_addr,
             related_port,
         }
@@ -103,10 +99,6 @@ impl Candidate {
 
     pub fn id(&self) -> u64 {
         self.id
-    }
-
-    pub fn base_id(&self) -> Option<u64> {
-        self.base_id
     }
 
     pub fn take_socket(&mut self) -> Option<Arc<UdpSocket>> {

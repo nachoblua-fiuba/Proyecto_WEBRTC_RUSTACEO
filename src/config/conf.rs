@@ -1,4 +1,4 @@
-use crate::logger::logger::SimpleLogger;
+use crate::logging::logger::SimpleLogger;
 use crate::user_storage::errors::FileError;
 use std::collections::HashMap;
 

@@ -3,7 +3,7 @@ use openssl::pkey::PKey;
 use openssl::sign::Signer;
 use openssl::symm::{Cipher, encrypt};
 
-use crate::logger::logger::Logger;
+use crate::logging::logger::Logger;
 
 /// Errores SRTP
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +43,7 @@ pub struct SrtpContext {
     // estado
     roc: u32,
     last_seq: u16,
+    highest_seq: u16, // track highest seq seen for ROC estimation
     replay_window: u64,
 }
 
@@ -57,6 +58,7 @@ impl SrtpContext {
             session_salt: [0; 14],
             roc: 0,
             last_seq: 0,
+            highest_seq: 0,
             replay_window: 0,
         };
 
@@ -180,9 +182,22 @@ impl SrtpContext {
             SrtpError::DecryptionFailed
         })?;
 
-        // actualizar estado
-        self.roc = roc;
-        self.last_seq = seq;
+        // actualizar estado - SIEMPRE actualizar para mantener ROC sincronizado
+        // la auth tag verificada prueba que este ROC es correcto
+        let current_index = ((self.roc as u64) << 16) | (self.highest_seq as u64);
+        if packet_index > current_index {
+            // paquete mas nuevo visto - actualizar ROC y highest_seq
+            self.roc = roc;
+            self.highest_seq = seq;
+        } else if roc == self.roc {
+            // mismo ROC - actualizar highest_seq si este seq es mayor (con wraparound)
+            let seq_diff = seq.wrapping_sub(self.highest_seq);
+            if seq_diff < 32768 && seq_diff > 0 {
+                // seq es mayor que highest_seq (considerando wraparound)
+                self.highest_seq = seq;
+            }
+        }
+        self.last_seq = seq; // siempre actualizar last_seq al ultimo procesado
         self.update_replay_window(packet_index);
 
         // reconstruir paquete RTP
@@ -265,7 +280,7 @@ impl SrtpContext {
 
     fn estimate_index(&self, seq: u16) -> u64 {
         let v = self.roc;
-        let s = self.last_seq;
+        let s = self.highest_seq; // use highest_seq for estimation, not last_seq
 
         if s < 32768 {
             if (seq as i32 - s as i32) > 32768 {
@@ -273,12 +288,10 @@ impl SrtpContext {
             } else {
                 ((v as u64) << 16) | (seq as u64)
             }
+        } else if (s as i32 - seq as i32) > 32768 {
+            (((v + 1) as u64) << 16) | (seq as u64)
         } else {
-            if (s as i32 - seq as i32) > 32768 {
-                (((v + 1) as u64) << 16) | (seq as u64)
-            } else {
-                ((v as u64) << 16) | (seq as u64)
-            }
+            ((v as u64) << 16) | (seq as u64)
         }
     }
 
@@ -345,10 +358,12 @@ impl SrtpContext {
     fn update_replay_window(&mut self, packet_index: u64) {
         const WINDOW_SIZE: u64 = 64;
 
+        // calcular current_max despues de que ROC y last_seq han sido actualizados
         let current_max = ((self.roc as u64) << 16) | (self.last_seq as u64);
 
-        if packet_index > current_max {
-            let shift = packet_index - current_max;
+        if packet_index >= current_max {
+            // paquete nuevo o igual - actualizar ventana
+            let shift = packet_index.saturating_sub(current_max);
             if shift < WINDOW_SIZE {
                 self.replay_window <<= shift;
                 self.replay_window |= 1;
@@ -356,6 +371,7 @@ impl SrtpContext {
                 self.replay_window = 1;
             }
         } else {
+            // paquete viejo dentro de la ventana - marcar como visto
             let delta = current_max - packet_index;
             let bit = 1u64 << delta;
             self.replay_window |= bit;

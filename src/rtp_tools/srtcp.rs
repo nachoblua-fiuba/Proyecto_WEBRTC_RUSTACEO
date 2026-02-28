@@ -4,7 +4,7 @@ use openssl::sign::Signer;
 use openssl::symm::{Cipher, encrypt};
 
 use super::srtp::SrtpError;
-use crate::logger::logger::Logger;
+use crate::logging::logger::Logger;
 
 /// contexto SRTCP para cifrar/descifrar paquetes RTCP
 pub struct SrtcpContext {

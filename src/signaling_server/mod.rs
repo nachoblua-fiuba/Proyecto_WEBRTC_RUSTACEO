@@ -6,7 +6,7 @@ pub mod process_events;
 pub mod rollback;
 pub mod server_entities;
 pub mod server_state;
-pub mod signaling_server;
+pub mod signaling_server_bin;
 pub mod tls_config;
 pub mod tls_stream;
 pub mod utils_event;

@@ -1,5 +1,5 @@
 use crate::config::init::config;
-use crate::logger::logger::SimpleLogger;
+use crate::logging::logger::SimpleLogger;
 use crate::user_storage::FileError;
 
 pub fn load_int(section: &str, key: &str) -> Result<u64, FileError> {
@@ -132,4 +132,15 @@ pub fn load_u8_or_default(section: &str, key: &str, default: u8) -> u8 {
     };
 
     val_str.parse::<u8>().unwrap_or(default)
+}
+
+pub fn load_bool_or_default(section: &str, key: &str, default: bool) -> bool {
+    match load_string(section, key) {
+        Ok(value) => match value.trim().to_lowercase().as_str() {
+            "true" | "1" | "yes" | "on" => true,
+            "false" | "0" | "no" | "off" => false,
+            _ => default,
+        },
+        Err(_) => default,
+    }
 }

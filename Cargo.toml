@@ -8,7 +8,7 @@ name = "roomrtc"
 path = "src/lib.rs"
 
 [dependencies]
-opencv = "0.96.0"
+opencv = { version = "0.96.0", features = ["clang-runtime"] }
 openh264 = {version = "0.9.0", features = ["source"]}
 rand = "0.9"
 eframe = "0.29"
@@ -20,3 +20,10 @@ rustls-pemfile = "1.0"
 webpki = "0.22"
 lazy_static = "1.4"
 udp-dtls = "0.1.0"
+
+rfd = "0.14"
+sctp-proto = "0.6.0"
+
+cpal = "0.15"
+opus = "0.3"
+rb = "0.4"

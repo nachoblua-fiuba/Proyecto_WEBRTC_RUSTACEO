@@ -105,10 +105,10 @@ pub fn process_timeout(
             ));
         }
     };
-    if let Some(user) = state_w.get_user(target_id) {
-        if user.is_diconnected() {
-            state_w.mark_user_available(my_id);
-        }
+    if let Some(user) = state_w.get_user(target_id)
+        && user.is_diconnected()
+    {
+        state_w.mark_user_available(my_id);
     }
     let notify = if let Some(user) = state_w.get_user(target_id) {
         if user.is_busy() {
@@ -123,7 +123,7 @@ pub fn process_timeout(
     };
     drop(state_w);
     if notify {
-        let _ = notify_target_user(state, target_id, msg_type, || {
+        notify_target_user(state, target_id, msg_type, || {
             build_incoming_reply("", &target_username)
         })?;
     }

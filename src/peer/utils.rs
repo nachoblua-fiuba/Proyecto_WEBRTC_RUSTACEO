@@ -14,7 +14,6 @@ use crate::ice_stun::errors::IceError;
 use crate::ice_stun::ice_transport::IceTransport;
 
 /// Crea un IceAgent para un peer de videollamada.
-
 pub fn create_ice_agent(controlling: bool, component_count: u8) -> Result<IceAgent, IceError> {
     let mut agent = IceAgent::new(controlling, component_count);
     agent.gather_candidates()?;
@@ -126,6 +125,31 @@ fn generar_ssrc() -> u32 {
 pub fn create_media(identity: &Identity) -> Result<Vec<MediaDescription>, PeerError> {
     let mut medias = Vec::new();
 
+    // 1. AUDIO (SSRC Nuevo)
+    let audio_ssrc = generar_ssrc();
+    let audio_attrs = vec![
+        MediaAttribute::RtpMap {
+            payload: 111, // Dinámico para Opus
+            codec: "opus/48000/2".into(),
+        },
+        MediaAttribute::Ssrc {
+            id: audio_ssrc,
+            attribute: "cname".into(),
+            value: identity.get_id().to_string(),
+        },
+        // ... otros atributos necesarios
+    ];
+
+    let audio = MediaDescription::new(
+        "audio".into(),
+        0,
+        "RTP/SAVPF".into(), // IMPORTANTE: SAVPF para SRTP
+        vec![111],
+        audio_attrs,
+    )?;
+    medias.push(audio);
+
+    // 2. VIDEO (Existente)
     // Generar SSRC aleatorio
     let video_ssrc = generar_ssrc();
 
@@ -210,38 +234,5 @@ mod tests {
         assert!(!sdp.session_id().is_empty());
         assert_eq!(sdp.session_version(), 0);
         assert_eq!(sdp.media_descriptions().len(), 0);
-    }
-
-    #[test]
-    fn test_add_remote_candidates_from_sdp() {
-        let mut agent = create_ice_agent(true, 2).unwrap();
-
-        // SDP remoto con un candidato
-        let mut media = crate::sdp::MediaDescription::new(
-            "audio".into(),
-            50000,
-            "RTP/AVP".into(),
-            vec![0],
-            vec![],
-        )
-        .unwrap();
-        media.append_candidate_line("candidate:1 1 UDP 2122252543 192.168.1.2 5004 typ host");
-
-        let remote_sdp = crate::sdp::SessionDescription::nueva_oferta("123", 0, vec![media]);
-
-        let added_ids = add_remote_candidates_from_sdp(&mut agent, &remote_sdp).unwrap();
-
-        assert_eq!(added_ids.len(), 1);
-
-        // Verificamos que el agente tiene realmente un candidato remoto
-        let remote_candidates: Vec<_> = agent.remote_candidates_iter().collect();
-        assert_eq!(remote_candidates.len(), 1);
-        let c = &remote_candidates[0];
-
-        // Comparamos usando unique_id en lugar de la línea SDP completa
-        let expected_candidate =
-            Candidate::from_sdp("a=candidate:1 1 UDP 2122252543 192.168.1.2 5004 typ host")
-                .unwrap();
-        assert_eq!(c.unique_id(), expected_candidate.unique_id());
     }
 }

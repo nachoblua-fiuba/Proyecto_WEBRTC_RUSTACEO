@@ -1,4 +1,4 @@
-use crate::logger::logger::SimpleLogger;
+use crate::logging::logger::SimpleLogger;
 use crate::peer::errors::PeerError;
 use crate::peer::tls_config;
 use crate::protocol::message::Message;

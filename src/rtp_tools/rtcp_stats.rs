@@ -1,6 +1,6 @@
 use super::rtcp::{ReportBlock, Rtcp, SenderInfo, get_ntp_timestamp};
 use crate::config::utils::load_u32_or_default;
-use crate::logger::logger::Logger;
+use crate::logging::logger::Logger;
 use std::sync::mpsc::Sender;
 use std::time::Instant;
 
@@ -376,6 +376,16 @@ impl RtcpStatsTracker {
     /// generar un paquete SR con bloque RR para el peer remoto
     pub fn generate_sr(&mut self, current_rtp_timestamp: u32) -> Rtcp {
         let sender_info = self.sender_stats.create_sender_info(current_rtp_timestamp);
+        let report_block = self.receiver_stats.to_report_block();
+
+        Rtcp::nuevo_sr(self.local_ssrc, sender_info, vec![report_block])
+    }
+
+    /// generar un paquete SR usando el ultimo timestamp RTP conocido
+    pub fn generate_sr_auto(&mut self) -> Rtcp {
+        let sender_info = self
+            .sender_stats
+            .create_sender_info(self.sender_stats.last_rtp_timestamp);
         let report_block = self.receiver_stats.to_report_block();
 
         Rtcp::nuevo_sr(self.local_ssrc, sender_info, vec![report_block])

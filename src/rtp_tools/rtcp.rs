@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::logger::logger::Logger;
+use crate::logging::logger::Logger;
 
 /// errores paquetes RTCP
 #[derive(Debug, Clone, PartialEq)]
@@ -606,7 +606,7 @@ mod tests {
         let rtcp = Rtcp::nuevo_pli(0x11111111, 0x22222222);
 
         assert_eq!(rtcp.version, 2);
-        assert_eq!(rtcp.padding, false);
+        assert!(!rtcp.padding);
         assert_eq!(rtcp.count, 1);
         assert_eq!(rtcp.tipo_paquete, 206);
         assert_eq!(rtcp.length, 2);

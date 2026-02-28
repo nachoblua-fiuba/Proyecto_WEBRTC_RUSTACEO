@@ -1,7 +1,7 @@
 use crate::config::init::init_config;
 use crate::config::utils::load_int;
-use crate::logger::logger::SimpleLogger;
-use crate::logger::{init_logger_default, shutdown_logger};
+use crate::logging::logger::SimpleLogger;
+use crate::logging::{init_logger_default, shutdown_logger};
 use crate::signaling_server::connecting::{accept_loop, start_connection_monitor};
 use crate::signaling_server::errors::ServerError;
 use crate::signaling_server::server_state::ServerState;

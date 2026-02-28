@@ -11,7 +11,7 @@ use crate::signaling_server::event_c::Event;
 use crate::signaling_server::server_state::ServerState;
 
 use crate::config::utils::load_int;
-use crate::logger::logger::SimpleLogger;
+use crate::logging::logger::SimpleLogger;
 use crate::protocol::message::Message;
 use crate::protocol::responses::build_ack;
 use crate::signaling_server::tls_stream::TlsStream;

@@ -3,14 +3,14 @@ use crate::peer::peer_logic::Peer;
 use crate::rtp_tools::rtcp_stats::RtcpStats;
 use crate::sctp::file_transfer_message::UiEvent;
 use crate::ui::call_logic::{CallSetup, UserInfo};
+use crate::ui::file_interface::FileTransferManager;
+use crate::ui::file_transfer_logic::SctpManager;
 use crate::ui::ui_logic;
 use crate::ui::update_logic;
 use eframe::egui;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
-use crate::ui::file_interface::{FileTransferManager};
-use crate::ui::file_transfer_logic::SctpManager;
-use std::sync::atomic::Ordering;
 
 #[derive(Default, PartialEq)]
 pub enum AppState {
@@ -355,7 +355,7 @@ impl ChatApp {
                     if let Some(ref call_setup) = self.call_setup {
                         let is_muted = call_setup.is_muted.load(Ordering::Relaxed);
                         let mute_text = if is_muted { "Unmute" } else { "Mute" };
-                        
+
                         if ui.button(mute_text).clicked() {
                             // Invertir el estado
                             call_setup.is_muted.store(!is_muted, Ordering::Relaxed);

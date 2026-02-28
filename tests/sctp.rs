@@ -15,7 +15,7 @@ mod integration_tests {
 
     static NEXT_PORT: AtomicU16 = AtomicU16::new(10000);
 
-    type ChannelPair<T,U> = (Sender<T>, Receiver<U>);
+    type ChannelPair<T, U> = (Sender<T>, Receiver<U>);
 
     fn vec_to_borrowed_buffer(data: Vec<u8>) -> BorrowedBuffer {
         let (return_tx, _return_rx) = mpsc::channel();

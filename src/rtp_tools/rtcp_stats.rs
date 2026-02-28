@@ -383,7 +383,9 @@ impl RtcpStatsTracker {
 
     /// generar un paquete SR usando el ultimo timestamp RTP conocido
     pub fn generate_sr_auto(&mut self) -> Rtcp {
-        let sender_info = self.sender_stats.create_sender_info(self.sender_stats.last_rtp_timestamp);
+        let sender_info = self
+            .sender_stats
+            .create_sender_info(self.sender_stats.last_rtp_timestamp);
         let report_block = self.receiver_stats.to_report_block();
 
         Rtcp::nuevo_sr(self.local_ssrc, sender_info, vec![report_block])

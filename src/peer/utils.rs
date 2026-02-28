@@ -126,7 +126,7 @@ pub fn create_media(identity: &Identity) -> Result<Vec<MediaDescription>, PeerEr
     let mut medias = Vec::new();
 
     // 1. AUDIO (SSRC Nuevo)
-    let audio_ssrc = generar_ssrc(); 
+    let audio_ssrc = generar_ssrc();
     let audio_attrs = vec![
         MediaAttribute::RtpMap {
             payload: 111, // Dinámico para Opus
@@ -139,17 +139,17 @@ pub fn create_media(identity: &Identity) -> Result<Vec<MediaDescription>, PeerEr
         },
         // ... otros atributos necesarios
     ];
-    
+
     let audio = MediaDescription::new(
         "audio".into(),
         0,
         "RTP/SAVPF".into(), // IMPORTANTE: SAVPF para SRTP
-        vec![111], 
-        audio_attrs
+        vec![111],
+        audio_attrs,
     )?;
     medias.push(audio);
 
-    // 2. VIDEO (Existente) 
+    // 2. VIDEO (Existente)
     // Generar SSRC aleatorio
     let video_ssrc = generar_ssrc();
 

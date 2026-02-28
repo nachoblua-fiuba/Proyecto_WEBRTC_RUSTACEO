@@ -260,8 +260,8 @@ mod tests {
     use super::*;
     use crate::protocol::message::Message;
     use crate::protocol::senders::{
-        build_answer_message, build_call_message, build_logout_message,
-        build_reply_message, build_users_message,
+        build_answer_message, build_call_message, build_logout_message, build_reply_message,
+        build_users_message,
     };
     use crate::signaling_server::server_entities::{User, UserState};
     use crate::signaling_server::server_state::ServerState;

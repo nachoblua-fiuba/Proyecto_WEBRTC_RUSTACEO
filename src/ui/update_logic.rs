@@ -1,14 +1,14 @@
 use crate::config::utils::load_int;
 use crate::logging::SimpleLogger;
+use crate::sctp::file_transfer_message::UiEvent;
 use crate::ui::call_logic;
+use crate::ui::file_interface::{FileTransferAction, FileTransferItem, FileTransferState};
 use crate::ui::interface::{AppState, ChatApp};
 use crate::ui::ui_logic;
-use crate::ui::file_interface::{FileTransferAction, FileTransferItem, FileTransferState};
-use crate::sctp::file_transfer_message::UiEvent;
+use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
-use std::path::PathBuf;
 
 /// Maneja el timeout de las llamadas entrantes, rechazando la llamada si el usuario no responde dentro del tiempo configurado.
 pub fn handle_call_timeout(app: &mut ChatApp) {
@@ -139,9 +139,10 @@ pub fn handle_file_transfer_events(app: &mut ChatApp) {
 fn process_writer_event(app: &mut ChatApp, event: UiEvent) {
     match event {
         UiEvent::TransferStarted { path, stream_id } => {
-            let updated = if let Some(transfer) = app.file_transfer_manager.transfers.iter_mut()
-                .find(|t| !t.is_incoming && t.stream_id == u16::MAX && t.path.as_ref() == Some(&path))
-            {
+            let updated = if let Some(transfer) =
+                app.file_transfer_manager.transfers.iter_mut().find(|t| {
+                    !t.is_incoming && t.stream_id == u16::MAX && t.path.as_ref() == Some(&path)
+                }) {
                 transfer.stream_id = stream_id;
                 true
             } else {
@@ -149,37 +150,49 @@ fn process_writer_event(app: &mut ChatApp, event: UiEvent) {
             };
 
             let _ = updated;
-            app.file_transfer_manager.set_state(stream_id, FileTransferState::Sending);
+            app.file_transfer_manager
+                .set_state(stream_id, FileTransferState::Sending);
         }
         UiEvent::TransferWaitingAccept { .. } => {}
-        UiEvent::TransferReceived { file_name, size, stream_id, response_tx } => {
-            let transfer = FileTransferItem::new_incoming(
-                file_name,
-                size as u64,
-                stream_id,
-                response_tx,
-            );
+        UiEvent::TransferReceived {
+            file_name,
+            size,
+            stream_id,
+            response_tx,
+        } => {
+            let transfer =
+                FileTransferItem::new_incoming(file_name, size as u64, stream_id, response_tx);
             app.file_transfer_manager.add_transfer(transfer);
         }
-        UiEvent::TransferSending { stream_id, total_size: _, bytes_sent, .. } => {
-            app.file_transfer_manager.update_progress(stream_id, bytes_sent);
+        UiEvent::TransferSending {
+            stream_id,
+            total_size: _,
+            bytes_sent,
+            ..
+        } => {
+            app.file_transfer_manager
+                .update_progress(stream_id, bytes_sent);
         }
         UiEvent::TransferCompleted { path: _, stream_id } => {
-            app.file_transfer_manager.set_state(stream_id, FileTransferState::Completed);
+            app.file_transfer_manager
+                .set_state(stream_id, FileTransferState::Completed);
         }
         UiEvent::TransferFailed { path } => {
             if let Some(stream_id) = app.file_transfer_manager.find_by_path(&path) {
-                app.file_transfer_manager.set_state(stream_id, FileTransferState::Failed);
+                app.file_transfer_manager
+                    .set_state(stream_id, FileTransferState::Failed);
             }
         }
         UiEvent::TransferCanceled { path } => {
             if let Some(stream_id) = app.file_transfer_manager.find_by_path(&path) {
-                app.file_transfer_manager.set_state(stream_id, FileTransferState::Canceled);
+                app.file_transfer_manager
+                    .set_state(stream_id, FileTransferState::Canceled);
             }
         }
         UiEvent::TransferRejected { path } => {
             if let Some(stream_id) = app.file_transfer_manager.find_by_path(&path) {
-                app.file_transfer_manager.set_state(stream_id, FileTransferState::Rejected);
+                app.file_transfer_manager
+                    .set_state(stream_id, FileTransferState::Rejected);
             }
         }
         _ => {}
@@ -198,7 +211,9 @@ pub fn handle_file_transfer_action(app: &mut ChatApp, action: FileTransferAction
                     return;
                 }
 
-                let filename = if let Some(transfer) = app.file_transfer_manager.find_by_stream_id(stream_id) {
+                let filename = if let Some(transfer) =
+                    app.file_transfer_manager.find_by_stream_id(stream_id)
+                {
                     transfer.filename.clone()
                 } else {
                     format!("received_file_{}", stream_id)
@@ -211,19 +226,22 @@ pub fn handle_file_transfer_action(app: &mut ChatApp, action: FileTransferAction
                 }
 
                 let _ = response_tx.send(UiEvent::TransferAccepted { path: save_path });
-                app.file_transfer_manager.set_state(stream_id, FileTransferState::Receiving);
+                app.file_transfer_manager
+                    .set_state(stream_id, FileTransferState::Receiving);
             }
         }
         FileTransferAction::Reject(stream_id) => {
             if let Some(response_tx) = app.file_transfer_manager.take_response_tx(stream_id) {
                 let _ = response_tx.send(UiEvent::TransferRejectedWriter);
-                app.file_transfer_manager.set_state(stream_id, FileTransferState::Rejected);
+                app.file_transfer_manager
+                    .set_state(stream_id, FileTransferState::Rejected);
             }
         }
         FileTransferAction::Cancel(stream_id) => {
             if let Some(ref sctp_manager) = app.sctp_manager {
                 let _ = sctp_manager.ui_tx.send(UiEvent::CancelFile { stream_id });
-                app.file_transfer_manager.set_state(stream_id, FileTransferState::Canceled);
+                app.file_transfer_manager
+                    .set_state(stream_id, FileTransferState::Canceled);
             }
         }
     }

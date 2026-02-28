@@ -1,6 +1,8 @@
-use crate::media_capture_and_processing::media_pipeline::{BidirectionalMediaPipeline, RtcpHandlerContext, RtcpMessage};
 use super::frame_encoding::EncodedFrame;
 use crate::logging::logger::Logger;
+use crate::media_capture_and_processing::media_pipeline::{
+    BidirectionalMediaPipeline, RtcpHandlerContext, RtcpMessage,
+};
 use crate::media_capture_and_processing::utils::{self, BorrowedBuffer};
 use crate::rtp_tools::h264rtp_packetizer::H264RtpPacketizer;
 use crate::rtp_tools::rtcp::Rtcp;
@@ -10,7 +12,6 @@ use crate::rtp_tools::srtp::SrtpContext;
 
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
-
 
 impl BidirectionalMediaPipeline {
     /// paquetizar y enviar un frame codificado como paquetes RTP
@@ -44,7 +45,10 @@ impl BidirectionalMediaPipeline {
     }
 
     /// parsear header RTP y trackear paquete recibido para las stats RTCP
-    pub(crate) fn track_received_packet(rtp_packet: &[u8], stats_tracker: &Arc<Mutex<RtcpStatsTracker>>) {
+    pub(crate) fn track_received_packet(
+        rtp_packet: &[u8],
+        stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
+    ) {
         if rtp_packet.len() < 12 {
             return;
         }
@@ -207,14 +211,16 @@ impl BidirectionalMediaPipeline {
     }
 
     /// manejar un paquete RTCP individual
-    pub(crate) fn handle_rtcp_packet(
-        rtcp: &Rtcp,
-        ctx: &RtcpHandlerContext,
-    ) -> bool {
+    pub(crate) fn handle_rtcp_packet(rtcp: &Rtcp, ctx: &RtcpHandlerContext) -> bool {
         let RtcpHandlerContext {
-            stats_tracker, audio_stats_tracker, avsync,
-            remote_video_ssrc, remote_audio_ssrc, pli_tx,
-            local_ssrc, shutdown_lock
+            stats_tracker,
+            audio_stats_tracker,
+            avsync,
+            remote_video_ssrc,
+            remote_audio_ssrc,
+            pli_tx,
+            local_ssrc,
+            shutdown_lock,
         } = ctx;
 
         let logger = Logger::new("BIDIR-RTCP", "media_call.log");
@@ -222,7 +228,7 @@ impl BidirectionalMediaPipeline {
             // Extraemos sender info para A/V sync
             if let Some(ref sender_info) = rtcp.sender_info {
                 let ssrc = rtcp.ssrc_emisor;
-                
+
                 // Update A/V sync mapping based on which stream sent this SR
                 if ssrc == *remote_video_ssrc {
                     logger.info(&format!(
@@ -267,9 +273,11 @@ impl BidirectionalMediaPipeline {
                 tracker.process_incoming_rr(rtcp);
             }
         } else if rtcp.es_pli() {
-            if let Some(ssrc_media) = rtcp.ssrc_media && ssrc_media == *local_ssrc {
-                    logger.info("PLI recibido para nuestro stream");
-                    let _ = pli_tx.send(());
+            if let Some(ssrc_media) = rtcp.ssrc_media
+                && ssrc_media == *local_ssrc
+            {
+                logger.info("PLI recibido para nuestro stream");
+                let _ = pli_tx.send(());
             }
         } else if rtcp.es_bye() {
             logger.info("BYE recibido");
@@ -278,7 +286,6 @@ impl BidirectionalMediaPipeline {
         }
         false
     }
-
 }
 
 #[cfg(test)]
@@ -309,8 +316,8 @@ mod tests {
     #[test]
     fn test_track_received_packet_parses_correctly() {
         let stats_tracker = Arc::new(Mutex::new(RtcpStatsTracker::new(
-            0x11111111,  // local_ssrc
-            0x22222222,  // remote_ssrc
+            0x11111111, // local_ssrc
+            0x22222222, // remote_ssrc
             None,
         )));
 
@@ -328,9 +335,7 @@ mod tests {
     #[test]
     fn test_track_received_packet_ignores_short_packets() {
         let stats_tracker = Arc::new(Mutex::new(RtcpStatsTracker::new(
-            0x11111111,
-            0x22222222,
-            None,
+            0x11111111, 0x22222222, None,
         )));
 
         // Paquete demasiado corto (< 12 bytes)
@@ -346,9 +351,7 @@ mod tests {
     #[test]
     fn test_track_received_packet_multiple_packets() {
         let stats_tracker = Arc::new(Mutex::new(RtcpStatsTracker::new(
-            0x11111111,
-            0x22222222,
-            None,
+            0x11111111, 0x22222222, None,
         )));
 
         // Enviar varios paquetes en secuencia
@@ -370,7 +373,11 @@ mod tests {
 
         tx.send(RtcpMessage::RequestPli).unwrap();
 
-        BidirectionalMediaPipeline::process_rtcp_messages(&rx, &mut pending_pli, &mut current_timestamp);
+        BidirectionalMediaPipeline::process_rtcp_messages(
+            &rx,
+            &mut pending_pli,
+            &mut current_timestamp,
+        );
 
         assert!(pending_pli);
         assert_eq!(current_timestamp, 0); // no deberia cambiar
@@ -385,9 +392,14 @@ mod tests {
         tx.send(RtcpMessage::SentRtpPacket {
             timestamp: 180000,
             payload_size: 1024,
-        }).unwrap();
+        })
+        .unwrap();
 
-        BidirectionalMediaPipeline::process_rtcp_messages(&rx, &mut pending_pli, &mut current_timestamp);
+        BidirectionalMediaPipeline::process_rtcp_messages(
+            &rx,
+            &mut pending_pli,
+            &mut current_timestamp,
+        );
 
         assert!(!pending_pli);
         assert_eq!(current_timestamp, 180000);
@@ -400,11 +412,23 @@ mod tests {
         let mut current_timestamp = 0u32;
 
         // Enviar varios mensajes
-        tx.send(RtcpMessage::SentRtpPacket { timestamp: 90000, payload_size: 512 }).unwrap();
+        tx.send(RtcpMessage::SentRtpPacket {
+            timestamp: 90000,
+            payload_size: 512,
+        })
+        .unwrap();
         tx.send(RtcpMessage::RequestPli).unwrap();
-        tx.send(RtcpMessage::SentRtpPacket { timestamp: 180000, payload_size: 1024 }).unwrap();
+        tx.send(RtcpMessage::SentRtpPacket {
+            timestamp: 180000,
+            payload_size: 1024,
+        })
+        .unwrap();
 
-        BidirectionalMediaPipeline::process_rtcp_messages(&rx, &mut pending_pli, &mut current_timestamp);
+        BidirectionalMediaPipeline::process_rtcp_messages(
+            &rx,
+            &mut pending_pli,
+            &mut current_timestamp,
+        );
 
         assert!(pending_pli);
         assert_eq!(current_timestamp, 180000); // ultimo timestamp
@@ -417,7 +441,11 @@ mod tests {
         let mut current_timestamp = 12345u32;
 
         // Canal vacio, no deberia cambiar nada
-        BidirectionalMediaPipeline::process_rtcp_messages(&rx, &mut pending_pli, &mut current_timestamp);
+        BidirectionalMediaPipeline::process_rtcp_messages(
+            &rx,
+            &mut pending_pli,
+            &mut current_timestamp,
+        );
 
         assert!(!pending_pli);
         assert_eq!(current_timestamp, 12345);

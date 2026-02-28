@@ -317,14 +317,8 @@ fn try_pair_nomination(
         remote_ufrag,
         password,
     };
-    let transport = perform_nomination(
-        &sock_ref,
-        pair,
-        remote,
-        component_id,
-        creds,
-        local_priority,
-    )?;
+    let transport =
+        perform_nomination(&sock_ref, pair, remote, component_id, creds, local_priority)?;
 
     Ok(Some(transport))
 }
@@ -362,15 +356,7 @@ fn perform_connectivity_checks(
             remote_ufrag,
             password,
         };
-        match stun_binding_request(
-            sock_ref,
-            remote,
-            false,
-            true,
-            rto,
-            creds,
-            local_priority,
-        ) {
+        match stun_binding_request(sock_ref, remote, false, true, rto, creds, local_priority) {
             Ok(_) => {
                 logger.debug(&format!(
                     "Verificación de conectividad exitosa en intento {} con {}",
@@ -422,23 +408,16 @@ fn perform_nomination(
         component, remote
     ));
 
-    stun_binding_request(
-        sock_ref,
-        remote,
-        true, 
-        true,
-        rto,
-        creds,
-        local_priority,
-    )
-    .map_err(|e| {
-        logger.error(&format!("Nominación fallida para par {}: {}", pair.id(), e));
-        pair.mark_failed();
-        IceError::NominationFailed {
-            candidate_pair: format!("pair {}", pair.id()),
-            reason: Some("STUN nomination failed".into()),
-        }
-    })?;
+    stun_binding_request(sock_ref, remote, true, true, rto, creds, local_priority).map_err(
+        |e| {
+            logger.error(&format!("Nominación fallida para par {}: {}", pair.id(), e));
+            pair.mark_failed();
+            IceError::NominationFailed {
+                candidate_pair: format!("pair {}", pair.id()),
+                reason: Some("STUN nomination failed".into()),
+            }
+        },
+    )?;
 
     pair.nominate();
     logger.debug(&format!("Par {} nominado exitosamente", pair.id()));

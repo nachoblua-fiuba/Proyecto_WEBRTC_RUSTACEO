@@ -3,8 +3,10 @@ use super::framergb8::{FrameRgb8, GenerateFrameRgb8};
 use super::opencvsource;
 use crate::config::utils::{load_u32_or_default, load_usize_or_default};
 use crate::logging::logger::Logger;
-use crate::media_capture_and_processing::audio_manager::{AudioManager, AudioCapture, AudioPlayback};
-use crate::media_capture_and_processing::avsync::{create_shared_avsync, SharedAVSync};
+use crate::media_capture_and_processing::audio_manager::{
+    AudioCapture, AudioManager, AudioPlayback,
+};
+use crate::media_capture_and_processing::avsync::{SharedAVSync, create_shared_avsync};
 use crate::media_capture_and_processing::frame_decoding::H264Decoder;
 use crate::media_capture_and_processing::mediaerror::MediaError;
 use crate::media_capture_and_processing::utils::{self, BorrowedBuffer};
@@ -13,11 +15,11 @@ use crate::rtp_tools::rtcp_stats::{RtcpStats, RtcpStatsTracker};
 use crate::rtp_tools::srtcp::SrtcpContext;
 use crate::rtp_tools::srtp::SrtpContext;
 
+use super::frame_decoding::DecodeFrame;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, RwLock};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use super::frame_decoding::DecodeFrame;
 
 /// Claves SRTP: (send_key, send_salt, recv_key, recv_salt)
 type SrtpKeys = ([u8; 16], [u8; 14], [u8; 16], [u8; 14]);
@@ -108,11 +110,11 @@ pub struct BidirectionalMediaPipeline {
     local_ssrc: u32,
     remote_ssrc: u32,
     shutdown_lock: Arc<RwLock<bool>>,
-    
+
     // Contextos Video
     srtp_send: Option<SrtpContext>,
     srtp_recv: Option<SrtpContext>,
-    
+
     // Contextos Audio
     srtp_send_audio: Option<SrtpContext>,
     srtp_recv_audio: Option<SrtpContext>,
@@ -120,11 +122,11 @@ pub struct BidirectionalMediaPipeline {
     // Contextos Control (Video)
     srtcp_send: Option<SrtcpContext>,
     srtcp_recv: Option<SrtcpContext>,
-    
+
     // Contextos Control (Audio)
     srtcp_send_audio: Option<SrtcpContext>,
     srtcp_recv_audio: Option<SrtcpContext>,
-    
+
     stats_sender: Option<Sender<RtcpStats>>,
 
     // SSRCs Audio
@@ -183,15 +185,27 @@ impl BidirectionalMediaPipeline {
 
         // Inicializar Contextos de AUDIO (con sus propios SSRCs)
         self.srtp_send_audio = Some(SrtpContext::new(send_key, send_salt, self.local_audio_ssrc));
-        self.srtp_recv_audio = Some(SrtpContext::new(recv_key, recv_salt, self.remote_audio_ssrc));
+        self.srtp_recv_audio = Some(SrtpContext::new(
+            recv_key,
+            recv_salt,
+            self.remote_audio_ssrc,
+        ));
 
         // Inicializar Contextos de CONTROL (Video)
         self.srtcp_send = Some(SrtcpContext::new(send_key, send_salt, self.local_ssrc));
         self.srtcp_recv = Some(SrtcpContext::new(recv_key, recv_salt, self.remote_ssrc));
 
         // Inicializar Contextos de CONTROL (Audio)
-        self.srtcp_send_audio = Some(SrtcpContext::new(send_key, send_salt, self.local_audio_ssrc));
-        self.srtcp_recv_audio = Some(SrtcpContext::new(recv_key, recv_salt, self.remote_audio_ssrc));
+        self.srtcp_send_audio = Some(SrtcpContext::new(
+            send_key,
+            send_salt,
+            self.local_audio_ssrc,
+        ));
+        self.srtcp_recv_audio = Some(SrtcpContext::new(
+            recv_key,
+            recv_salt,
+            self.remote_audio_ssrc,
+        ));
 
         logger.info("SRTP/SRTCP inicializado con exito (video y audio)");
         Ok(())
@@ -234,11 +248,20 @@ impl BidirectionalMediaPipeline {
         &mut self,
         feeds: FrameFeeds,
         channels: MediaChannels,
-        is_muted: Option<Arc<AtomicBool>>
+        is_muted: Option<Arc<AtomicBool>>,
     ) -> Result<(), MediaError> {
         // Desempaquetar DTOs
-        let FrameFeeds { local: feed_local, remote: feed_remote } = feeds;
-        let MediaChannels { rtp_video_rx, rtp_audio_rx, rtcp_rx, rtp_send_tx, rtcp_send_tx } = channels;
+        let FrameFeeds {
+            local: feed_local,
+            remote: feed_remote,
+        } = feeds;
+        let MediaChannels {
+            rtp_video_rx,
+            rtp_audio_rx,
+            rtcp_rx,
+            rtp_send_tx,
+            rtcp_send_tx,
+        } = channels;
 
         if self.srtp_send.is_none()
             || self.srtp_recv.is_none()
@@ -254,11 +277,10 @@ impl BidirectionalMediaPipeline {
             ));
         }
 
-
         // CONFIGURACION DE AUDIO
-        let (input_device, output_device) = AudioManager::get_default_devices()
-            .map_err(MediaError::CaptureError)?;
-        
+        let (input_device, output_device) =
+            AudioManager::get_default_devices().map_err(MediaError::CaptureError)?;
+
         let audio_manager = Arc::new(AudioManager::new().map_err(MediaError::UnknownError)?);
 
         // Canales para audio
@@ -269,7 +291,7 @@ impl BidirectionalMediaPipeline {
         let _input_stream = audio_manager
             .start_capture(input_device, audio_opus_tx)
             .map_err(MediaError::CaptureError)?;
-            
+
         let _output_stream = audio_manager
             .start_playback(output_device)
             .map_err(MediaError::CaptureError)?;
@@ -329,7 +351,9 @@ impl BidirectionalMediaPipeline {
         // spawn de todas las threads
 
         let camera_index = load_usize_or_default("media", "camera_index", 0) as i32;
-        let capture_source = opencvsource::OpencvSource::new(camera_index).map_err(|e| MediaError::CaptureError(format!("no se pudo iniciar fuente de video: {:?}", e)))?;
+        let capture_source = opencvsource::OpencvSource::new(camera_index).map_err(|e| {
+            MediaError::CaptureError(format!("no se pudo iniciar fuente de video: {:?}", e))
+        })?;
         let target_fps = load_u32_or_default("media", "target_fps", 30);
         let capture_handle = Self::spawn_capture_thread(
             Arc::clone(&buffer),
@@ -339,7 +363,9 @@ impl BidirectionalMediaPipeline {
             capture_source,
         )?;
 
-        let vid_encoder = H264Encoder::new().map_err(|e| MediaError::EncodingError(format!("no se pudo crear el encoder: {:?}", e)))?;
+        let vid_encoder = H264Encoder::new().map_err(|e| {
+            MediaError::EncodingError(format!("no se pudo crear el encoder: {:?}", e))
+        })?;
 
         let encoding_handle = Self::spawn_encoding_thread(
             Arc::clone(&buffer),
@@ -377,7 +403,9 @@ impl BidirectionalMediaPipeline {
             Arc::clone(&shutdown_lock),
         )?;
 
-        let vid_decoder = H264Decoder::new().map_err(|e| MediaError::DecodingError(format!("no se pudo crear el decoder: {:?}", e)))?;
+        let vid_decoder = H264Decoder::new().map_err(|e| {
+            MediaError::DecodingError(format!("no se pudo crear el decoder: {:?}", e))
+        })?;
 
         let decoding_handle = Self::spawn_decoding_thread(
             assembled_rx,
@@ -482,7 +510,14 @@ impl BidirectionalMediaPipeline {
             .name("bidir-encoding".to_string())
             .spawn(move || {
                 Self::run_with_error_logging("ENCODING", shutdown_for_wrapper, || {
-                    Self::encoding_loop(buffer, encoded_tx, ready_rx, pli_rx, shutdown_lock, vid_encoder)
+                    Self::encoding_loop(
+                        buffer,
+                        encoded_tx,
+                        ready_rx,
+                        pli_rx,
+                        shutdown_lock,
+                        vid_encoder,
+                    )
                 });
             })
             .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de encoding".to_string()))
@@ -580,7 +615,13 @@ impl BidirectionalMediaPipeline {
             .name("bidir-decoding".to_string())
             .spawn(move || {
                 Self::run_with_error_logging("DECODING", shutdown_for_wrapper, || {
-                    Self::decoding_loop(assembled_rx, decoded_tx, rtcp_msg_tx, shutdown_lock, vid_decoder)
+                    Self::decoding_loop(
+                        assembled_rx,
+                        decoded_tx,
+                        rtcp_msg_tx,
+                        shutdown_lock,
+                        vid_decoder,
+                    )
                 });
             })
             .map_err(|_| MediaError::SpawnError("fallo al spawnear thread de decoding".to_string()))
@@ -660,32 +701,28 @@ impl BidirectionalMediaPipeline {
                 let mut timestamp: u32 = 0;
                 let timestamp_increment: u32 = 960; // 48kHz / 50 packets per second = 960 samples
                 let silenced_frame = vec![0xF8, 0xFF, 0xFE]; // frame de silencio de Opus 
-                
-                while let Ok(opus_frame) = opus_rx.recv() {
 
-                    let muted = is_muted.as_ref()
+                while let Ok(opus_frame) = opus_rx.recv() {
+                    let muted = is_muted
+                        .as_ref()
                         .map(|m| m.load(Ordering::SeqCst))
                         .unwrap_or(false);
 
-                    let frame_to_send = if muted {
-                        &silenced_frame
-                    } else {
-                        &opus_frame
-                    };
-                    
+                    let frame_to_send = if muted { &silenced_frame } else { &opus_frame };
+
                     let rtp_packet = packetizer.packetize(frame_to_send);
                     let packet_size = rtp_packet.len();
 
                     // Encriptar
                     if let Ok(protected) = srtp_context.protect(&rtp_packet) {
                         socket.send(protected).ok();
-                        
+
                         // Trackear paquete enviado para RTCP SR
                         if let Ok(mut tracker) = audio_stats_tracker.lock() {
                             tracker.record_sent_packet(timestamp, packet_size);
                         }
                     }
-                    
+
                     timestamp = timestamp.wrapping_add(timestamp_increment);
                 }
             })
@@ -707,7 +744,6 @@ impl BidirectionalMediaPipeline {
             })
             .ok();
     }
-
 
     pub fn get_shutdown_lock(&self) -> Arc<RwLock<bool>> {
         Arc::clone(&self.shutdown_lock)
@@ -769,6 +805,6 @@ pub fn create_bidirectional_pipeline(params: PipelineParams) -> Result<(), Media
             rtp_send_tx,
             rtcp_send_tx,
         },
-        is_muted
+        is_muted,
     )
 }

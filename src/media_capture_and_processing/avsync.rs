@@ -108,7 +108,7 @@ impl AVSyncManager {
             last_sr_time: None,
         }
     }
-    
+
     /// Habilitar o deshabilitar el modo solo debug (cuando es true, siempre devuelve Play)
     pub fn set_debug_only(&mut self, debug: bool) {
         self.debug_only = debug;
@@ -122,7 +122,11 @@ impl AVSyncManager {
             let fraction = (ntp_timestamp & 0xFFFFFFFF) as f64 / (1u64 << 32) as f64;
             seconds + fraction
         };
-        self.video_mapping = Some(SyncMapping::new(ntp_timestamp, rtp_timestamp, VIDEO_CLOCK_RATE));
+        self.video_mapping = Some(SyncMapping::new(
+            ntp_timestamp,
+            rtp_timestamp,
+            VIDEO_CLOCK_RATE,
+        ));
         logger.info(&format!(
             "VIDEO SR received: NTP=0x{:016X} ({:.3}s), RTP={}",
             ntp_timestamp, ntp_secs, rtp_timestamp
@@ -138,49 +142,59 @@ impl AVSyncManager {
             let fraction = (ntp_timestamp & 0xFFFFFFFF) as f64 / (1u64 << 32) as f64;
             seconds + fraction
         };
-        
+
         // Calcular la correccion de drift si tenemos una referencia previa
         if let (Some(first_ntp), Some(start_time)) = (self.first_audio_ntp, self.audio_start_time) {
             let elapsed = start_time.elapsed().as_secs_f64();
             let expected_ntp = first_ntp + elapsed + self.drift_correction_secs;
             let actual_ntp = ntp_secs;
             let drift = actual_ntp - expected_ntp;
-            
+
             // Solamente aplicar correccion si el drift es significativo (> 10ms) pero no enorme (< 500ms)
             if drift.abs() > 0.010 && drift.abs() < 0.500 {
                 self.drift_correction_secs += drift;
                 logger.info(&format!(
                     "AUDIO drift correction applied: {:.1}ms (total correction: {:.1}ms)",
-                    drift * 1000.0, self.drift_correction_secs * 1000.0
+                    drift * 1000.0,
+                    self.drift_correction_secs * 1000.0
                 ));
             }
         }
-        
-        self.audio_mapping = Some(SyncMapping::new(ntp_timestamp, rtp_timestamp, AUDIO_CLOCK_RATE));
+
+        self.audio_mapping = Some(SyncMapping::new(
+            ntp_timestamp,
+            rtp_timestamp,
+            AUDIO_CLOCK_RATE,
+        ));
         self.last_sr_time = Some(Instant::now());
         logger.info(&format!(
             "AUDIO SR received: NTP=0x{:016X} ({:.3}s), RTP={}",
             ntp_timestamp, ntp_secs, rtp_timestamp
         ));
-        
+
         // importante: Cuando recibimos un SR de audio, también inicializamos el tracking de playout de audio
         // Esto asume que el audio se está reproduciendo a medida que llega (lo cual es tipico), y nos da una referencia de tiempo para interpolar la posicion de audio en el futuro.
         if self.first_audio_ntp.is_none() {
             self.first_audio_ntp = Some(ntp_secs);
             self.audio_start_time = Some(Instant::now());
-            logger.info(&format!("Audio playout tracking initialized at NTP={:.3}s", ntp_secs));
+            logger.info(&format!(
+                "Audio playout tracking initialized at NTP={:.3}s",
+                ntp_secs
+            ));
         }
-        
+
         self.check_sync_ready();
     }
 
     fn check_sync_ready(&mut self) {
-        let video_ok = self.video_mapping
+        let video_ok = self
+            .video_mapping
             .as_ref()
             .map(|m| m.is_valid(self.max_mapping_age_secs))
             .unwrap_or(false);
-        
-        let audio_ok = self.audio_mapping
+
+        let audio_ok = self
+            .audio_mapping
             .as_ref()
             .map(|m| m.is_valid(self.max_mapping_age_secs))
             .unwrap_or(false);
@@ -237,7 +251,7 @@ impl AVSyncManager {
     pub fn calculate_video_sync_offset(&self, video_rtp_timestamp: u32) -> Option<f64> {
         let video_ntp = self.video_rtp_to_ntp(video_rtp_timestamp)?;
         let audio_ntp = self.get_current_audio_ntp()?;
-        
+
         Some(video_ntp - audio_ntp)
     }
 
@@ -245,7 +259,7 @@ impl AVSyncManager {
     /// basado en audio sync
     pub fn get_sync_decision(&self, video_rtp_timestamp: u32) -> SyncDecision {
         let logger = Logger::new("AVSYNC", "media_call.log");
-        
+
         // Si sync no esta lista, reproducir el video
         if !self.sync_ready {
             logger.debug(&format!(
@@ -258,7 +272,7 @@ impl AVSyncManager {
 
         let video_ntp = self.video_rtp_to_ntp(video_rtp_timestamp);
         let audio_ntp = self.get_current_audio_ntp();
-        
+
         logger.debug(&format!(
             "SYNC DEBUG: video_rtp={}, video_ntp={:?}, audio_ntp={:?}, first_audio_ntp={:?}",
             video_rtp_timestamp, video_ntp, audio_ntp, self.first_audio_ntp
@@ -267,11 +281,11 @@ impl AVSyncManager {
         match self.calculate_video_sync_offset(video_rtp_timestamp) {
             Some(offset) => {
                 let offset_ms = offset * 1000.0;
-                
+
                 // Limites para mostrar o dropear frames - mas tolerante para reducir la perdida de frames
-                const MAX_AHEAD_MS: f64 = 80.0;   // Si el video esta >80ms adelantado, esperar
+                const MAX_AHEAD_MS: f64 = 80.0; // Si el video esta >80ms adelantado, esperar
                 const MAX_BEHIND_MS: f64 = -150.0; // Si el video esta >150ms atrasado, dropear
-                
+
                 let decision = if offset_ms > MAX_AHEAD_MS {
                     SyncDecision::Wait((offset_ms - MAX_AHEAD_MS) as u64)
                 } else if offset_ms < MAX_BEHIND_MS {
@@ -279,19 +293,24 @@ impl AVSyncManager {
                 } else {
                     SyncDecision::Play
                 };
-                
+
                 // Loggear cada decision para debugging
                 logger.debug(&format!(
                     "SYNC DECISION: offset={:.1}ms -> {:?}{}",
-                    offset_ms, decision,
-                    if self.debug_only { " (DEBUG_ONLY - returning Play)" } else { "" }
+                    offset_ms,
+                    decision,
+                    if self.debug_only {
+                        " (DEBUG_ONLY - returning Play)"
+                    } else {
+                        ""
+                    }
                 ));
-                
+
                 // En modo debug, siempre retornar Play para no afectar la reproducción
                 if self.debug_only {
                     return SyncDecision::Play;
                 }
-                
+
                 decision
             }
             None => {
@@ -384,7 +403,7 @@ mod tests {
         let audio_ntp = sync.audio_rtp_to_ntp(48000).unwrap();
         assert!((video_ntp - audio_ntp).abs() < 0.001);
 
-        // Video frame 1 segundo desp (RTP 180000) 
+        // Video frame 1 segundo desp (RTP 180000)
         // Audio 1 segundo despues (RTP 96000)
         let video_ntp = sync.video_rtp_to_ntp(180000).unwrap();
         let audio_ntp = sync.audio_rtp_to_ntp(96000).unwrap();

@@ -91,7 +91,9 @@ impl FrameInProgress {
 
         let mut prev_seq: Option<u16> = None;
         for &seq in self.packets.keys() {
-            if let Some(p) = prev_seq && seq_diff(p, seq) > max_gap{
+            if let Some(p) = prev_seq
+                && seq_diff(p, seq) > max_gap
+            {
                 return true;
             }
             prev_seq = Some(seq);
@@ -156,7 +158,9 @@ impl RtpFrameAssembler {
             return None;
         }
 
-        if let Some(last_seq) = self.last_processed_seq && is_seq_before(packet_info.sequence_number, last_seq){
+        if let Some(last_seq) = self.last_processed_seq
+            && is_seq_before(packet_info.sequence_number, last_seq)
+        {
             self.stats.packets_reordered += 1;
         }
 
@@ -321,7 +325,8 @@ impl RtpFrameAssembler {
                 }
                 24 => {
                     // STAP-A (agregacion)
-                    let nals = rtp_tools::h264rtp_packetizer::depacketize_rtp_payload(&packet.payload);
+                    let nals =
+                        rtp_tools::h264rtp_packetizer::depacketize_rtp_payload(&packet.payload);
                     frame_nals.extend(nals);
                 }
                 28 => {

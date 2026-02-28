@@ -1,10 +1,10 @@
 use crate::media_capture_and_processing::utils::BorrowedBuffer;
+use crate::sctp::errors::FileHandlerError;
 use crate::sctp::file_handler::FileHandler;
-use crate::sctp::file_transfer_message::{UiEvent, NetworkCommand};
+use crate::sctp::file_transfer_message::{NetworkCommand, UiEvent};
+use crate::sctp::file_transfers::file_transfers_thread_main;
 use crate::sctp::network::network_loop;
 use crate::sctp::streams::NetworkAddrs;
-use crate::sctp::file_transfers::file_transfers_thread_main;
-use crate::sctp::errors::FileHandlerError;
 use std::net::SocketAddr;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -23,10 +23,7 @@ impl SctpManager {
     pub fn new(even_ids: bool) -> (Self, Receiver<UiEvent>) {
         let (ui_tx, ui_rx) = mpsc::channel::<UiEvent>();
 
-        let manager = Self {
-            ui_tx,
-            even_ids,
-        };
+        let manager = Self { ui_tx, even_ids };
 
         (manager, ui_rx)
     }
@@ -71,7 +68,12 @@ impl SctpManager {
         thread::spawn(move || {
             use std::panic;
             let _ = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-                file_transfers_thread_main(network_rx, network_tx, ui_tx_from_writer, ui_rx_from_ui);
+                file_transfers_thread_main(
+                    network_rx,
+                    network_tx,
+                    ui_tx_from_writer,
+                    ui_rx_from_ui,
+                );
             }));
         });
 
@@ -108,5 +110,10 @@ fn start_connection(
         network_loop((udp_rx, udp_tx), cmd_rx, evt_tx, initial_stream_id, addrs);
     });
 
-    Ok(FileHandler::new(cmd_tx, evt_rx, writer_to_reader_tx, writer_to_reader_rx))
+    Ok(FileHandler::new(
+        cmd_tx,
+        evt_rx,
+        writer_to_reader_tx,
+        writer_to_reader_rx,
+    ))
 }

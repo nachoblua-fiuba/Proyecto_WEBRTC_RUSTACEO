@@ -43,7 +43,7 @@ pub struct SrtpContext {
     // estado
     roc: u32,
     last_seq: u16,
-    highest_seq: u16,  // track highest seq seen for ROC estimation
+    highest_seq: u16, // track highest seq seen for ROC estimation
     replay_window: u64,
 }
 
@@ -197,7 +197,7 @@ impl SrtpContext {
                 self.highest_seq = seq;
             }
         }
-        self.last_seq = seq;  // siempre actualizar last_seq al ultimo procesado
+        self.last_seq = seq; // siempre actualizar last_seq al ultimo procesado
         self.update_replay_window(packet_index);
 
         // reconstruir paquete RTP
@@ -280,7 +280,7 @@ impl SrtpContext {
 
     fn estimate_index(&self, seq: u16) -> u64 {
         let v = self.roc;
-        let s = self.highest_seq;  // use highest_seq for estimation, not last_seq
+        let s = self.highest_seq; // use highest_seq for estimation, not last_seq
 
         if s < 32768 {
             if (seq as i32 - s as i32) > 32768 {

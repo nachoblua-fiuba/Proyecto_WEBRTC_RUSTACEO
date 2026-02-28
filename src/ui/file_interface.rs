@@ -195,9 +195,7 @@ impl FileTransferManager {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.label(
-                                    egui::RichText::new(&transfer.filename)
-                                        .strong()
-                                        .size(16.0),
+                                    egui::RichText::new(&transfer.filename).strong().size(16.0),
                                 );
 
                                 ui.horizontal(|ui| {
@@ -229,17 +227,22 @@ impl FileTransferManager {
                                         && transfer.state == FileTransferState::WaitingAccept
                                     {
                                         if ui.button("Aceptar").clicked() {
-                                            action = Some(FileTransferAction::Accept(transfer.stream_id));
+                                            action = Some(FileTransferAction::Accept(
+                                                transfer.stream_id,
+                                            ));
                                         }
                                         if ui.button("Rechazar").clicked() {
-                                            action = Some(FileTransferAction::Reject(transfer.stream_id));
+                                            action = Some(FileTransferAction::Reject(
+                                                transfer.stream_id,
+                                            ));
                                         }
                                     } else if (transfer.state == FileTransferState::Sending
                                         || transfer.state == FileTransferState::Receiving
                                         || transfer.state == FileTransferState::WaitingAccept)
                                         && ui.button("Cancelar").clicked()
                                     {
-                                        action = Some(FileTransferAction::Cancel(transfer.stream_id));
+                                        action =
+                                            Some(FileTransferAction::Cancel(transfer.stream_id));
                                     }
                                 },
                             );

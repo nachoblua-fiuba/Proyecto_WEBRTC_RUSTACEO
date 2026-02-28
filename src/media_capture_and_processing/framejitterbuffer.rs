@@ -100,7 +100,10 @@ impl FrameJitterBuffer {
             }
         }
 
-        self.buffer.push_back(TimestampedFrame { frame, rtp_timestamp });
+        self.buffer.push_back(TimestampedFrame {
+            frame,
+            rtp_timestamp,
+        });
     }
 
     /// Pushear un frame sin timestamp (compatibilidad con no uso de sincronizacion A/V)
@@ -112,7 +115,7 @@ impl FrameJitterBuffer {
     /// Devuelve (frame, should_wait_ms) donde should_wait_ms es Some si debemos esperar
     pub fn pop_with_sync(&mut self) -> (Option<FrameRgb8>, Option<u64>) {
         let logger = Logger::new("JITTER-BUFFER", "media_call.log");
-        
+
         // en fase de buffering?
         if self.buffering {
             if let Some(start) = self.buffering_start {
@@ -144,20 +147,22 @@ impl FrameJitterBuffer {
         }
 
         // estamos en el periodo de gracia?
-        let in_grace_period = self.buffering_grace_until
+        let in_grace_period = self
+            .buffering_grace_until
             .map(|t| Instant::now() < t)
             .unwrap_or(false);
 
         // checkeamos si es demasiado temprano para mostrar el siguiente frame
-        if let (Some(last_rtp), Some(last_time)) = (self.last_displayed_rtp, self.last_display_time) 
-            && let Some(front) = self.buffer.front() {
+        if let (Some(last_rtp), Some(last_time)) = (self.last_displayed_rtp, self.last_display_time)
+            && let Some(front) = self.buffer.front()
+        {
             let current_rtp = front.rtp_timestamp;
-             // Calcular dif de tiempo basado en timestamps RTP (reloj de 90kHz para video)
+            // Calcular dif de tiempo basado en timestamps RTP (reloj de 90kHz para video)
             let rtp_diff = current_rtp.wrapping_sub(last_rtp) as i32;
             if rtp_diff > 0 {
                 let expected_delay_ms = (rtp_diff as f64 / 90.0) as u64; // 90kHz -> ms
                 let elapsed_ms = last_time.elapsed().as_millis() as u64;
-                
+
                 if elapsed_ms < expected_delay_ms {
                     let wait_ms = expected_delay_ms - elapsed_ms;
                     // Solo esperar si es razonable (< 200ms) para evitar frames atascados
@@ -167,7 +172,6 @@ impl FrameJitterBuffer {
                 }
             }
         }
-        
 
         // Checkeamos la decision de sync si avsync esta habilitado
         // Usamos un loop para manejar decisiones de Drop sin problemas de borrow recursivo
@@ -229,7 +233,7 @@ impl FrameJitterBuffer {
         // obtener frame
         if let Some(timestamped) = self.buffer.pop_front() {
             self.total_pops += 1;
-            
+
             // registramos este frame para el pacing basado en timestamps
             self.last_displayed_rtp = Some(timestamped.rtp_timestamp);
             self.last_display_time = Some(Instant::now());
@@ -239,11 +243,11 @@ impl FrameJitterBuffer {
                 logger.info("underrun, re-buffering");
                 self.buffering = true;
                 self.buffering_start = None;
-                
+
                 // buffering adaptativo: registramos los underruns recientes
                 self.recent_underruns += 1;
                 let now = Instant::now();
-                
+
                 // Reseteamos el contador de underrun cada 10 segundos
                 if let Some(last_check) = self.last_underrun_check {
                     if now.duration_since(last_check) > Duration::from_secs(10) {

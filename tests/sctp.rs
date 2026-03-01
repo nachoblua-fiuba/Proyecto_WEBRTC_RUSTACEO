@@ -464,10 +464,10 @@ mod integration_tests {
 
         let chunk_type = load_u8_or_default("sctp", "file_message_type_chunk", 0x11);
         let num_chunks: u64 = 20;
-        let payload_1to2: Vec<u8> = vec![0xAA; 1024];
-        let payload_2to1: Vec<u8> = vec![0xBB; 1024];
+        // Mismo tamaño que producción para que BufferedAmountLow se dispare consistentemente
+        let payload_1to2: Vec<u8> = vec![0xAA; 16 * 1024];
+        let payload_2to1: Vec<u8> = vec![0xBB; 16 * 1024];
 
-        // Enviar en ambas direcciones desde threads separados
         let peer1_tx_clone = peer1.network_tx.clone();
         let peer2_tx_clone = peer2.network_tx.clone();
         let p1to2 = payload_1to2.clone();
@@ -495,7 +495,6 @@ mod integration_tests {
             }
         });
 
-        // Recolectar en paralelo mientras se envía
         let num_chunks_usize = num_chunks as usize;
 
         let handle_recv2 = {
@@ -508,12 +507,13 @@ mod integration_tests {
                     if remaining.is_zero() {
                         break;
                     }
-                    match network_rx.recv_timeout(remaining.min(Duration::from_millis(500))) {
+                    match network_rx.recv_timeout(Duration::from_millis(200)) {
                         Ok((_, data)) if !data.is_empty() && data[0] == chunk_type => {
                             received.push(data);
                         }
-                        Err(_) => break,
-                        _ => {}
+                        Ok(_) => {}
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     }
                 }
                 received
@@ -530,12 +530,13 @@ mod integration_tests {
                     if remaining.is_zero() {
                         break;
                     }
-                    match network_rx.recv_timeout(remaining.min(Duration::from_millis(500))) {
+                    match network_rx.recv_timeout(Duration::from_millis(200)) {
                         Ok((_, data)) if !data.is_empty() && data[0] == chunk_type => {
                             received.push(data);
                         }
-                        Err(_) => break,
-                        _ => {}
+                        Ok(_) => {}
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     }
                 }
                 received

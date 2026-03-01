@@ -19,8 +19,6 @@ fn finalize_transfer(
     ui_tx: &Sender<UiEvent>,
 ) {
     if let Err(error) = &transfer_result {
-        eprintln!("File transfer failed: {:?}", error);
-
         let _ = ui_tx.send(UiEvent::TransferFailed {
             path: path.to_path_buf(),
         });

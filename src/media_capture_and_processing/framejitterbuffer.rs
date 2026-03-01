@@ -172,11 +172,10 @@ impl FrameJitterBuffer {
 
     /// Obtiene la decision de sync para el frame del frente del buffer
     fn get_sync_decision_for_front(&self) -> Option<SyncDecision> {
-        if let Some(ref avsync) = self.avsync {
-            if let Ok(sync_manager) = avsync.read() {
+        if let Some(ref avsync) = self.avsync && let Ok(sync_manager) = avsync.read() {
                 let front_ts = self.buffer.front().map(|f| f.rtp_timestamp).unwrap_or(0);
                 return Some(sync_manager.get_sync_decision(front_ts));
-            }
+            
         }
         None
     }

@@ -410,19 +410,19 @@ impl BidirectionalMediaPipeline {
     fn send_periodic_sr(
         socket_tx: &Sender<Vec<u8>>,
         current_timestamp: u32,
-        stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
-        audio_stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
+        stats_trackers: (&Arc<Mutex<RtcpStatsTracker>>, &Arc<Mutex<RtcpStatsTracker>>),
         srtcp_send: &mut crate::rtp_tools::srtcp::SrtcpContext,
         srtcp_send_audio: &mut crate::rtp_tools::srtcp::SrtcpContext,
         last_sr_time: &mut Instant,
         sr_interval: Duration,
     ) {
+        let (video_stats, audio_stats) = stats_trackers;
         if last_sr_time.elapsed() >= sr_interval {
             // Video SR
-            Self::send_sr(socket_tx, current_timestamp, stats_tracker, srtcp_send);
+            Self::send_sr(socket_tx, current_timestamp, video_stats, srtcp_send);
 
             // Audio SR (inmediatamente después del video SR)
-            Self::send_audio_sr(socket_tx, audio_stats_tracker, srtcp_send_audio);
+            Self::send_audio_sr(socket_tx, audio_stats, srtcp_send_audio);
 
             *last_sr_time = Instant::now();
         }
@@ -508,7 +508,7 @@ impl BidirectionalMediaPipeline {
             }
 
             // enviar SR periodico con bloque RR
-            Self::send_periodic_sr(&socket_tx, current_timestamp, &stats_tracker, &audio_stats_tracker, &mut srtcp_send, &mut srtcp_send_audio, &mut last_sr_time, sr_interval);
+            Self::send_periodic_sr(&socket_tx, current_timestamp, (&stats_tracker, &audio_stats_tracker), &mut srtcp_send, &mut srtcp_send_audio, &mut last_sr_time, sr_interval);
 
             // snapshot de estadisticas periodico para monitoreo
             Self::log_periodic_stats(&stats_tracker, &audio_stats_tracker, &mut last_stats_report, stats_report_interval);

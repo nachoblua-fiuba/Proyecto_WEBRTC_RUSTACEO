@@ -161,6 +161,7 @@ impl ChatApp {
         ui.label("Contraseña:");
         ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
     }
+
     /// retorna mensajes de error o éxito después de intentar login o registro
     fn return_messages(&mut self, ui: &mut egui::Ui) {
         if let Some(error) = &self.error_message {
@@ -357,25 +358,27 @@ impl ChatApp {
                         let mute_text = if is_muted { "Unmute" } else { "Mute" };
 
                         if ui.button(mute_text).clicked() {
-                            // Invertir el estado
                             call_setup.is_muted.store(!is_muted, Ordering::Relaxed);
-                            // Actualizar también el campo local
                             self.is_muted = !is_muted;
                         }
                     }
-                    if ui.button("Enviar archivo").clicked()
-                        && let Some(path) = rfd::FileDialog::new()
-                            .set_title("Seleccionar archivo")
-                            .pick_file()
-                    {
-                        ui_logic::send_file(self, path);
-                    }
-                    if ui.button("Ver transferencias").clicked() {
-                        self.file_transfer_manager.show_window = true;
-                    }
+                    self.file_buttons(ui);
                 });
             });
         });
+    }
+
+    fn file_buttons(&mut self, ui: &mut egui::Ui) {
+        if ui.button("Enviar archivo").clicked()
+            && let Some(path) = rfd::FileDialog::new()
+                .set_title("Seleccionar archivo")
+                .pick_file()
+        {
+            ui_logic::send_file(self, path);
+        }
+        if ui.button("Ver transferencias").clicked() {
+            self.file_transfer_manager.show_window = true;
+        }
     }
 
     /// Muestra el video remoto si está disponible, o un mensaje de espera si no lo está.

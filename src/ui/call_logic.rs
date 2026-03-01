@@ -6,7 +6,7 @@ use crate::media_capture_and_processing::media_pipeline::{
     BidirectionalMediaPipeline, FrameFeeds, MediaChannels,
 };
 use crate::media_capture_and_processing::multiplexing_n_demultiplexing::{
-    MessageType, UdpSocketDemultiplexerThread, UdpSocketMultiplexerThread, demultiplexing_function,
+    demultiplexing_function, MessageType, UdpSocketDemultiplexerThread, UdpSocketMultiplexerThread,
 };
 use crate::media_capture_and_processing::utils::{BorrowedBuffer, ConcurrentBufferPool};
 use crate::peer::errors::PeerError;
@@ -39,6 +39,29 @@ pub struct CallSetup {
     pub demux_thread: UdpSocketDemultiplexerThread,
     pub mux_thread: UdpSocketMultiplexerThread,
     pub is_muted: Arc<AtomicBool>,
+}
+
+struct MediaRxChannels {
+    rtp_video_rx: Receiver<BorrowedBuffer>,
+    rtp_audio_rx: Receiver<BorrowedBuffer>,
+    rtcp_rx: Receiver<BorrowedBuffer>,
+    sctp_rx: Receiver<BorrowedBuffer>,
+}
+
+struct MediaTxChannels {
+    rtp_video_tx: Sender<BorrowedBuffer>,
+    rtp_audio_tx: Sender<BorrowedBuffer>,
+    rtcp_tx: Sender<BorrowedBuffer>,
+    sctp_rx_tx: Sender<BorrowedBuffer>,
+    stat_tx: Sender<RtcpStats>,
+    local_frame_tx: mpsc::SyncSender<FrameRgb8>,
+    remote_frame_tx: mpsc::SyncSender<FrameRgb8>,
+}
+
+struct FrameRxChannels {
+    local_frame_rx: Receiver<FrameRgb8>,
+    remote_frame_rx: Receiver<FrameRgb8>,
+    stat_rx: Receiver<RtcpStats>,
 }
 
 /// Conectar y hacer login
@@ -296,35 +319,71 @@ fn get_ssrcs(peer: &Peer) -> Result<(u32, u32, u32, u32), String> {
 }
 
 /// Setup de pipelines de video (sender y receiver)
-fn setup_pipelines(
-    rtp_transport: IceTransport,
-    ssrc_sender: u32,
-    ssrc_receiver: u32,
-    audio_ssrc_sender: u32,
-    audio_ssrc_receiver: u32,
-    is_caller: bool,
-) -> Result<CallSetup, String> {
-    let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
-    logger.info("[Logic] Configurando pipeline bidireccional de video...");
-
-    let shutdown = Arc::new(RwLock::new(false));
-
+fn create_media_channels() -> (MediaTxChannels, MediaRxChannels, FrameRxChannels) {
     let (local_frame_tx, local_frame_rx) = mpsc::sync_channel(30);
     let (remote_frame_tx, remote_frame_rx) = mpsc::sync_channel(30);
     let (stat_tx, stat_rx) = mpsc::channel::<RtcpStats>();
-
     let (rtp_video_tx, rtp_video_rx) = mpsc::channel::<BorrowedBuffer>();
     let (rtp_audio_tx, rtp_audio_rx) = mpsc::channel::<BorrowedBuffer>();
     let (rtcp_tx, rtcp_rx) = mpsc::channel::<BorrowedBuffer>();
     let (sctp_rx_tx, sctp_rx) = mpsc::channel::<BorrowedBuffer>();
+    (
+        MediaTxChannels {
+            rtp_video_tx,
+            rtp_audio_tx,
+            rtcp_tx,
+            sctp_rx_tx,
+            stat_tx,
+            local_frame_tx,
+            remote_frame_tx,
+        },
+        MediaRxChannels {
+            rtp_video_rx,
+            rtp_audio_rx,
+            rtcp_rx,
+            sctp_rx,
+        },
+        FrameRxChannels {
+            local_frame_rx,
+            remote_frame_rx,
+            stat_rx,
+        },
+    )
+}
 
-    let map = std::collections::HashMap::from([
-        (MessageType::SRTP(ssrc_receiver), rtp_video_tx),
-        (MessageType::SRTP(audio_ssrc_receiver), rtp_audio_tx),
-        (MessageType::SRTCP, rtcp_tx),
-        (MessageType::SCTP, sctp_rx_tx),
-    ]);
+fn build_demux_map(
+    tx: &MediaTxChannels,
+    ssrc_receiver: u32,
+    audio_ssrc_receiver: u32,
+) -> std::collections::HashMap<MessageType, Sender<BorrowedBuffer>> {
+    std::collections::HashMap::from([
+        (MessageType::SRTP(ssrc_receiver), tx.rtp_video_tx.clone()),
+        (
+            MessageType::SRTP(audio_ssrc_receiver),
+            tx.rtp_audio_tx.clone(),
+        ),
+        (MessageType::SRTCP, tx.rtcp_tx.clone()),
+        (MessageType::SCTP, tx.sctp_rx_tx.clone()),
+    ])
+}
 
+fn create_demux_mux(
+    rtp_transport: &IceTransport,
+    tx: &MediaTxChannels,
+    ssrc_receiver: u32,
+    audio_ssrc_receiver: u32,
+    shutdown: Arc<RwLock<bool>>,
+) -> Result<
+    (
+        UdpSocketDemultiplexerThread,
+        UdpSocketMultiplexerThread,
+        Sender<Vec<u8>>,
+        Sender<Vec<u8>>,
+        Sender<Vec<u8>>,
+    ),
+    String,
+> {
+    let map = build_demux_map(tx, ssrc_receiver, audio_ssrc_receiver);
     let rtp_send_socket = rtp_transport
         .socket()
         .try_clone()
@@ -333,7 +392,6 @@ fn setup_pipelines(
         .socket()
         .try_clone()
         .map_err(|_| "fallo al clonar socket RTP recv".to_string())?;
-
     let buffer_pool = ConcurrentBufferPool::new(2048, 1000);
     let inactivity_timeout_ms = load_int_or_default("media", "socket_read_timeout_ms", 5000);
     let inactivity_timeout = if inactivity_timeout_ms > 0 {
@@ -348,113 +406,174 @@ fn setup_pipelines(
         rtp_recv_socket,
         inactivity_timeout,
     );
-
     let remote_rtp_addr = *rtp_transport.remote_addr();
     let mux_thread =
-        UdpSocketMultiplexerThread::new(rtp_send_socket, remote_rtp_addr, Some(shutdown.clone()));
-
+        UdpSocketMultiplexerThread::new(rtp_send_socket, remote_rtp_addr, Some(shutdown));
     let rtp_send_tx = mux_thread.request_sender();
     let rtcp_send_tx = mux_thread.request_sender();
     let sctp_send_tx = mux_thread.request_sender();
+    Ok((
+        demux_thread,
+        mux_thread,
+        rtp_send_tx,
+        rtcp_send_tx,
+        sctp_send_tx,
+    ))
+}
 
-    let (sctp_manager, sctp_rx_ui) = {
-        let remote_ip = rtp_transport.remote_addr().ip();
-        let local_ip = match rtp_transport.socket().local_addr() {
-            Ok(addr) => addr.ip(),
-            Err(e) => {
-                logger.error(&format!("[SCTP] Error obteniendo dirección local: {}", e));
-                std::net::IpAddr::V4(std::net::Ipv4Addr::new(0, 0, 0, 0))
-            }
-        };
-
-        let local_sctp_port = if is_caller { 9001 } else { 9002 };
-        let remote_sctp_port = if is_caller { 9002 } else { 9001 };
-
-        let local_addr = SocketAddr::new(local_ip, local_sctp_port);
-        let remote_addr = SocketAddr::new(remote_ip, remote_sctp_port);
-
-        logger.info(&format!(
-            "[SCTP] Inicializando SCTP en socket compartido: local={}, remote={}",
-            local_addr, remote_addr
-        ));
-
-        let (sctp_to_network_tx, sctp_to_network_rx) = mpsc::channel::<Vec<u8>>();
-
-        let logger_tx = logger.clone();
-        thread::spawn(move || {
-            logger_tx.info("[SCTP-ADAPTER-TX] Thread de conversión iniciado");
-            while let Ok(vec) = sctp_to_network_rx.recv() {
-                if sctp_send_tx.send(vec).is_err() {
-                    logger_tx.error("[SCTP-ADAPTER-TX] Canal cerrado, terminando");
-                    break;
-                }
-            }
-            logger_tx.info("[SCTP-ADAPTER-TX] Thread terminado");
-        });
-
-        match init_sctp_shared_socket(local_addr, remote_addr, sctp_rx, sctp_to_network_tx) {
-            Ok((manager, rx)) => {
-                logger.info("[SCTP] SCTP inicializado exitosamente en socket compartido");
-                (Some(manager), Some(rx))
-            }
-            Err(e) => {
-                logger.error(&format!("[SCTP] Error inicializando SCTP: {}", e));
-                (None, None)
-            }
+fn resolve_sctp_addrs(
+    rtp_transport: &IceTransport,
+    is_caller: bool,
+    logger: &SimpleLogger,
+) -> (SocketAddr, SocketAddr) {
+    let remote_ip = rtp_transport.remote_addr().ip();
+    let local_ip = match rtp_transport.socket().local_addr() {
+        Ok(addr) => addr.ip(),
+        Err(e) => {
+            logger.error(&format!("[SCTP] Error obteniendo dirección local: {}", e));
+            std::net::IpAddr::V4(std::net::Ipv4Addr::new(0, 0, 0, 0))
         }
     };
+    let local_sctp_port = if is_caller { 9001 } else { 9002 };
+    let remote_sctp_port = if is_caller { 9002 } else { 9001 };
+    (
+        SocketAddr::new(local_ip, local_sctp_port),
+        SocketAddr::new(remote_ip, remote_sctp_port),
+    )
+}
 
+fn init_sctp_block(
+    rtp_transport: &IceTransport,
+    sctp_rx: Receiver<BorrowedBuffer>,
+    sctp_send_tx: Sender<Vec<u8>>,
+    is_caller: bool,
+    logger: &SimpleLogger,
+) -> (Option<SctpManager>, Option<Receiver<UiEvent>>) {
+    let (local_addr, remote_addr) = resolve_sctp_addrs(rtp_transport, is_caller, logger);
+    logger.info(&format!(
+        "[SCTP] Inicializando SCTP: local={}, remote={}",
+        local_addr, remote_addr
+    ));
+    let (sctp_to_network_tx, sctp_to_network_rx) = mpsc::channel::<Vec<u8>>();
+    let logger_tx = logger.clone();
+    thread::spawn(move || {
+        logger_tx.info("[SCTP-ADAPTER-TX] Thread iniciado");
+        while let Ok(vec) = sctp_to_network_rx.recv() {
+            if sctp_send_tx.send(vec).is_err() {
+                break;
+            }
+        }
+    });
+    match init_sctp_shared_socket(local_addr, remote_addr, sctp_rx, sctp_to_network_tx) {
+        Ok((manager, rx)) => {
+            logger.info("[SCTP] SCTP inicializado exitosamente");
+            (Some(manager), Some(rx))
+        }
+        Err(e) => {
+            logger.error(&format!("[SCTP] Error: {}", e));
+            (None, None)
+        }
+    }
+}
+
+fn start_pipeline_thread(
+    mut pipeline: BidirectionalMediaPipeline,
+    frames: FrameFeeds,
+    rx: MediaRxChannels,
+    rtp_send_tx: Sender<Vec<u8>>,
+    rtcp_send_tx: Sender<Vec<u8>>,
+    is_muted: Arc<AtomicBool>,
+) {
+    thread::spawn(move || {
+        if let Err(e) = pipeline.start(
+            frames,
+            MediaChannels {
+                rtp_video_rx: rx.rtp_video_rx,
+                rtp_audio_rx: rx.rtp_audio_rx,
+                rtcp_rx: rx.rtcp_rx,
+                rtp_send_tx,
+                rtcp_send_tx,
+            },
+            Some(is_muted),
+        ) {
+            SimpleLogger::new("PIPELINE-THREAD", "videocall.log")
+                .error(&format!("[PIPELINE-THREAD] Error: {:?}", e));
+        }
+    });
+}
+
+fn init_pipeline(
+    pipeline: &mut BidirectionalMediaPipeline,
+    rtp_transport: &IceTransport,
+    is_caller: bool,
+) -> Result<(), String> {
+    let keying_material = rtp_transport
+        .get_srtp_keying_material()
+        .map_err(|e| format!("Error exportando claves SRTP: {}", e))?;
+    pipeline
+        .initialize_srtp(&keying_material, is_caller)
+        .map_err(|e| format!("Error initializing SRTP: {:?}", e))?;
+    Ok(())
+}
+
+fn setup_pipelines(
+    rtp_transport: IceTransport,
+    ssrc_sender: u32,
+    ssrc_receiver: u32,
+    audio_ssrc_sender: u32,
+    audio_ssrc_receiver: u32,
+    is_caller: bool,
+) -> Result<CallSetup, String> {
+    let logger = SimpleLogger::new("CALL_LOGIC", "videocall.log");
+    let shutdown = Arc::new(RwLock::new(false));
+    let (tx, rx, frame_rx) = create_media_channels();
+    let MediaRxChannels {
+        rtp_video_rx,
+        rtp_audio_rx,
+        rtcp_rx,
+        sctp_rx,
+    } = rx;
+    let (demux_thread, mux_thread, rtp_send_tx, rtcp_send_tx, sctp_send_tx) = create_demux_mux(
+        &rtp_transport,
+        &tx,
+        ssrc_receiver,
+        audio_ssrc_receiver,
+        Arc::clone(&shutdown),
+    )?;
+    let (sctp_manager, sctp_rx_ui) =
+        init_sctp_block(&rtp_transport, sctp_rx, sctp_send_tx, is_caller, &logger);
     let mut pipeline = BidirectionalMediaPipeline::new(
         ssrc_sender,
         ssrc_receiver,
         audio_ssrc_sender,
         audio_ssrc_receiver,
         Arc::clone(&shutdown),
-        Some(stat_tx),
+        Some(tx.stat_tx),
     );
-
-    let keying_material = rtp_transport.get_srtp_keying_material().map_err(|e| {
-        logger.error(&format!("Error exportando claves SRTP: {}", e));
-        format!("Error exportando claves SRTP: {}", e)
-    })?;
-
-    pipeline
-        .initialize_srtp(&keying_material, is_caller)
-        .map_err(|e| {
-            logger.error(&format!("Error inicializando SRTP: {:?}", e));
-            format!("Error initializing SRTP: {:?}", e)
-        })?;
-    logger.info("[Logic] Claves SRTP inicializadas correctamente");
-
+    init_pipeline(&mut pipeline, &rtp_transport, is_caller)?;
     let is_muted = Arc::new(AtomicBool::new(false));
-    let is_muted_clone = Arc::clone(&is_muted);
-
-    thread::spawn(move || {
-        if let Err(e) = pipeline.start(
-            FrameFeeds {
-                local: Some(local_frame_tx),
-                remote: remote_frame_tx,
-            },
-            MediaChannels {
-                rtp_video_rx,
-                rtp_audio_rx,
-                rtcp_rx,
-                rtp_send_tx,
-                rtcp_send_tx,
-            },
-            Some(is_muted_clone),
-        ) {
-            let logger = SimpleLogger::new("PIPELINE-THREAD", "videocall.log");
-            logger.error(&format!("[PIPELINE-THREAD] Error: {:?}", e));
-        }
-    });
-    logger.info("[Logic] Pipeline iniciado en thread separado");
-
+    let rx = MediaRxChannels {
+        rtp_video_rx,
+        rtp_audio_rx,
+        rtcp_rx,
+        sctp_rx: mpsc::channel().1,
+    };
+    start_pipeline_thread(
+        pipeline,
+        FrameFeeds {
+            local: Some(tx.local_frame_tx),
+            remote: tx.remote_frame_tx,
+        },
+        rx,
+        rtp_send_tx,
+        rtcp_send_tx,
+        Arc::clone(&is_muted),
+    );
     Ok(CallSetup {
-        remote_frame_rx,
-        local_frame_rx,
+        remote_frame_rx: frame_rx.remote_frame_rx,
+        local_frame_rx: frame_rx.local_frame_rx,
         shutdown,
-        stat_rx: Some(stat_rx),
+        stat_rx: Some(frame_rx.stat_rx),
         sctp_manager,
         sctp_rx: sctp_rx_ui,
         demux_thread,
@@ -462,8 +581,6 @@ fn setup_pipelines(
         is_muted,
     })
 }
-
-// Funciones SCTP para socket compartido
 
 /// Inicializar SCTP usando canales (sin socket propio)
 fn init_sctp_shared_socket(

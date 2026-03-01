@@ -117,7 +117,7 @@ impl FileTransferManager {
         self.transfers.push(transfer);
         self.show_window = true;
     }
-    /// actualiza el progreso de una transferencia, estableciendo el estado a "Enviando" o "Recibiendo" si aún no se ha establecido.
+
     pub fn update_progress(&mut self, stream_id: u16, bytes_transferred: u64) {
         if let Some(transfer) = self.find_by_stream_id_mut(stream_id) {
             transfer.bytes_transferred = bytes_transferred;
@@ -132,24 +132,20 @@ impl FileTransferManager {
         }
     }
 
-    /// Establece el estado de una transferencia, como "Completado", "Fallido", "Rechazado" o "Cancelado".
     pub fn set_state(&mut self, stream_id: u16, state: FileTransferState) {
         if let Some(transfer) = self.find_by_stream_id_mut(stream_id) {
             transfer.state = state;
         }
     }
 
-    /// Busca una transferencia por su stream_id, devolviendo una referencia a la transferencia si se encuentra.
     pub fn find_by_stream_id(&self, stream_id: u16) -> Option<&FileTransferItem> {
         self.transfers.iter().find(|t| t.stream_id == stream_id)
     }
 
-    /// Busca una transferencia por su stream_id.
     pub fn find_by_stream_id_mut(&mut self, stream_id: u16) -> Option<&mut FileTransferItem> {
         self.transfers.iter_mut().find(|t| t.stream_id == stream_id)
     }
 
-    /// Toma el canal de respuesta
     pub fn take_response_tx(&mut self, stream_id: u16) -> Option<Sender<UiEvent>> {
         if let Some(transfer) = self.find_by_stream_id_mut(stream_id) {
             transfer.response_tx.take()
@@ -158,7 +154,6 @@ impl FileTransferManager {
         }
     }
 
-    /// Muestra la ventana de transferencias de archivos, permitiendo al usuario aceptar, rechazar o cancelar transferencias.
     pub fn show_ui(&mut self, ctx: &egui::Context) -> Option<FileTransferAction> {
         let mut action = None;
         let mut is_open = self.show_window;
@@ -183,10 +178,57 @@ impl FileTransferManager {
         action
     }
 
-    /// muestra la lista de transferencias
+    fn show_transfer_info(ui: &mut egui::Ui, transfer: &FileTransferItem) {
+        ui.label(egui::RichText::new(&transfer.filename).strong().size(16.0));
+        ui.horizontal(|ui| {
+            ui.label(format!(
+                "{} / {}",
+                transfer.formatted_transferred(),
+                transfer.formatted_size()
+            ));
+            ui.label("|");
+            ui.colored_label(transfer.state_color(), transfer.state_text());
+        });
+        if transfer.state == FileTransferState::Sending
+            || transfer.state == FileTransferState::Receiving
+        {
+            let progress = transfer.progress_percentage() / 100.0;
+            ui.add(
+                egui::ProgressBar::new(progress)
+                    .show_percentage()
+                    .animate(true),
+            );
+        }
+    }
+
+    fn show_transfer_buttons(
+        ui: &mut egui::Ui,
+        transfer: &FileTransferItem,
+    ) -> Option<FileTransferAction> {
+        let mut action = None;
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if transfer.is_incoming && transfer.state == FileTransferState::WaitingAccept {
+                if ui.button("Aceptar").clicked() {
+                    action = Some(FileTransferAction::Accept(transfer.stream_id));
+                }
+                if ui.button("Rechazar").clicked() {
+                    action = Some(FileTransferAction::Reject(transfer.stream_id));
+                }
+            } else if matches!(
+                transfer.state,
+                FileTransferState::Sending
+                    | FileTransferState::Receiving
+                    | FileTransferState::WaitingAccept
+            ) && ui.button("Cancelar").clicked()
+            {
+                action = Some(FileTransferAction::Cancel(transfer.stream_id));
+            }
+        });
+        action
+    }
+
     fn show_transfers_list(&mut self, ui: &mut egui::Ui) -> Option<FileTransferAction> {
         let mut action = None;
-
         egui::ScrollArea::vertical()
             .auto_shrink([false; 2])
             .show(ui, |ui| {
@@ -194,69 +236,20 @@ impl FileTransferManager {
                     ui.group(|ui| {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
-                                ui.label(
-                                    egui::RichText::new(&transfer.filename).strong().size(16.0),
-                                );
-
-                                ui.horizontal(|ui| {
-                                    ui.label(format!(
-                                        "{} / {}",
-                                        transfer.formatted_transferred(),
-                                        transfer.formatted_size()
-                                    ));
-                                    ui.label("|");
-                                    ui.colored_label(transfer.state_color(), transfer.state_text());
-                                });
-
-                                if transfer.state == FileTransferState::Sending
-                                    || transfer.state == FileTransferState::Receiving
-                                {
-                                    let progress = transfer.progress_percentage() / 100.0;
-                                    ui.add(
-                                        egui::ProgressBar::new(progress)
-                                            .show_percentage()
-                                            .animate(true),
-                                    );
-                                }
+                                Self::show_transfer_info(ui, transfer);
                             });
-
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if transfer.is_incoming
-                                        && transfer.state == FileTransferState::WaitingAccept
-                                    {
-                                        if ui.button("Aceptar").clicked() {
-                                            action = Some(FileTransferAction::Accept(
-                                                transfer.stream_id,
-                                            ));
-                                        }
-                                        if ui.button("Rechazar").clicked() {
-                                            action = Some(FileTransferAction::Reject(
-                                                transfer.stream_id,
-                                            ));
-                                        }
-                                    } else if (transfer.state == FileTransferState::Sending
-                                        || transfer.state == FileTransferState::Receiving
-                                        || transfer.state == FileTransferState::WaitingAccept)
-                                        && ui.button("Cancelar").clicked()
-                                    {
-                                        action =
-                                            Some(FileTransferAction::Cancel(transfer.stream_id));
-                                    }
-                                },
-                            );
+                            if let Some(a) = Self::show_transfer_buttons(ui, transfer) {
+                                action = Some(a);
+                            }
                         });
                     });
-
                     ui.add_space(8.0);
                 }
             });
-
         action
     }
 
-    /// busca una transferencia por su path, devolviendo el stream_id si se encuentra una transferencia con ese path.
+    // Busca una transferencia por su path y devuelve el stram id
     pub fn find_by_path(&self, path: &std::path::Path) -> Option<u16> {
         let filename = path.file_name()?.to_str()?;
         self.transfers
@@ -272,7 +265,6 @@ pub enum FileTransferAction {
     Cancel(u16),
 }
 
-/// Lógica relacionada con la transferencia de archivos
 fn format_bytes(bytes: u64) -> String {
     const KB: u64 = 1024;
     const MB: u64 = KB * 1024;

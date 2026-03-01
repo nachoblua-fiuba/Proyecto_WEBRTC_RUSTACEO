@@ -143,23 +143,8 @@ impl AVSyncManager {
             seconds + fraction
         };
 
-        // Calcular la correccion de drift si tenemos una referencia previa
-        if let (Some(first_ntp), Some(start_time)) = (self.first_audio_ntp, self.audio_start_time) {
-            let elapsed = start_time.elapsed().as_secs_f64();
-            let expected_ntp = first_ntp + elapsed + self.drift_correction_secs;
-            let actual_ntp = ntp_secs;
-            let drift = actual_ntp - expected_ntp;
-
-            // Solamente aplicar correccion si el drift es significativo (> 10ms) pero no enorme (< 500ms)
-            if drift.abs() > 0.010 && drift.abs() < 0.500 {
-                self.drift_correction_secs += drift;
-                logger.info(&format!(
-                    "AUDIO drift correction applied: {:.1}ms (total correction: {:.1}ms)",
-                    drift * 1000.0,
-                    self.drift_correction_secs * 1000.0
-                ));
-            }
-        }
+        // Calcular y aplicar la correccion de drift si tenemos una referencia previa
+        self.apply_drift_correction(ntp_secs);
 
         self.audio_mapping = Some(SyncMapping::new(
             ntp_timestamp,
@@ -172,8 +157,6 @@ impl AVSyncManager {
             ntp_timestamp, ntp_secs, rtp_timestamp
         ));
 
-        // importante: Cuando recibimos un SR de audio, también inicializamos el tracking de playout de audio
-        // Esto asume que el audio se está reproduciendo a medida que llega (lo cual es tipico), y nos da una referencia de tiempo para interpolar la posicion de audio en el futuro.
         if self.first_audio_ntp.is_none() {
             self.first_audio_ntp = Some(ntp_secs);
             self.audio_start_time = Some(Instant::now());
@@ -184,6 +167,20 @@ impl AVSyncManager {
         }
 
         self.check_sync_ready();
+    }
+
+    fn apply_drift_correction(&mut self, ntp_secs: f64) {
+        if let (Some(first_ntp), Some(start_time)) = (self.first_audio_ntp, self.audio_start_time) {
+            let elapsed = start_time.elapsed().as_secs_f64();
+            let expected_ntp = first_ntp + elapsed + self.drift_correction_secs;
+            let actual_ntp = ntp_secs;
+            let drift = actual_ntp - expected_ntp;
+
+            // Solamente aplicar correccion si el drift es significativo (> 10ms) pero no enorme (< 500ms)
+            if drift.abs() > 0.010 && drift.abs() < 0.500 {
+                self.drift_correction_secs += drift;
+            }
+        }
     }
 
     fn check_sync_ready(&mut self) {
@@ -262,11 +259,7 @@ impl AVSyncManager {
 
         // Si sync no esta lista, reproducir el video
         if !self.sync_ready {
-            logger.debug(&format!(
-                "Sync not ready - video_mapping: {}, audio_mapping: {}",
-                self.video_mapping.is_some(),
-                self.audio_mapping.is_some()
-            ));
+            logger.debug("Sync not ready");
             return SyncDecision::Play;
         }
 
@@ -296,17 +289,11 @@ impl AVSyncManager {
 
                 // Loggear cada decision para debugging
                 logger.debug(&format!(
-                    "SYNC DECISION: offset={:.1}ms -> {:?}{}",
+                    "SYNC DECISION: offset={:.1}ms -> {:?}",
                     offset_ms,
-                    decision,
-                    if self.debug_only {
-                        " (DEBUG_ONLY - returning Play)"
-                    } else {
-                        ""
-                    }
+                    decision
                 ));
 
-                // En modo debug, siempre retornar Play para no afectar la reproducción
                 if self.debug_only {
                     return SyncDecision::Play;
                 }
@@ -315,7 +302,7 @@ impl AVSyncManager {
             }
             None => {
                 logger.debug("No sync offset available, playing");
-                SyncDecision::Play // No sync data, play
+                SyncDecision::Play
             }
         }
     }

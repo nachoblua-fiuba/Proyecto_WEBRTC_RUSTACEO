@@ -30,7 +30,6 @@ impl UdpSocketDemultiplexerThread {
         let shutdown_signal = Arc::new(RwLock::new(false));
         let shutdown_signal_clone = shutdown_signal.clone();
 
-        // Set socket timeout to the inactivity timeout (if provided)
         let _ = reader.set_read_timeout(inactivity_timeout);
 
         let handle = std::thread::spawn(move || {

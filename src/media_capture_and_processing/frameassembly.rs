@@ -180,16 +180,7 @@ impl RtpFrameAssembler {
         }
 
         // verificar si es un paquete FU-A y trackear el Start bit
-        if !packet_info.payload.is_empty() {
-            let nal_type = packet_info.payload[0] & 0x1F;
-            if nal_type == 28 && packet_info.payload.len() >= 2 {
-                frame.has_fu_packets = true;
-                let fu_header = packet_info.payload[1];
-                if (fu_header & 0x80) != 0 {
-                    frame.has_fu_start = true;
-                }
-            }
-        }
+        Self::is_packet_fua_and_track(&packet_info, frame);
 
         // actualizar last_seq si este es un paquete con bit marker
         if packet_info.marker {
@@ -203,6 +194,19 @@ impl RtpFrameAssembler {
 
         // verificar si hay frames listos
         self.try_extract_completed_frame()
+    }
+
+    fn is_packet_fua_and_track(packet: &RtpPacketInfo, frame: &mut FrameInProgress) {
+        if !packet.payload.is_empty() {
+            let nal_type = packet.payload[0] & 0x1F;
+            if nal_type == 28 && packet.payload.len() >= 2 {
+                frame.has_fu_packets = true;
+                let fu_header = packet.payload[1];
+                if (fu_header & 0x80) != 0 {
+                    frame.has_fu_start = true;
+                }
+            }
+        }
     }
 
     /// verificar si un paquete llego demasiado tarde como para ser util

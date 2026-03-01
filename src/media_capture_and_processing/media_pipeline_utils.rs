@@ -1,5 +1,6 @@
 use super::frame_encoding::EncodedFrame;
 use crate::logging::logger::Logger;
+use crate::media_capture_and_processing::avsync::SharedAVSync;
 use crate::media_capture_and_processing::media_pipeline::{
     BidirectionalMediaPipeline, RtcpHandlerContext, RtcpMessage,
 };
@@ -210,78 +211,85 @@ impl BidirectionalMediaPipeline {
         }
     }
 
+    /// Procesa un SR de video: actualiza stats y A/V sync mapping
+    fn handle_video_sr(
+        rtcp: &Rtcp,
+        sender_info: &crate::rtp_tools::rtcp::SenderInfo,
+        stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
+        avsync: &SharedAVSync,
+        logger: &Logger,
+    ) {
+        logger.info(&format!(
+            "Video SR recibido: NTP={}, RTP={}",
+            sender_info.ntp_timestamp, sender_info.rtp_timestamp
+        ));
+        if let Ok(mut tracker) = stats_tracker.lock() {
+            tracker.process_incoming_sr(rtcp);
+        }
+        if let Ok(mut sync) = avsync.write() {
+            sync.update_video_mapping(sender_info.ntp_timestamp, sender_info.rtp_timestamp);
+        }
+    }
+
+    /// Procesa un SR de audio: actualiza stats y A/V sync mapping
+    fn handle_audio_sr(
+        rtcp: &Rtcp,
+        sender_info: &crate::rtp_tools::rtcp::SenderInfo,
+        audio_stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
+        avsync: &SharedAVSync,
+        logger: &Logger,
+    ) {
+        logger.info(&format!(
+            "Audio SR recibido: NTP={}, RTP={}",
+            sender_info.ntp_timestamp, sender_info.rtp_timestamp
+        ));
+        if let Ok(mut tracker) = audio_stats_tracker.lock() {
+            tracker.process_incoming_sr(rtcp);
+        }
+        if let Ok(mut sync) = avsync.write() {
+            sync.update_audio_mapping(sender_info.ntp_timestamp, sender_info.rtp_timestamp);
+        }
+    }
+
+    /// Procesa un paquete SR entrante
+    fn handle_sr(rtcp: &Rtcp, ctx: &RtcpHandlerContext, logger: &Logger) {
+        if let Some(ref sender_info) = rtcp.sender_info {
+            let ssrc = rtcp.ssrc_emisor;
+
+            if ssrc == ctx.remote_video_ssrc {
+                Self::handle_video_sr(rtcp, sender_info, ctx.stats_tracker, ctx.avsync, logger);
+            } else if ssrc == ctx.remote_audio_ssrc {
+                Self::handle_audio_sr(rtcp, sender_info, ctx.audio_stats_tracker, ctx.avsync, logger);
+            } else {
+                logger.info(&format!(
+                    "SR recibido de SSRC desconocido: {:08X} (expected video={:08X} or audio={:08X})",
+                    ssrc, ctx.remote_video_ssrc, ctx.remote_audio_ssrc
+                ));
+            }
+        }
+    }
+
     /// manejar un paquete RTCP individual
     pub(crate) fn handle_rtcp_packet(rtcp: &Rtcp, ctx: &RtcpHandlerContext) -> bool {
-        let RtcpHandlerContext {
-            stats_tracker,
-            audio_stats_tracker,
-            avsync,
-            remote_video_ssrc,
-            remote_audio_ssrc,
-            pli_tx,
-            local_ssrc,
-            shutdown_lock,
-        } = ctx;
-
         let logger = Logger::new("BIDIR-RTCP", "media_call.log");
-        if rtcp.es_sr() {
-            // Extraemos sender info para A/V sync
-            if let Some(ref sender_info) = rtcp.sender_info {
-                let ssrc = rtcp.ssrc_emisor;
 
-                // Update A/V sync mapping based on which stream sent this SR
-                if ssrc == *remote_video_ssrc {
-                    logger.info(&format!(
-                        "Video SR recibido: NTP={}, RTP={}",
-                        sender_info.ntp_timestamp, sender_info.rtp_timestamp
-                    ));
-                    if let Ok(mut tracker) = stats_tracker.lock() {
-                        tracker.process_incoming_sr(rtcp);
-                    }
-                    // Updateamos video sync mapping
-                    if let Ok(mut sync) = avsync.write() {
-                        sync.update_video_mapping(
-                            sender_info.ntp_timestamp,
-                            sender_info.rtp_timestamp,
-                        );
-                    }
-                } else if ssrc == *remote_audio_ssrc {
-                    logger.info(&format!(
-                        "Audio SR recibido: NTP={}, RTP={}",
-                        sender_info.ntp_timestamp, sender_info.rtp_timestamp
-                    ));
-                    if let Ok(mut tracker) = audio_stats_tracker.lock() {
-                        tracker.process_incoming_sr(rtcp);
-                    }
-                    // Updateamos audio sync mapping
-                    if let Ok(mut sync) = avsync.write() {
-                        sync.update_audio_mapping(
-                            sender_info.ntp_timestamp,
-                            sender_info.rtp_timestamp,
-                        );
-                    }
-                } else {
-                    logger.info(&format!(
-                        "SR recibido de SSRC desconocido: {:08X} (expected video={:08X} or audio={:08X})",
-                        ssrc, *remote_video_ssrc, *remote_audio_ssrc
-                    ));
-                }
-            }
+        if rtcp.es_sr() {
+            Self::handle_sr(rtcp, ctx, &logger);
         } else if rtcp.es_rr() {
             logger.info("RR recibido");
-            if let Ok(mut tracker) = stats_tracker.lock() {
+            if let Ok(mut tracker) = ctx.stats_tracker.lock() {
                 tracker.process_incoming_rr(rtcp);
             }
         } else if rtcp.es_pli() {
             if let Some(ssrc_media) = rtcp.ssrc_media
-                && ssrc_media == *local_ssrc
+                && ssrc_media == ctx.local_ssrc
             {
                 logger.info("PLI recibido para nuestro stream");
-                let _ = pli_tx.send(());
+                let _ = ctx.pli_tx.send(());
             }
         } else if rtcp.es_bye() {
             logger.info("BYE recibido");
-            utils::trigger_shutdown(shutdown_lock);
+            utils::trigger_shutdown(ctx.shutdown_lock);
             return true;
         }
         false

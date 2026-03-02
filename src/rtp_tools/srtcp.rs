@@ -90,17 +90,29 @@ impl SrtcpContext {
         Ok(srtcp_packet)
     }
 
-    fn verify_auth_tag(&self, packet_without_tag: &[u8], received_auth_tag: &[u8], index_offset: usize) -> Result<(), SrtpError> {
+    fn verify_auth_tag(
+        &self,
+        packet_without_tag: &[u8],
+        received_auth_tag: &[u8],
+        index_offset: usize,
+    ) -> Result<(), SrtpError> {
         let computed_auth_tag = self.compute_auth_tag(packet_without_tag)?;
         if !openssl::memcmp::eq(&computed_auth_tag[0..10], received_auth_tag) {
             let logger = Logger::new("SRTCP", "rtp.log");
-            logger.error(&format!("autenticacion fallida para paquete RTCP index={}", index_offset));
+            logger.error(&format!(
+                "autenticacion fallida para paquete RTCP index={}",
+                index_offset
+            ));
             return Err(SrtpError::AuthenticationFailed);
         }
         Ok(())
     }
 
-    fn extract_and_validate_index(&self, srtcp_packet: &[u8], index_offset: usize) -> Result<u32, SrtpError> {
+    fn extract_and_validate_index(
+        &self,
+        srtcp_packet: &[u8],
+        index_offset: usize,
+    ) -> Result<u32, SrtpError> {
         let index_with_e = u32::from_be_bytes([
             srtcp_packet[index_offset],
             srtcp_packet[index_offset + 1],
@@ -111,20 +123,33 @@ impl SrtcpContext {
 
         if !self.check_replay(srtcp_index) {
             let logger = Logger::new("SRTCP", "rtp.log");
-            logger.error(&format!("ataque de replay detectado en RTCP, index={}", srtcp_index));
+            logger.error(&format!(
+                "ataque de replay detectado en RTCP, index={}",
+                srtcp_index
+            ));
             return Err(SrtpError::ReplayDetected);
         }
         Ok(srtcp_index)
     }
 
-    fn decrypt_rtcp_payload(&self, encrypted_payload: &[u8], ssrc: u32, srtcp_index: u32) -> Result<Vec<u8>, SrtpError> {
+    fn decrypt_rtcp_payload(
+        &self,
+        encrypted_payload: &[u8],
+        ssrc: u32,
+        srtcp_index: u32,
+    ) -> Result<Vec<u8>, SrtpError> {
         let iv = self.generate_iv(ssrc, srtcp_index);
-        encrypt(Cipher::aes_128_ctr(), &self.session_enc_key, Some(&iv), encrypted_payload)
-            .map_err(|e| {
-                let logger = Logger::new("SRTCP", "rtp.log");
-                logger.error(&format!("fallo en descifrado AES-CTR: {:?}", e));
-                SrtpError::DecryptionFailed
-            })
+        encrypt(
+            Cipher::aes_128_ctr(),
+            &self.session_enc_key,
+            Some(&iv),
+            encrypted_payload,
+        )
+        .map_err(|e| {
+            let logger = Logger::new("SRTCP", "rtp.log");
+            logger.error(&format!("fallo en descifrado AES-CTR: {:?}", e));
+            SrtpError::DecryptionFailed
+        })
     }
 
     /// desprotege un paquete SRTCP

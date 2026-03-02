@@ -483,20 +483,28 @@ impl BidirectionalMediaPipeline {
         ));
 
         // Inicializar intervalos y estado
-        let sr_interval = Duration::from_secs(load_usize_or_default("rtcp", "sr_interval_secs", 5) as u64);
-        let stats_report_interval = Duration::from_secs(load_usize_or_default("rtcp", "stats_report_interval_secs", 10) as u64);
-        let rtcp_buffer_size = load_usize_or_default("rtcp", "rtcp_recv_buffer_size", 1500);
+        let sr_interval =
+            Duration::from_secs(load_usize_or_default("rtcp", "sr_interval_secs", 5) as u64);
+        let stats_report_interval =
+            Duration::from_secs(
+                load_usize_or_default("rtcp", "stats_report_interval_secs", 10) as u64,
+            );
         let rtcp_loop_sleep_ms = load_int_or_default("rtcp", "rtcp_loop_sleep_ms", 10);
 
         let mut last_sr_time = Instant::now();
         let mut last_stats_report = Instant::now();
         let mut current_timestamp: u32 = 0;
         let mut pending_pli = false;
-        let mut rtcp_buffer = vec![0u8; rtcp_buffer_size];
 
         loop {
             if utils::check_shutdown(&shutdown_lock) {
-                Self::send_shutdown_bye(&socket_tx, local_ssrc, local_audio_ssrc, &mut srtcp_send, &mut srtcp_send_audio);
+                Self::send_shutdown_bye(
+                    &socket_tx,
+                    local_ssrc,
+                    local_audio_ssrc,
+                    &mut srtcp_send,
+                    &mut srtcp_send_audio,
+                );
                 break Ok(());
             }
 
@@ -510,10 +518,23 @@ impl BidirectionalMediaPipeline {
             }
 
             // enviar SR periodico con bloque RR
-            Self::send_periodic_sr(&socket_tx, current_timestamp, (&stats_tracker, &audio_stats_tracker), &mut srtcp_send, &mut srtcp_send_audio, &mut last_sr_time, sr_interval);
+            Self::send_periodic_sr(
+                &socket_tx,
+                current_timestamp,
+                (&stats_tracker, &audio_stats_tracker),
+                &mut srtcp_send,
+                &mut srtcp_send_audio,
+                &mut last_sr_time,
+                sr_interval,
+            );
 
             // snapshot de estadisticas periodico para monitoreo
-            Self::log_periodic_stats(&stats_tracker, &audio_stats_tracker, &mut last_stats_report, stats_report_interval);
+            Self::log_periodic_stats(
+                &stats_tracker,
+                &audio_stats_tracker,
+                &mut last_stats_report,
+                stats_report_interval,
+            );
 
             // recibir y manejar paquetes RTCP entrantes
             let handler_ctx = RtcpHandlerContext {
@@ -526,7 +547,12 @@ impl BidirectionalMediaPipeline {
                 local_ssrc,
                 shutdown_lock: &shutdown_lock,
             };
-            if Self::receive_and_handle_rtcp(&socket_rx, &mut srtcp_recv, &mut srtcp_recv_audio, &handler_ctx, &mut rtcp_buffer) {
+            if Self::receive_and_handle_rtcp(
+                &socket_rx,
+                &mut srtcp_recv,
+                &mut srtcp_recv_audio,
+                &handler_ctx,
+            ) {
                 break Ok(());
             }
 

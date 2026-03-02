@@ -290,8 +290,7 @@ impl AVSyncManager {
                 // Loggear cada decision para debugging
                 logger.debug(&format!(
                     "SYNC DECISION: offset={:.1}ms -> {:?}",
-                    offset_ms,
-                    decision
+                    offset_ms, decision
                 ));
 
                 if self.debug_only {

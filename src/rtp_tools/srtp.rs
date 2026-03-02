@@ -117,7 +117,11 @@ impl SrtpContext {
     }
 
     fn verify_srtp_auth_tag(
-        &self, packet_without_tag: &[u8], received_auth_tag: &[u8], roc: u32, seq: u16
+        &self,
+        packet_without_tag: &[u8],
+        received_auth_tag: &[u8],
+        roc: u32,
+        seq: u16,
     ) -> Result<(), SrtpError> {
         let computed_auth_tag = self.compute_auth_tag(packet_without_tag, roc)?;
         if !openssl::memcmp::eq(&computed_auth_tag[0..10], received_auth_tag) {
@@ -131,20 +135,33 @@ impl SrtpContext {
     fn validate_replay(&self, packet_index: u64) -> Result<(), SrtpError> {
         if !self.check_replay(packet_index) {
             let logger = Logger::new("SRTP", "rtp.log");
-            logger.error(&format!("ataque de replay detectado, packet_index={}", packet_index));
+            logger.error(&format!(
+                "ataque de replay detectado, packet_index={}",
+                packet_index
+            ));
             return Err(SrtpError::ReplayDetected);
         }
         Ok(())
     }
 
-    fn decrypt_rtp_payload(&self, encrypted_payload: &[u8], ssrc: u32, packet_index: u64) -> Result<Vec<u8>, SrtpError> {
+    fn decrypt_rtp_payload(
+        &self,
+        encrypted_payload: &[u8],
+        ssrc: u32,
+        packet_index: u64,
+    ) -> Result<Vec<u8>, SrtpError> {
         let iv = self.generate_iv(ssrc, packet_index);
-        encrypt(Cipher::aes_128_ctr(), &self.session_enc_key, Some(&iv), encrypted_payload)
-            .map_err(|e| {
-                let logger = Logger::new("SRTP", "rtp.log");
-                logger.error(&format!("fallo en descifrado AES-CTR: {:?}", e));
-                SrtpError::DecryptionFailed
-            })
+        encrypt(
+            Cipher::aes_128_ctr(),
+            &self.session_enc_key,
+            Some(&iv),
+            encrypted_payload,
+        )
+        .map_err(|e| {
+            let logger = Logger::new("SRTP", "rtp.log");
+            logger.error(&format!("fallo en descifrado AES-CTR: {:?}", e));
+            SrtpError::DecryptionFailed
+        })
     }
 
     fn update_sequence_state(&mut self, seq: u16, roc: u32, packet_index: u64) {

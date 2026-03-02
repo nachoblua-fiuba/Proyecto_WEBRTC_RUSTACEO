@@ -41,7 +41,7 @@ pub struct DtlsTransport {
     is_client: bool,
     stream: Option<DtlsStream<UdpChannel>>,
     connected: bool,
-    logger: SimpleLogger, 
+    logger: SimpleLogger,
 }
 
 impl DtlsTransport {
@@ -114,7 +114,7 @@ impl DtlsTransport {
         self.logger.info("Iniciando handshake como cliente DTLS...");
 
         match connector.connect("foobar.com", channel) {
-            Ok(stream) => Ok(stream), 
+            Ok(stream) => Ok(stream),
             Err(udp_dtls::HandshakeError::WouldBlock(mut mid)) => {
                 self.logger.info("Handshake DTLS en progreso (cliente)...");
                 loop {
@@ -127,7 +127,7 @@ impl DtlsTransport {
                         Err(other) => {
                             self.logger
                                 .error(&format!("Error en handshake DTLS (cliente): {:?}", other));
-                            return Err(DtlsError::HandshakeFailed(format!("{:?}", other))); 
+                            return Err(DtlsError::HandshakeFailed(format!("{:?}", other)));
                         }
                     }
                 }
@@ -160,7 +160,7 @@ impl DtlsTransport {
         self.logger.info("Realizando handshake como servidor DTLS");
 
         match acceptor.accept(channel) {
-            Ok(stream) => Ok(stream), 
+            Ok(stream) => Ok(stream),
             Err(udp_dtls::HandshakeError::WouldBlock(mut mid)) => loop {
                 match mid.handshake() {
                     Ok(stream) => return Ok(stream),
@@ -178,7 +178,7 @@ impl DtlsTransport {
             Err(other) => {
                 self.logger
                     .error(&format!("Error en handshake servidor DTLS: {:?}", other));
-                Err(DtlsError::HandshakeFailed(format!("{:?}", other))) 
+                Err(DtlsError::HandshakeFailed(format!("{:?}", other)))
             }
         }
     }

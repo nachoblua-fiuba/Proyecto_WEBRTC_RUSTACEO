@@ -50,7 +50,8 @@ impl FrameJitterBuffer {
         let min_frames = load_usize_or_default("media", "jitter_min_frames", 2);
         let grace_period_ms = load_int_or_default("media", "grace_period_ms", 200);
         let max_rtp_pacing_wait_ms = load_int_or_default("media", "max_rtp_pacing_wait_ms", 200);
-        let underrun_check_interval_secs = load_int_or_default("media", "underrun_check_interval_secs", 10);
+        let underrun_check_interval_secs =
+            load_int_or_default("media", "underrun_check_interval_secs", 10);
         let underrun_threshold = load_usize_or_default("media", "underrun_threshold", 5) as u32;
 
         let logger = Logger::new("JITTER-BUFFER", "media_call.log");
@@ -141,7 +142,8 @@ impl FrameJitterBuffer {
             if have_enough && delay_passed {
                 self.buffering = false;
                 // Establecer un periodo de gracia donde no se descartarán frames por sincronización
-                self.buffering_grace_until = Some(Instant::now() + Duration::from_millis(self.grace_period_ms));
+                self.buffering_grace_until =
+                    Some(Instant::now() + Duration::from_millis(self.grace_period_ms));
                 logger.info(&format!(
                     "buffering completo: {} frames, {:?} transcurridos",
                     self.buffer.len(),
@@ -187,10 +189,11 @@ impl FrameJitterBuffer {
 
     /// Obtiene la decision de sync para el frame del frente del buffer
     fn get_sync_decision_for_front(&self) -> Option<SyncDecision> {
-        if let Some(ref avsync) = self.avsync && let Ok(sync_manager) = avsync.read() {
-                let front_ts = self.buffer.front().map(|f| f.rtp_timestamp).unwrap_or(0);
-                return Some(sync_manager.get_sync_decision(front_ts));
-            
+        if let Some(ref avsync) = self.avsync
+            && let Ok(sync_manager) = avsync.read()
+        {
+            let front_ts = self.buffer.front().map(|f| f.rtp_timestamp).unwrap_or(0);
+            return Some(sync_manager.get_sync_decision(front_ts));
         }
         None
     }
@@ -256,7 +259,9 @@ impl FrameJitterBuffer {
         if let Some(last_check) = self.last_underrun_check {
             if now.duration_since(last_check) > self.underrun_check_interval {
                 // Si tuvimos muchos underruns, aumentamos min_frames (hasta max_capacity/2)
-                if self.recent_underruns > self.underrun_threshold && self.min_frames < self.max_capacity / 2 {
+                if self.recent_underruns > self.underrun_threshold
+                    && self.min_frames < self.max_capacity / 2
+                {
                     self.min_frames += 1;
                     logger.info(&format!(
                         "Adaptive buffer: increased min_frames to {} (had {} underruns)",

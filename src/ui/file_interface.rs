@@ -235,8 +235,7 @@ impl FileTransferManager {
                 }
             } else if matches!(
                 transfer.state,
-                FileTransferState::Sending
-                    | FileTransferState::Receiving
+                FileTransferState::Sending | FileTransferState::Receiving
             ) && ui.button("Cancelar").clicked()
             {
                 action = Some(FileTransferAction::Cancel(transfer.stream_id));

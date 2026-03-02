@@ -1,9 +1,9 @@
+use crate::logging::logger::Logger;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use opus::{Application, Channels, Decoder, Encoder};
 use std::collections::VecDeque;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
-use crate::logging::logger::Logger;
 
 const SAMPLE_RATE: u32 = 48000;
 const FRAME_SIZE: usize = 480; // 10ms a 48kHz (baja latencia)
@@ -55,19 +55,18 @@ impl AudioManager {
     /// crea un nuevo audio manager con encoder y decoder opus
     pub fn new() -> Result<Self, String> {
         let logger = Logger::new("AUDIO-MANAGER", "media_call.log");
-        let encoder = Encoder::new(SAMPLE_RATE, Channels::Mono, Application::Voip)
-            .map_err(|e| {
+        let encoder =
+            Encoder::new(SAMPLE_RATE, Channels::Mono, Application::Voip).map_err(|e| {
                 let err_msg = format!("Error Opus Encoder: {}", e);
                 logger.error(&err_msg);
                 err_msg
             })?;
 
-        let decoder = Decoder::new(SAMPLE_RATE, Channels::Mono)
-            .map_err(|e| {
-                let err_msg = format!("Error Opus Decoder: {}", e);
-                logger.error(&err_msg);
-                err_msg
-            })?;
+        let decoder = Decoder::new(SAMPLE_RATE, Channels::Mono).map_err(|e| {
+            let err_msg = format!("Error Opus Decoder: {}", e);
+            logger.error(&err_msg);
+            err_msg
+        })?;
 
         logger.info(&format!(
             "AudioManager inicializado: {}Hz, Mono, VoIP mode",
@@ -83,26 +82,20 @@ impl AudioManager {
 
     /// obtiene los dispositivos de audio por defecto del sistema
     pub fn get_default_devices() -> Result<(cpal::Device, cpal::Device), String> {
-
         let logger = Logger::new("AUDIO-MANAGER", "media_call.log");
         let host = cpal::default_host();
 
-        let input = host
-            .default_input_device()
-            .ok_or_else(|| {
-                let err = "No hay dispositivo de entrada por defecto";
-                logger.error(err);
-                err.to_string()
-            })?;
+        let input = host.default_input_device().ok_or_else(|| {
+            let err = "No hay dispositivo de entrada por defecto";
+            logger.error(err);
+            err.to_string()
+        })?;
 
-        let output = host
-            .default_output_device()
-            .ok_or_else(|| {
-                let err = "No hay dispositivo de salida por defecto";
-                logger.error(err);
-                err.to_string()
-            })?;
-
+        let output = host.default_output_device().ok_or_else(|| {
+            let err = "No hay dispositivo de salida por defecto";
+            logger.error(err);
+            err.to_string()
+        })?;
 
         Ok((input, output))
     }
@@ -154,7 +147,7 @@ impl AudioCapture for AudioManager {
                                     Ok(encoded) => {
                                         let _ = opus_sender.try_send(encoded);
                                     }
-                                    Err(e) =>logger.error(&format!("Opus encode error: {}", e)),
+                                    Err(e) => logger.error(&format!("Opus encode error: {}", e)),
                                 }
                                 pcm_buffer.clear();
                             }
@@ -195,7 +188,7 @@ impl AudioPlayback for AudioManager {
                     for chunk in data.chunks_mut(channels) {
                         if let Some(sample) = buffer.pop_front() {
                             for out_sample in chunk.iter_mut() {
-                                *out_sample = sample; 
+                                *out_sample = sample;
                             }
                         } else {
                             // Silencio si no hay datos (Underrun)
@@ -221,7 +214,7 @@ impl AudioPlayback for AudioManager {
     fn push_opus_packet(&self, payload: &[u8]) {
         let logger = Logger::new("AUDIO-CAPTURE", "media_call.log");
         if let Ok(mut dec) = self.decoder.lock() {
-            let mut pcm_i16 = [0i16; 5760]; 
+            let mut pcm_i16 = [0i16; 5760];
 
             match dec.decode(payload, &mut pcm_i16, false) {
                 Ok(len) => {
@@ -232,7 +225,7 @@ impl AudioPlayback for AudioManager {
 
                     const MAX_AUDIO_BUFFER: usize = 7200;
                     while buffer.len() > MAX_AUDIO_BUFFER {
-                        buffer.pop_front(); 
+                        buffer.pop_front();
                     }
                 }
                 Err(e) => logger.error(&format!("Error decoding Opus: {}", e)),

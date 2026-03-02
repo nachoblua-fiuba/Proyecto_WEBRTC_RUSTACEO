@@ -30,7 +30,7 @@ impl H264RtpPacketizer {
         }
     }
 
-    fn extract_nal_units(encoded_data: & [u8]) -> Vec<& [u8]> {
+    fn extract_nal_units(encoded_data: &[u8]) -> Vec<&[u8]> {
         openh264::nal_units(encoded_data)
             .map(|nal| {
                 if nal.len() >= 3 && nal[0..3] == [0x00, 0x00, 0x01] {
@@ -47,9 +47,7 @@ impl H264RtpPacketizer {
     }
 
     fn should_aggregate(&self, nal_unit: &[u8], is_last_in_frame: bool) -> bool {
-        self.enable_aggregation
-            && nal_unit.len() <= self.aggregation_threshold
-            && !is_last_in_frame
+        self.enable_aggregation && nal_unit.len() <= self.aggregation_threshold && !is_last_in_frame
     }
 
     fn process_nal_unit<'a>(
@@ -68,7 +66,11 @@ impl H264RtpPacketizer {
                 }
             } else {
                 self.flush_pending_and_send_single(
-                    pending_aggregation, timestamp, nal_unit, is_last_in_frame, packets
+                    pending_aggregation,
+                    timestamp,
+                    nal_unit,
+                    is_last_in_frame,
+                    packets,
                 );
             }
         } else {
@@ -79,7 +81,7 @@ impl H264RtpPacketizer {
 
     fn flush_pending_and_send_single(
         &mut self,
-        pending: &mut Vec<& [u8]>,
+        pending: &mut Vec<&[u8]>,
         timestamp: u32,
         nal_unit: &[u8],
         is_last: bool,
@@ -95,7 +97,10 @@ impl H264RtpPacketizer {
         let nal_units = Self::extract_nal_units(encoded_data);
 
         let logger = Logger::new("PACKETIZER", "rtp.log");
-        logger.info(&format!("H264RtpPacketizer: encontró {} NAL units", nal_units.len()));
+        logger.info(&format!(
+            "H264RtpPacketizer: encontró {} NAL units",
+            nal_units.len()
+        ));
 
         if nal_units.is_empty() {
             return packets;
@@ -106,7 +111,13 @@ impl H264RtpPacketizer {
 
         for (idx, nal_unit) in nal_units.iter().enumerate() {
             let is_last_in_frame = idx == total_nals - 1;
-            self.process_nal_unit(nal_unit, is_last_in_frame, &mut pending_aggregation, timestamp, &mut packets);
+            self.process_nal_unit(
+                nal_unit,
+                is_last_in_frame,
+                &mut pending_aggregation,
+                timestamp,
+                &mut packets,
+            );
         }
 
         if !pending_aggregation.is_empty() {
@@ -199,7 +210,11 @@ impl H264RtpPacketizer {
     }
 
     fn compute_stap_header(pending: &[&[u8]]) -> u8 {
-        let max_nri = pending.iter().map(|n| (n[0] >> 5) & 0x03).max().unwrap_or(0);
+        let max_nri = pending
+            .iter()
+            .map(|n| (n[0] >> 5) & 0x03)
+            .max()
+            .unwrap_or(0);
         (max_nri << 5) | 24
     }
 
@@ -213,7 +228,12 @@ impl H264RtpPacketizer {
         payload
     }
 
-    fn create_stap_a_packet(&mut self, pending: &[&[u8]], timestamp: u32, is_last: bool) -> Vec<u8> {
+    fn create_stap_a_packet(
+        &mut self,
+        pending: &[&[u8]],
+        timestamp: u32,
+        is_last: bool,
+    ) -> Vec<u8> {
         let stap_header = Self::compute_stap_header(pending);
         let stap_payload = Self::build_stap_a_payload(pending);
         let payload_size = 1 + stap_payload.len();

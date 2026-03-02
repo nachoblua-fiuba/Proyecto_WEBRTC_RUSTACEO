@@ -21,12 +21,99 @@ pub struct UdpSocketDemultiplexerThread {
     shutdown_signal: Arc<RwLock<bool>>,
 }
 
+/// funcion auxiliar que ejecuta el loop de demultiplexado
+fn demultiplexer_thread_loop(
+    mut buffer_pool: ConcurrentBufferPool,
+    map: std::collections::HashMap<MessageType, std::sync::mpsc::Sender<BorrowedBuffer>>,
+    demultiplexing_fn: fn(&[u8]) -> Option<MessageType>,
+    reader: UdpSocket,
+    inactivity_timeout: Option<Duration>,
+    shutdown_signal: Arc<RwLock<bool>>,
+) {
+    let logger = crate::logging::logger::Logger::new("DEMUX", "media_call.log");
+    let mut packets_received = 0u64;
+    let mut packets_sent = 0u64;
+    let mut send_failures = 0u64;
+    let mut last_log = std::time::Instant::now();
+    let mut last_packet_time = std::time::Instant::now();
+
+    loop {
+        if utils::check_shutdown(&shutdown_signal) {
+            logger.info("Shutdown signal received, exiting demultiplexer thread.");
+            break;
+        }
+
+        let mut borrowed_buffer = buffer_pool.borrow_buffer();
+        let buffer = borrowed_buffer.get_buffer_mut();
+        match reader.recv(buffer) {
+            Ok(bytes_read) => {
+                last_packet_time = std::time::Instant::now();
+                packets_received += 1;
+                borrowed_buffer.set_len(bytes_read);
+                let data = borrowed_buffer.get_data();
+                if let Some(message_type) = demultiplexing_fn(data)
+                    && let Some(sender) = map.get(&message_type)
+                {
+                    match sender.send(borrowed_buffer) {
+                        Ok(_) => packets_sent += 1,
+                        Err(_) => {
+                            send_failures += 1;
+                            if send_failures.is_multiple_of(100) {
+                                logger.error(&format!(
+                                    "Channel send failed {} times! recv={} sent={}",
+                                    send_failures, packets_received, packets_sent
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            Err(ref e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                // Check if inactivity timeout exceeded
+                if let Some(timeout) = inactivity_timeout
+                    && last_packet_time.elapsed() > timeout
+                {
+                    logger.info(&format!(
+                        "Inactivity timeout ({:?}) reached, triggering shutdown.",
+                        timeout
+                    ));
+                    utils::trigger_shutdown(&shutdown_signal);
+                    break;
+                }
+                continue;
+            }
+            Err(e) => {
+                logger.error(&format!("Socket error: {}", e));
+                break;
+            }
+        }
+
+        // Log stats cada 5 segundos
+        if last_log.elapsed().as_secs() >= 5 {
+            let (pool_size, exhausted, borrowed) = buffer_pool.get_stats();
+            logger.info(&format!(
+                "DEMUX STATS: recv={} sent={} failures={} | Pool: size={} exhausted={} borrowed={}",
+                packets_received, packets_sent, send_failures, pool_size, exhausted, borrowed
+            ));
+            last_log = std::time::Instant::now();
+        }
+    }
+
+    logger.info(&format!(
+        "DEMUX SHUTDOWN: total recv={} sent={} failures={}",
+        packets_received, packets_sent, send_failures
+    ));
+}
+
 impl UdpSocketDemultiplexerThread {
     /// crea un nuevo thread de demultiplexado con la configuracion especificada
     pub fn new(
-        mut buffer_pool: ConcurrentBufferPool,
+        buffer_pool: ConcurrentBufferPool,
         map: std::collections::HashMap<MessageType, std::sync::mpsc::Sender<BorrowedBuffer>>,
-        demultiplexing_function: fn(&[u8]) -> Option<MessageType>,
+        demultiplexing_fn: fn(&[u8]) -> Option<MessageType>,
         reader: UdpSocket,
         inactivity_timeout: Option<Duration>,
     ) -> Self {
@@ -36,80 +123,14 @@ impl UdpSocketDemultiplexerThread {
         let _ = reader.set_read_timeout(inactivity_timeout);
 
         let handle = std::thread::spawn(move || {
-            let logger = crate::logging::logger::Logger::new("DEMUX", "media_call.log");
-            let mut packets_received = 0u64;
-            let mut packets_sent = 0u64;
-            let mut send_failures = 0u64;
-            let mut last_log = std::time::Instant::now();
-            let mut last_packet_time = std::time::Instant::now();
-
-            loop {
-                if utils::check_shutdown(&shutdown_signal_clone) {
-                    logger.info("Shutdown signal received, exiting demultiplexer thread.");
-                    break;
-                }
-
-                let mut borrowed_buffer = buffer_pool.borrow_buffer();
-                let buffer = borrowed_buffer.get_buffer_mut();
-                match reader.recv(buffer) {
-                    Ok(bytes_read) => {
-                        last_packet_time = std::time::Instant::now();
-                        packets_received += 1;
-                        borrowed_buffer.set_len(bytes_read);
-                        let data = borrowed_buffer.get_data();
-                        if let Some(message_type) = demultiplexing_function(data)
-                            && let Some(sender) = map.get(&message_type)
-                        {
-                            match sender.send(borrowed_buffer) {
-                                Ok(_) => packets_sent += 1,
-                                Err(_) => {
-                                    send_failures += 1;
-                                    if send_failures.is_multiple_of(100) {
-                                        logger.error(&format!(
-                                            "Channel send failed {} times! recv={} sent={}",
-                                            send_failures, packets_received, packets_sent
-                                        ));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Err(ref e)
-                        if e.kind() == std::io::ErrorKind::WouldBlock
-                            || e.kind() == std::io::ErrorKind::TimedOut =>
-                    {
-                        // Check if inactivity timeout exceeded
-                        if let Some(timeout) = inactivity_timeout
-                            && last_packet_time.elapsed() > timeout
-                        {
-                            logger.info(&format!(
-                                "Inactivity timeout ({:?}) reached, triggering shutdown.",
-                                timeout
-                            ));
-                            utils::trigger_shutdown(&shutdown_signal_clone);
-                            break;
-                        }
-                        continue;
-                    }
-                    Err(e) => {
-                        logger.error(&format!("Socket error: {}", e));
-                        break;
-                    }
-                }
-
-                // Log stats cada 5 segundos
-                if last_log.elapsed().as_secs() >= 5 {
-                    let (pool_size, exhausted, borrowed) = buffer_pool.get_stats();
-                    logger.info(&format!("DEMUX STATS: recv={} sent={} failures={} | Pool: size={} exhausted={} borrowed={}",
-                        packets_received, packets_sent, send_failures, pool_size, exhausted, borrowed));
-                    last_log = std::time::Instant::now();
-                }
-            }
-
-            logger.info(&format!(
-                "DEMUX SHUTDOWN: total recv={} sent={} failures={}",
-                packets_received, packets_sent, send_failures
-            ));
+            demultiplexer_thread_loop(
+                buffer_pool,
+                map,
+                demultiplexing_fn,
+                reader,
+                inactivity_timeout,
+                shutdown_signal_clone,
+            )
         });
 
         Self {

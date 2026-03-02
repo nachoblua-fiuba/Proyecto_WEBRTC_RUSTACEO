@@ -14,15 +14,10 @@ pub enum NetworkCommand {
     },
 
     /// Escribe datos en un stream SCTP existente.
-    WriteStream {
-        stream_id: u16,
-        data: Vec<u8>,
-    },
+    WriteStream { stream_id: u16, data: Vec<u8> },
 
     /// Cierra un stream SCTP específico.
-    CloseStream {
-        stream_id: u16,
-    },
+    CloseStream { stream_id: u16 },
 
     /// Cierra toda la asociación SCTP.
     Shutdown,
@@ -31,35 +26,19 @@ pub enum NetworkCommand {
 /// Mensajes internos intercambiados en el hilo de transferencias
 pub enum FileTransferMessage {
     /// Metadatos del archivo a transferir.
-    Metadata {
-        filename: String,
-        size: u64,
-    },
+    Metadata { filename: String, size: u64 },
     /// Fragmento de datos del archivo.
-    Chunk {
-        sequence: u64,
-        data: Vec<u8>,
-    },
+    Chunk { sequence: u64, data: Vec<u8> },
     /// El receptor aceptó la transferencia.
-    Accept {
-        stream_id: u16,
-    },
+    Accept { stream_id: u16 },
     /// El receptor rechazó la transferencia.
-    Reject {
-        stream_id: u16,
-    },
+    Reject { stream_id: u16 },
     /// La transferencia fue cancelada.
-    Cancel {
-        stream_id: u16,
-    },
+    Cancel { stream_id: u16 },
     /// Confirmación DCEP recibida para el stream.
-    DeepAck {
-        stream_id: u16,
-    },
+    DeepAck { stream_id: u16 },
     /// El lector terminó de preparar todos los chunks y está listo para enviar.
-    ChunksReady {
-        stream_id: u16,
-    },
+    ChunksReady { stream_id: u16 },
 }
 
 /// Eventos generados por el hilo de transferencias hacia la interfaz de usuario,
@@ -67,41 +46,23 @@ pub enum FileTransferMessage {
 #[derive(Debug)]
 pub enum UiEvent {
     /// Una transferencia saliente comenzó correctamente.
-    TransferStarted {
-        path: PathBuf,
-        stream_id: u16,
-    },
+    TransferStarted { path: PathBuf, stream_id: u16 },
     /// Una transferencia falló (envío o recepción).
-    TransferFailed {
-        path: PathBuf,
-    },
+    TransferFailed { path: PathBuf },
     /// Una transferencia fue cancelada por alguna de las partes.
-    TransferCanceled {
-        stream_id: u16,
-    },
+    TransferCanceled { stream_id: u16 },
     /// Una transferencia saliente completó con éxito.
-    TransferCompleted {
-        path: PathBuf,
-        stream_id: u16,
-    },
+    TransferCompleted { path: PathBuf, stream_id: u16 },
 
     ///Una transferencia falla mientras está enviando
-    TransferSendingFailed {
-        stream_id: u16,
-    },
+    TransferSendingFailed { stream_id: u16 },
 
     /// La UI solicita enviar un archivo.
-    SendFile {
-        path: PathBuf,
-    },
+    SendFile { path: PathBuf },
     /// La UI solicita cancelar una transferencia en curso.
-    CancelFile {
-        stream_id: u16,
-    },
+    CancelFile { stream_id: u16 },
     /// El peer rechazó una transferencia saliente.
-    TransferRejected {
-        stream_id: u16,
-    },
+    TransferRejected { stream_id: u16 },
     /// Se recibió una solicitud de transferencia entrante del peer.
     TransferReceived {
         file_name: String,
@@ -110,9 +71,7 @@ pub enum UiEvent {
         response_tx: Sender<UiEvent>,
     },
     /// La UI aceptó una transferencia entrante.
-    TransferAccepted {
-        path: PathBuf,
-    },
+    TransferAccepted { path: PathBuf },
     /// La UI rechazó una transferencia entrante (variante para el hilo escritor).
     TransferRejectedWriter,
     /// Progreso de una transferencia saliente en curso.

@@ -89,9 +89,7 @@ pub fn cancel_transfer(
     });
 
     let _ = network_tx.send(NetworkCommand::CloseStream { stream_id });
-    let _ = ui_tx.send(UiEvent::TransferCanceled {
-        stream_id,
-    });
+    let _ = ui_tx.send(UiEvent::TransferCanceled { stream_id });
 }
 
 /// Maneja el rechazo de una transferencia por parte del peer.
@@ -148,9 +146,7 @@ pub fn handle_dcep_ack(
         return;
     }
     stream.change_state(SendState::WaitingAccept);
-    let _ = ui_tx.send(UiEvent::TransferWaitingAccept {
-        stream_id,
-    });
+    let _ = ui_tx.send(UiEvent::TransferWaitingAccept { stream_id });
 }
 
 /// Maneja la aceptación de una transferencia por parte del peer.

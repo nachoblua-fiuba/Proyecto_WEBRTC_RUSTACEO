@@ -183,7 +183,6 @@ impl BidirectionalMediaPipeline {
         srtcp_recv: &mut SrtcpContext,
         srtcp_recv_audio: &mut SrtcpContext,
         ctx: &RtcpHandlerContext,
-        _buf: &mut [u8],
     ) -> bool {
         match socket_rx.try_recv() {
             Ok(buf) => {
@@ -259,7 +258,13 @@ impl BidirectionalMediaPipeline {
             if ssrc == ctx.remote_video_ssrc {
                 Self::handle_video_sr(rtcp, sender_info, ctx.stats_tracker, ctx.avsync, logger);
             } else if ssrc == ctx.remote_audio_ssrc {
-                Self::handle_audio_sr(rtcp, sender_info, ctx.audio_stats_tracker, ctx.avsync, logger);
+                Self::handle_audio_sr(
+                    rtcp,
+                    sender_info,
+                    ctx.audio_stats_tracker,
+                    ctx.avsync,
+                    logger,
+                );
             } else {
                 logger.info(&format!(
                     "SR recibido de SSRC desconocido: {:08X} (expected video={:08X} or audio={:08X})",

@@ -1,4 +1,4 @@
-use crate::config::utils::load_int_or_default;
+use crate::config::utils::{load_int, load_int_or_default};
 use crate::ice_stun::{Component, IceTransport};
 use crate::logging::logger::SimpleLogger;
 use crate::media_capture_and_processing::framergb8::FrameRgb8;
@@ -6,7 +6,7 @@ use crate::media_capture_and_processing::media_pipeline::{
     BidirectionalMediaPipeline, FrameFeeds, MediaChannels,
 };
 use crate::media_capture_and_processing::multiplexing_n_demultiplexing::{
-    demultiplexing_function, MessageType, UdpSocketDemultiplexerThread, UdpSocketMultiplexerThread,
+    MessageType, UdpSocketDemultiplexerThread, UdpSocketMultiplexerThread, demultiplexing_function,
 };
 use crate::media_capture_and_processing::utils::{BorrowedBuffer, ConcurrentBufferPool};
 use crate::peer::errors::PeerError;
@@ -433,8 +433,18 @@ fn resolve_sctp_addrs(
             std::net::IpAddr::V4(std::net::Ipv4Addr::new(0, 0, 0, 0))
         }
     };
-    let local_sctp_port = if is_caller { 9001 } else { 9002 };
-    let remote_sctp_port = if is_caller { 9002 } else { 9001 };
+    let local_port = load_int("ui", "local_port").unwrap_or(9001);
+    let remote_port = load_int("ui", "remote_port").unwrap_or(9002);
+    let local_sctp_port = if is_caller {
+        local_port as u16
+    } else {
+        remote_port as u16
+    };
+    let remote_sctp_port = if is_caller {
+        remote_port as u16
+    } else {
+        local_port as u16
+    };
     (
         SocketAddr::new(local_ip, local_sctp_port),
         SocketAddr::new(remote_ip, remote_sctp_port),

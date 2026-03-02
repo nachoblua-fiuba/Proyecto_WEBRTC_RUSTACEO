@@ -345,12 +345,11 @@ impl TlsAuthClient {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
+    use crate::peer::authenticator::TlsAuthClient;
     use crate::peer::errors::PeerError;
     use crate::protocol::message::Message;
-    use crate::peer::authenticator::TlsAuthClient;
 
     #[test]
     fn test_process_users_parsea_correctamente() {
@@ -359,7 +358,10 @@ mod tests {
         let users = TlsAuthClient::process_users(&msg).unwrap();
         assert_eq!(users.len(), 2);
         assert_eq!(users[&1], ("carlos".to_string(), "connected".to_string()));
-        assert_eq!(users[&2], ("agustin".to_string(), "disconnected".to_string()));
+        assert_eq!(
+            users[&2],
+            ("agustin".to_string(), "disconnected".to_string())
+        );
     }
 
     #[test]

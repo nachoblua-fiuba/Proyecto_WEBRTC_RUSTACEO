@@ -165,7 +165,25 @@ fn handle_transfer_state_by_path(app: &mut ChatApp, path: PathBuf, state: FileTr
     }
 }
 
+fn state_for_event(event: &UiEvent) -> Option<(u16, FileTransferState)> {
+    match event {
+        UiEvent::TransferCompleted { stream_id, .. } => {
+            Some((*stream_id, FileTransferState::Completed))
+        }
+        UiEvent::TransferCanceled { stream_id } => Some((*stream_id, FileTransferState::Canceled)),
+        UiEvent::TransferRejected { stream_id } => Some((*stream_id, FileTransferState::Rejected)),
+        UiEvent::TransferSendingFailed { stream_id } => {
+            Some((*stream_id, FileTransferState::Failed))
+        }
+        _ => None,
+    }
+}
+
 fn process_writer_event(app: &mut ChatApp, event: UiEvent) {
+    if let Some((stream_id, state)) = state_for_event(&event) {
+        app.file_transfer_manager.set_state(stream_id, state);
+        return;
+    }
     match event {
         UiEvent::TransferStarted { path, stream_id } => {
             handle_transfer_started(app, path, stream_id)
@@ -175,32 +193,16 @@ fn process_writer_event(app: &mut ChatApp, event: UiEvent) {
             size,
             stream_id,
             response_tx,
-        } => {
-            handle_transfer_received(app, file_name, size as u64, stream_id, response_tx);
-        }
+        } => handle_transfer_received(app, file_name, size as u64, stream_id, response_tx),
         UiEvent::TransferSending {
             stream_id,
             bytes_sent,
             ..
-        } => {
-            app.file_transfer_manager
-                .update_progress(stream_id, bytes_sent);
-        }
-        UiEvent::TransferCompleted { stream_id, .. } => {
-            app.file_transfer_manager
-                .set_state(stream_id, FileTransferState::Completed);
-        }
+        } => app
+            .file_transfer_manager
+            .update_progress(stream_id, bytes_sent),
         UiEvent::TransferFailed { path } => {
             handle_transfer_state_by_path(app, path, FileTransferState::Failed)
-        }
-        UiEvent::TransferCanceled { stream_id } => {
-            app.file_transfer_manager.set_state(stream_id, FileTransferState::Canceled)
-        }
-        UiEvent::TransferRejected { stream_id } => {
-            app.file_transfer_manager.set_state(stream_id, FileTransferState::Rejected)
-        }
-        UiEvent::TransferSendingFailed { stream_id } => {
-            app.file_transfer_manager.set_state(stream_id, FileTransferState::Failed)
         }
         _ => {}
     }

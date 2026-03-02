@@ -2,6 +2,7 @@ use crate::config::utils::{load_u8_or_default, load_u16_or_default, load_u32_or_
 use crate::sctp::dcep::{DcepConfig, DcepDecision, DcepOpen, DcepPolicy};
 use crate::sctp::errors::DcepError;
 
+/// Parsea y valida un mensaje DCEP OPEN desde un slice de bytes.
 pub fn parse_and_validate_dcep_open(data: &[u8]) -> Result<DcepOpen, DcepError> {
     if data.len() < 12 {
         return Err(DcepError::TooShort);
@@ -35,6 +36,7 @@ pub fn parse_and_validate_dcep_open(data: &[u8]) -> Result<DcepOpen, DcepError> 
     })
 }
 
+/// Valida un mensaje DCEP OPEN contra la política configurada.
 pub fn validate_dcep_open_policy(open: &DcepOpen, policy: &DcepPolicy) -> bool {
     let channel_reliable_ordered = load_u8_or_default("sctp", "channel_reliable_ordered", 0x00);
     let channel_reliable_unordered = load_u8_or_default("sctp", "channel_reliable_unordered", 0x80);
@@ -53,6 +55,7 @@ pub fn validate_dcep_open_policy(open: &DcepOpen, policy: &DcepPolicy) -> bool {
         && open.reliability_param <= policy.max_reliability_param
 }
 
+/// Parsea, valida y evalúa un mensaje DCEP OPEN aplicando la política configurada.
 pub fn analyze_dcep_open(data: &[u8], policy: &DcepPolicy) -> DcepDecision {
     let open = match parse_and_validate_dcep_open(data) {
         Ok(v) => v,
@@ -66,6 +69,9 @@ pub fn analyze_dcep_open(data: &[u8], policy: &DcepPolicy) -> DcepDecision {
     DcepDecision::Accept(dcep_ack())
 }
 
+/// Carga la configuración DCEP desde la sección `[sctp]` del archivo de configuración.
+///
+/// Usa valores por defecto del protocolo si alguna clave no está presente.
 pub fn load_dcep_config() -> DcepConfig {
     DcepConfig {
         message_type_open: load_u8_or_default("sctp", "dcep_message_type_open", 0x03),
@@ -90,6 +96,7 @@ pub fn load_dcep_config() -> DcepConfig {
     }
 }
 
+/// Construye los bytes de un mensaje DCEP OPEN a partir de una configuración y parámetros del canal.
 pub fn build_dcep_channel_open_bytes(
     cfg: &DcepConfig,
     label: &str,
@@ -118,17 +125,20 @@ pub fn build_dcep_channel_open_bytes(
     buf
 }
 
+/// Construye los bytes de un mensaje DCEP OPEN cargando la configuración desde `[sctp]`.
 pub fn dcep_channel_open(label: &str, reliable: bool, ordered: bool) -> Vec<u8> {
     let cfg = load_dcep_config();
     build_dcep_channel_open_bytes(&cfg, label, reliable, ordered)
 }
 
+/// Construye los bytes de un mensaje DCEP ACK.
 pub fn dcep_ack() -> Vec<u8> {
     let dcep_ack_type = load_u8_or_default("sctp", "dcep_message_type_ack", 0x02);
 
     vec![dcep_ack_type]
 }
 
+/// Devuelve `true` si `data` corresponde a un mensaje DCEP OPEN.
 pub fn is_dcep_open_packet(data: &[u8]) -> bool {
     if data.is_empty() {
         return false;
@@ -139,6 +149,7 @@ pub fn is_dcep_open_packet(data: &[u8]) -> bool {
     data[0] == dcep_open_type
 }
 
+/// Devuelve `true` si `data` corresponde a un mensaje DCEP ACK.
 pub fn is_dcep_ack_packet(data: &[u8]) -> bool {
     if data.is_empty() {
         return false;

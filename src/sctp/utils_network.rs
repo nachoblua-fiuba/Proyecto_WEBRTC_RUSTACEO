@@ -10,6 +10,7 @@ use sctp_proto::{
 use std::sync::mpsc::Sender;
 use std::sync::mpsc::SyncSender;
 
+/// Lee todos los bytes disponibles de un stream SCTP y los acumula en un buffer.
 pub fn drain_stream_bytes(stream: &mut Stream<'_>) -> Vec<u8> {
     let mut accumulated = Vec::new();
 
@@ -29,6 +30,7 @@ pub fn drain_stream_bytes(stream: &mut Stream<'_>) -> Vec<u8> {
     accumulated
 }
 
+/// Envía datos de un stream al canal de eventos si el buffer no está vacío.
 pub fn send_stream_event(evt_tx: &SyncSender<(u16, Vec<u8>)>, stream_id: u16, data: Vec<u8>) {
     if !data.is_empty() {
         let _ = evt_tx.send((stream_id, data));
@@ -44,6 +46,7 @@ pub fn drain_stream(stream: &mut Stream<'_>, evt_tx: &SyncSender<(u16, Vec<u8>)>
     send_stream_event(evt_tx, stream_id, accumulated);
 }
 
+/// Abre un nuevo stream SCTP binario y notifica el resultado a través de `response_tx`.
 pub fn handle_open_stream(
     association: &mut Association,
     next_stream_id: &mut u16,
@@ -75,6 +78,7 @@ pub fn handle_open_stream(
     }
 }
 
+/// Cierra un stream SCTP drenando los datos pendientes y marcándolo como terminado.
 pub fn handle_close_stream(
     association: &mut Association,
     stream_id: u16,
@@ -86,11 +90,13 @@ pub fn handle_close_stream(
     Ok(())
 }
 
+/// Construye la señal de stream finalizado.
 pub fn create_stream_finished_signal() -> Vec<u8> {
     let signal = load_u8_or_default("sctp", "file_message_type_cancel", 0x14);
     vec![signal]
 }
 
+/// Escribe datos en un stream SCTP existente en una sola operación.
 pub fn handle_write_stream_single(
     association: &mut Association,
     stream_id: u16,
@@ -104,6 +110,7 @@ pub fn handle_write_stream_single(
     }
 }
 
+/// Procesa un evento de asociación SCTP y despacha los eventos de stream resultantes.
 pub fn handle_association_event(
     association: &mut Option<Association>,
     ev: AssociationEvent,
@@ -136,6 +143,7 @@ pub fn handle_association_event(
     }
 }
 
+/// Carga la configuración de transporte SCTP desde la sección `[sctp]`.
 pub fn load_transport_config() -> TransportConfig {
     TransportConfig::default()
         .with_max_receive_buffer_size(load_u32_or_default(

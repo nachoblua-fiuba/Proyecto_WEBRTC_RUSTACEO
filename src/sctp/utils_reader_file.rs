@@ -5,6 +5,11 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, SyncSender};
 use std::{fs::File, io::Read};
+
+/// Contexto compartido para una transferencia de archivo saliente.
+///
+/// Agrupa las referencias a canales y metadatos necesarios durante
+/// el envío de chunks, para evitar pasar múltiples parámetros sueltos.
 pub struct FileTransferContext<'a> {
     pub network_tx: &'a SyncSender<NetworkCommand>,
     pub stop_rx: &'a Receiver<u8>,
@@ -15,6 +20,7 @@ pub struct FileTransferContext<'a> {
     pub chunk_size: usize,
 }
 
+/// Construye los bytes de un mensaje de chunk de archivo.
 pub fn build_chunk_bytes(sequence: u64, data: &[u8]) -> Vec<u8> {
     let msg_type = load_u8_or_default("sctp", "file_message_type_chunk", 0x11);
 
@@ -25,10 +31,12 @@ pub fn build_chunk_bytes(sequence: u64, data: &[u8]) -> Vec<u8> {
     buf
 }
 
+/// Abre un archivo en modo lectura.
 pub fn open_file_for_reading(path: &PathBuf) -> Result<File, std::io::Error> {
     File::open(path)
 }
 
+/// Serializa y envía un chunk al stream SCTP a través del canal de red.
 pub fn send_chunk_to_network(
     network_tx: &SyncSender<NetworkCommand>,
     stream_id: u16,
@@ -47,10 +55,12 @@ pub fn send_chunk_to_network(
     Ok(())
 }
 
+/// Envía un comando de cierre de stream a la capa de red.
 pub fn close_stream(network_tx: &SyncSender<NetworkCommand>, stream_id: u16) {
     let _ = network_tx.send(NetworkCommand::CloseStream { stream_id });
 }
 
+/// Bloquea hasta recibir una confirmación de transmisión desde el hilo de red.
 pub fn wait_for_window_acknowledgment(
     ctx: &FileTransferContext,
     sequence: &mut u64,
@@ -79,6 +89,7 @@ pub fn wait_for_window_acknowledgment(
     Ok(())
 }
 
+/// Lee el archivo y envía sus chunks al stream SCTP usando una ventana deslizante.
 pub fn send_file_chunks(
     file: &mut File,
     ctx: &FileTransferContext,
@@ -118,6 +129,7 @@ pub fn send_file_chunks(
     Ok((bytes_sent, window_bytes))
 }
 
+/// Notifica a la UI el progreso actual de la transferencia.
 pub fn notify_transfer_progress(ctx: &FileTransferContext, bytes_sent: u64) {
     let _ = ctx.ui_tx.send(UiEvent::TransferSending {
         path: ctx.path.to_path_buf(),

@@ -7,7 +7,7 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{mpsc, mpsc::Receiver, mpsc::Sender};
 use std::thread;
 
-pub fn parse_metadata_packet(data: &[u8]) -> Result<(String, u64), String> {
+fn parse_metadata_packet(data: &[u8]) -> Result<(String, u64), String> {
     if data.len() < 11 {
         return Err("Metadata demasiado corta".to_string());
     }
@@ -32,7 +32,7 @@ pub fn parse_metadata_packet(data: &[u8]) -> Result<(String, u64), String> {
     Ok((filename, size))
 }
 
-pub fn process_ui_response_for_stream(
+fn process_ui_response_for_stream(
     stream_id: u16,
     resp_rx: Receiver<UiEvent>,
     internal_cmd_tx: Sender<WriterInternalCommand>,
@@ -95,6 +95,7 @@ fn handle_chunk_ok(
     }
 }
 
+/// Decide si acepta o no recibir el archivo.
 pub fn handle_metadata_packet(
     data: &[u8],
     stream_id: u16,
@@ -136,6 +137,7 @@ fn handle_chunk_err(
     cancel_transfer(stream_id, network_tx, active_streams, ui_tx);
 }
 
+/// Procesa un paquete de chunk de archivo entrante.
 pub fn handle_chunk_packet(
     data: &[u8],
     stream_id: u16,

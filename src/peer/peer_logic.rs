@@ -20,6 +20,7 @@ use crate::sdp::ssrc::Ssrc;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+/// Estrcutura del peer
 pub struct Peer {
     identity: Identity,
     state: PeerState,
@@ -32,6 +33,7 @@ pub struct Peer {
 }
 
 impl Peer {
+    /// Establece la conexion tls con el signaling server
     pub fn connect(server_ip: &str, server_port: u16, username: &str) -> Result<Self, PeerError> {
         let logger = SimpleLogger::new("Peer", "peer.log");
         logger.info(&format!("Conectando a {}:{}", server_ip, server_port));
@@ -88,6 +90,7 @@ impl Peer {
         Ok(())
     }
 
+    /// Consulta si un usuario esta conectado
     pub fn is_user_connected(&mut self, target_id: u64) -> Result<bool, PeerError> {
         let users = self.get_event()?;
 

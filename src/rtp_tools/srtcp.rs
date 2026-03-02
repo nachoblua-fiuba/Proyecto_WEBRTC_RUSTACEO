@@ -6,7 +6,7 @@ use openssl::symm::{Cipher, encrypt};
 use super::srtp::SrtpError;
 use crate::logging::logger::Logger;
 
-/// contexto SRTCP para cifrar/descifrar paquetes RTCP
+/// contexto srtcp para cifrar y descifrar paquetes rtcp
 pub struct SrtcpContext {
     // master keys
     master_key: [u8; 16],
@@ -24,6 +24,7 @@ pub struct SrtcpContext {
 }
 
 impl SrtcpContext {
+    /// crea un nuevo contexto srtcp con las claves y ssrc especificados
     pub fn new(master_key: [u8; 16], master_salt: [u8; 14], ssrc: u32) -> Self {
         let mut ctx = SrtcpContext {
             master_key,
@@ -40,7 +41,7 @@ impl SrtcpContext {
         ctx
     }
 
-    /// protege un paquete RTCP
+    /// protege un paquete rtcp convirtiendolo en srtcp
     pub fn protect(&mut self, rtcp_packet: &[u8]) -> Result<Vec<u8>, SrtpError> {
         if rtcp_packet.len() < 8 {
             return Err(SrtpError::PacketTooShort);
@@ -89,25 +90,13 @@ impl SrtcpContext {
         Ok(srtcp_packet)
     }
 
-    /// desprotege un paquete SRTCP
-    pub fn unprotect(&mut self, srtcp_packet: &[u8]) -> Result<Vec<u8>, SrtpError> {
-        const AUTH_TAG_LEN: usize = 10;
-        const INDEX_LEN: usize = 4;
-
-        if srtcp_packet.len() < 8 + INDEX_LEN + AUTH_TAG_LEN {
-            return Err(SrtpError::PacketTooShort);
-        }
-
-        // separar partes del paquete
-        let auth_tag_offset = srtcp_packet.len() - AUTH_TAG_LEN;
-        let index_offset = auth_tag_offset - INDEX_LEN;
-
-        let packet_without_tag = &srtcp_packet[0..auth_tag_offset];
-        let received_auth_tag = &srtcp_packet[auth_tag_offset..];
-
-        // verificar auth tag primero
+    fn verify_auth_tag(
+        &self,
+        packet_without_tag: &[u8],
+        received_auth_tag: &[u8],
+        index_offset: usize,
+    ) -> Result<(), SrtpError> {
         let computed_auth_tag = self.compute_auth_tag(packet_without_tag)?;
-
         if !openssl::memcmp::eq(&computed_auth_tag[0..10], received_auth_tag) {
             let logger = Logger::new("SRTCP", "rtp.log");
             logger.error(&format!(
@@ -116,18 +105,22 @@ impl SrtcpContext {
             ));
             return Err(SrtpError::AuthenticationFailed);
         }
+        Ok(())
+    }
 
-        // extraer index
+    fn extract_and_validate_index(
+        &self,
+        srtcp_packet: &[u8],
+        index_offset: usize,
+    ) -> Result<u32, SrtpError> {
         let index_with_e = u32::from_be_bytes([
             srtcp_packet[index_offset],
             srtcp_packet[index_offset + 1],
             srtcp_packet[index_offset + 2],
             srtcp_packet[index_offset + 3],
         ]);
+        let srtcp_index = index_with_e & 0x7FFFFFFF;
 
-        let srtcp_index = index_with_e & 0x7FFFFFFF; // quitar bit E
-
-        // chequear replay
         if !self.check_replay(srtcp_index) {
             let logger = Logger::new("SRTCP", "rtp.log");
             logger.error(&format!(
@@ -136,17 +129,17 @@ impl SrtcpContext {
             ));
             return Err(SrtpError::ReplayDetected);
         }
+        Ok(srtcp_index)
+    }
 
-        // extraer partes
-        let header = &srtcp_packet[0..8];
-        let encrypted_payload = &srtcp_packet[8..index_offset];
-        let ssrc = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
-
-        // generar IV
+    fn decrypt_rtcp_payload(
+        &self,
+        encrypted_payload: &[u8],
+        ssrc: u32,
+        srtcp_index: u32,
+    ) -> Result<Vec<u8>, SrtpError> {
         let iv = self.generate_iv(ssrc, srtcp_index);
-
-        // descifrar
-        let decrypted_payload = encrypt(
+        encrypt(
             Cipher::aes_128_ctr(),
             &self.session_enc_key,
             Some(&iv),
@@ -156,16 +149,36 @@ impl SrtcpContext {
             let logger = Logger::new("SRTCP", "rtp.log");
             logger.error(&format!("fallo en descifrado AES-CTR: {:?}", e));
             SrtpError::DecryptionFailed
-        })?;
+        })
+    }
 
-        // actualizar replay window
+    /// desprotege un paquete SRTCP
+    pub fn unprotect(&mut self, srtcp_packet: &[u8]) -> Result<Vec<u8>, SrtpError> {
+        const AUTH_TAG_LEN: usize = 10;
+        const INDEX_LEN: usize = 4;
+
+        if srtcp_packet.len() < 8 + INDEX_LEN + AUTH_TAG_LEN {
+            return Err(SrtpError::PacketTooShort);
+        }
+
+        let auth_tag_offset = srtcp_packet.len() - AUTH_TAG_LEN;
+        let index_offset = auth_tag_offset - INDEX_LEN;
+        let packet_without_tag = &srtcp_packet[0..auth_tag_offset];
+        let received_auth_tag = &srtcp_packet[auth_tag_offset..];
+
+        self.verify_auth_tag(packet_without_tag, received_auth_tag, index_offset)?;
+        let srtcp_index = self.extract_and_validate_index(srtcp_packet, index_offset)?;
+
+        let header = &srtcp_packet[0..8];
+        let encrypted_payload = &srtcp_packet[8..index_offset];
+        let ssrc = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
+
+        let decrypted_payload = self.decrypt_rtcp_payload(encrypted_payload, ssrc, srtcp_index)?;
         self.update_replay_window(srtcp_index);
 
-        // reconstruir RTCP
         let mut rtcp_packet = Vec::new();
         rtcp_packet.extend_from_slice(header);
         rtcp_packet.extend_from_slice(&decrypted_payload);
-
         Ok(rtcp_packet)
     }
 

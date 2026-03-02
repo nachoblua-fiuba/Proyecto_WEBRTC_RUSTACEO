@@ -2,14 +2,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::logging::logger::Logger;
 
-/// errores paquetes RTCP
+/// errores de paquetes rtcp
 #[derive(Debug, Clone, PartialEq)]
 pub enum RtcpError {
     BufferCorto,
     TipoIncorrecto,
 }
 
-/// obtener timestamp NTP actual (64-bit: 32 bits segundos + 32 bits fraccion)
+/// obtiene el timestamp ntp actual (64-bit)
 pub fn get_ntp_timestamp() -> u64 {
     // NTP epoch es 1900-01-01, Unix epoch es 1970-01-01
     // diferencia es 2208988800 segundos
@@ -43,16 +43,16 @@ impl std::fmt::Display for RtcpError {
 
 impl std::error::Error for RtcpError {}
 
-/// tipos de paquetes RTCP soportados
+/// tipos de paquetes rtcp soportados
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RtcpPacketType {
-    Sr = 200,   // Sender Report
-    Rr = 201,   // Receiver Report
-    Bye = 203,  // BYE
-    Psfb = 206, // Payload-Specific Feedback (usado para PLI)
+    Sr = 200,
+    Rr = 201,
+    Bye = 203,
+    Psfb = 206,
 }
 
-/// informacion del emisor (Sender Info) en SR
+/// informacion del sender en un sender report
 #[derive(Debug, Clone, PartialEq)]
 pub struct SenderInfo {
     pub ntp_timestamp: u64, // timestamp NTP (32 bits segundos + 32 bits fraccion)
@@ -62,6 +62,7 @@ pub struct SenderInfo {
 }
 
 impl SenderInfo {
+    /// serializa la informacion del sender a bytes
     pub fn a_bytes(&self) -> Vec<u8> {
         let mut buffer = Vec::new();
         buffer.extend_from_slice(&self.ntp_timestamp.to_be_bytes());
@@ -71,6 +72,7 @@ impl SenderInfo {
         buffer
     }
 
+    /// deserializa la informacion del sender desde bytes
     pub fn desde_bytes(buffer: &[u8]) -> Result<Self, RtcpError> {
         if buffer.len() < 20 {
             return Err(RtcpError::BufferCorto);
@@ -88,19 +90,20 @@ impl SenderInfo {
     }
 }
 
-/// bloque de reporte (usado en SR y RR)
+/// bloque de reporte de recepcion
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReportBlock {
-    pub ssrc: u32,            // SSRC de la fuente
-    pub fraction_lost: u8,    // fraccion de paquetes perdidos
-    pub cumulative_lost: u32, // numero acumulado de paquetes perdidos (24 bits)
-    pub highest_seq: u32,     // numero de secuencia mas alto recibido
-    pub jitter: u32,          // jitter estimado
-    pub lsr: u32,             // ultimo SR timestamp
-    pub dlsr: u32,            // delay desde el ultimo SR
+    pub ssrc: u32,
+    pub fraction_lost: u8,
+    pub cumulative_lost: u32,
+    pub highest_seq: u32,
+    pub jitter: u32,
+    pub lsr: u32,
+    pub dlsr: u32,
 }
 
 impl ReportBlock {
+    /// serializa el bloque de reporte a bytes
     pub fn a_bytes(&self) -> Vec<u8> {
         let mut buffer = Vec::new();
         buffer.extend_from_slice(&self.ssrc.to_be_bytes());
@@ -115,6 +118,7 @@ impl ReportBlock {
         buffer
     }
 
+    /// deserializa el bloque de reporte desde bytes
     pub fn desde_bytes(buffer: &[u8]) -> Result<Self, RtcpError> {
         if buffer.len() < 24 {
             return Err(RtcpError::BufferCorto);
@@ -140,21 +144,19 @@ impl ReportBlock {
     }
 }
 
-/// representa un paquete RTCP
+/// representa un paquete rtcp (sr, rr, bye o pli)
 #[derive(Debug)]
 pub struct Rtcp {
     pub version: u8,
     pub padding: bool,
-    pub count: u8,        // numero de bloques de reporte o SSRC (segun tipo)
-    pub tipo_paquete: u8, // 200, 201, 203, 206
+    pub count: u8,
+    pub tipo_paquete: u8,
     pub length: u16,
     pub ssrc_emisor: u32,
-
-    // campos especificos segun tipo de paquete
-    pub sender_info: Option<SenderInfo>, // solo para SR
-    pub report_blocks: Vec<ReportBlock>, // para SR y RR
-    pub razon: Option<String>,           // solo para BYE
-    pub ssrc_media: Option<u32>,         // solo para PLI
+    pub sender_info: Option<SenderInfo>,
+    pub report_blocks: Vec<ReportBlock>,
+    pub razon: Option<String>,
+    pub ssrc_media: Option<u32>,
 }
 
 impl Rtcp {
@@ -283,7 +285,7 @@ impl Rtcp {
             buffer.extend_from_slice(bytes_razon);
 
             // padding a limite de 32 bits
-            while buffer.len() % 4 != 0 {
+            while !buffer.len().is_multiple_of(4) {
                 buffer.push(0);
             }
         }

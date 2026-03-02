@@ -4,9 +4,10 @@ use crate::sctp::file_transfer_message::UiEvent;
 use crate::ui::call_logic::{self, CallSetup, UserInfo};
 use crate::ui::file_interface::FileTransferItem;
 use crate::ui::file_interface::FileTransferState;
+use crate::ui::file_transfer_logic::SctpManager;
 use crate::ui::interface::{AppState, ChatApp};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -278,16 +279,7 @@ pub fn end_call(app: &mut ChatApp) {
         *lock = true;
     }
 
-    app.call_setup = None;
-    app.remote_texture = None;
-    app.local_texture = None;
-    app.latest_stats = None;
-    app.file_transfer_manager.transfers.clear();
-    app.file_transfer_manager.show_window = false;
-    app.sctp_manager = None;
-    app.sctp_rx = None;
-
-    app.state = AppState::UserList;
+    reset_ui(app);
 
     if let Some(peer) = &app.peer {
         let peer_clone = Arc::clone(peer);
@@ -299,49 +291,58 @@ pub fn end_call(app: &mut ChatApp) {
     }
 }
 
+fn reset_ui(app: &mut ChatApp) {
+    app.call_setup = None;
+    app.remote_texture = None;
+    app.local_texture = None;
+    app.latest_stats = None;
+    app.file_transfer_manager.transfers.clear();
+    app.file_transfer_manager.show_window = false;
+    app.sctp_manager = None;
+    app.sctp_rx = None;
+    app.state = AppState::UserList;
+}
+
+fn log_and_add_transfer(app: &mut ChatApp, path: &Path, size: u64, logger: &SimpleLogger) {
+    logger.info(&format!(
+        "[SEND_FILE] Archivo: size={}, esperando stream_id de SCTP...",
+        size
+    ));
+    let transfer = FileTransferItem::new_outgoing(path.to_path_buf(), size, u16::MAX);
+    app.file_transfer_manager.add_transfer(transfer);
+    logger.info("[SEND_FILE] Transfer agregado a UI con ID temporal");
+}
+
+fn dispatch_send_file(sctp_manager: &SctpManager, path: &Path, logger: &SimpleLogger) {
+    match sctp_manager.ui_tx.send(UiEvent::SendFile {
+        path: path.to_path_buf(),
+    }) {
+        Ok(_) => logger.info(&format!(
+            "[SEND_FILE] ✓ Comando enviado al WRITER thread: {:?}",
+            path
+        )),
+        Err(e) => {
+            logger.error(&format!("[SEND_FILE] ✗ Error enviando comando: {:?}", e));
+            logger.error("[SEND_FILE] El thread WRITER está muerto - los canales SCTP se cerraron");
+        }
+    }
+}
+
 /// Enviar archivo
 pub fn send_file(app: &mut ChatApp, path: PathBuf) {
     let logger = SimpleLogger::new("SEND_FILE", "videocall.log");
-
     logger.info(&format!("[SEND_FILE] Intentando enviar: {:?}", path));
 
-    if let Some(ref sctp_manager) = app.sctp_manager {
-        if let Ok(metadata) = fs::metadata(&path) {
-            let size = metadata.len();
-            let temp_stream_id = u16::MAX;
+    let Some(ref sctp_manager) = app.sctp_manager.clone() else {
+        return logger.error("[SEND_FILE] ✗ sctp_manager es None!");
+    };
+    let Ok(metadata) = fs::metadata(&path) else {
+        return logger.error(&format!(
+            "[SEND_FILE] ✗ No se pudo leer metadata de: {:?}",
+            path
+        ));
+    };
 
-            logger.info(&format!(
-                "[SEND_FILE] Archivo: size={}, esperando stream_id de SCTP...",
-                size
-            ));
-
-            let transfer = FileTransferItem::new_outgoing(path.clone(), size, temp_stream_id);
-
-            app.file_transfer_manager.add_transfer(transfer);
-            logger.info("[SEND_FILE] Transfer agregado a UI con ID temporal");
-
-            match sctp_manager
-                .ui_tx
-                .send(UiEvent::SendFile { path: path.clone() })
-            {
-                Ok(_) => logger.info(&format!(
-                    "[SEND_FILE] ✓ Comando enviado al WRITER thread: {:?}",
-                    path
-                )),
-                Err(e) => {
-                    logger.error(&format!("[SEND_FILE] ✗ Error enviando comando: {:?}", e));
-                    logger.error(
-                        "[SEND_FILE] El thread WRITER está muerto - los canales SCTP se cerraron",
-                    );
-                }
-            }
-        } else {
-            logger.error(&format!(
-                "[SEND_FILE] ✗ No se pudo leer metadata de: {:?}",
-                path
-            ));
-        }
-    } else {
-        logger.error("[SEND_FILE] ✗ sctp_manager es None!");
-    }
+    log_and_add_transfer(app, &path, metadata.len(), &logger);
+    dispatch_send_file(sctp_manager, &path, &logger);
 }

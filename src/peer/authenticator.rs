@@ -10,17 +10,20 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
 
+/// evento procesado que recibio el signaling server
 pub enum ProcessedEvent {
     Users(HashMap<u64, (String, String)>),
     Call(u64, String),
 }
 
+/// cliente de autenticacion y senalizacion de TLS
 pub struct TlsAuthClient {
     stream: BufReader<StreamOwned<ClientConnection, TcpStream>>,
     logger: SimpleLogger,
 }
 
 impl TlsAuthClient {
+    /// Establece conexion con el signaling server
     pub fn connect(ip: &str, port: u16, ca_cert_path: &str) -> Result<Self, PeerError> {
         let logger = SimpleLogger::new("TlsAuthClient", "auth.log");
         let addr = format!("{ip}:{port}");
@@ -78,6 +81,7 @@ impl TlsAuthClient {
         })
     }
 
+    /// pone al socket como no bloqueante
     pub fn set_non_blocking(&mut self) -> Result<(), PeerError> {
         self.stream
             .get_mut()
@@ -88,6 +92,7 @@ impl TlsAuthClient {
         Ok(())
     }
 
+    /// pone al socket como bloqueante
     pub fn set_blocking(&mut self) -> Result<(), PeerError> {
         self.stream
             .get_mut()
@@ -98,6 +103,7 @@ impl TlsAuthClient {
         Ok(())
     }
 
+    /// envia un mensaje al signaling server y espera respuesta
     pub fn send_and_receive(&mut self, msg: &Message) -> Result<Message, PeerError> {
         let encoded = msg.encode() + "\n";
 
@@ -127,6 +133,7 @@ impl TlsAuthClient {
         })
     }
 
+    /// envia un mensaje al signaling server
     pub fn send_message(&mut self, msg: &Message) -> Result<(), PeerError> {
         let encoded = msg.encode() + "\n";
 
@@ -143,6 +150,7 @@ impl TlsAuthClient {
         Ok(())
     }
 
+    /// lee eventos del signaling server y los retorna
     pub fn receive_event(&mut self) -> Result<Message, PeerError> {
         let mut line = String::new();
 
@@ -159,6 +167,7 @@ impl TlsAuthClient {
         }
     }
 
+    /// lee un evento del servidor
     pub fn get_event(&mut self) -> Result<Option<ProcessedEvent>, PeerError> {
         let mut line = String::new();
 
@@ -174,6 +183,7 @@ impl TlsAuthClient {
         }
     }
 
+    /// procesa a un usuario y devuelve el mapa de usuarios
     pub fn process_users(response: &Message) -> Result<HashMap<u64, (String, String)>, PeerError> {
         let response_type = response.get_type();
 
@@ -200,6 +210,7 @@ impl TlsAuthClient {
         Ok(users)
     }
 
+    /// procesa un evento de llamada y devuelve el id y nombre del usuario que llama
     pub fn process_call(event: &Message) -> Result<(u64, String), PeerError> {
         let command = event.get("command");
         if command != Some(&"call".to_string()) {
@@ -219,6 +230,7 @@ impl TlsAuthClient {
         Ok((caller_id, username))
     }
 
+    /// procesa un mensaje del signaling server y lo convierte en ProcessedEvent
     pub fn process_event(&mut self, msg: &Message) -> Result<ProcessedEvent, PeerError> {
         match msg.get_type().as_str() {
             "users" | "ack" => {
@@ -242,6 +254,7 @@ impl TlsAuthClient {
         }
     }
 
+    /// registra un nuevo usuario en el signaling
     pub fn register(&mut self, username: &str, password: &str) -> Result<(), PeerError> {
         self.logger.info(&format!("Registrando: {}", username));
         let msg = build_register_login_message(username, password, "register");
@@ -283,6 +296,7 @@ impl TlsAuthClient {
         )))
     }
 
+    /// inicia sesion en el signaling server
     pub fn login(&mut self, username: &str, password: &str) -> Result<u64, PeerError> {
         self.logger.info(&format!("Login: {}", username));
         let msg = build_register_login_message(username, password, "login");
@@ -328,5 +342,60 @@ impl TlsAuthClient {
             "Login {}: {}",
             status, reason
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::peer::authenticator::TlsAuthClient;
+    use crate::peer::errors::PeerError;
+    use crate::protocol::message::Message;
+
+    #[test]
+    fn test_process_users_parsea_correctamente() {
+        let raw = "users|1=carlos:connected;2=agustin:disconnected;";
+        let msg = Message::new(raw).unwrap();
+        let users = TlsAuthClient::process_users(&msg).unwrap();
+        assert_eq!(users.len(), 2);
+        assert_eq!(users[&1], ("carlos".to_string(), "connected".to_string()));
+        assert_eq!(
+            users[&2],
+            ("agustin".to_string(), "disconnected".to_string())
+        );
+    }
+
+    #[test]
+    fn test_process_call_extrae_campos() {
+        let raw = "event|command=call;id=42;username=carlos;";
+        let msg = Message::new(raw).unwrap();
+        let (id, name) = TlsAuthClient::process_call(&msg).unwrap();
+        assert_eq!(id, 42);
+        assert_eq!(name, "carlos");
+    }
+
+    #[test]
+    fn test_process_call_falla_sin_id() {
+        let raw = "event|command=call;username=carlos;";
+        let msg = Message::new(raw).unwrap();
+        let result = TlsAuthClient::process_call(&msg);
+        assert!(matches!(result, Err(PeerError::SignalingError(_))));
+    }
+
+    #[test]
+    fn test_process_event_usuarios() {
+        let raw = "users|1=carlos:connected;";
+        let msg = Message::new(raw).unwrap();
+        // process_event necesita &mut self pero process_users es estático
+        let users = TlsAuthClient::process_users(&msg).unwrap();
+        assert!(users.contains_key(&1));
+    }
+
+    #[test]
+    fn test_process_event_llamada() {
+        let raw = "event|command=call;id=5;username=agustin;";
+        let msg = Message::new(raw).unwrap();
+        let (id, name) = TlsAuthClient::process_call(&msg).unwrap();
+        assert_eq!(id, 5);
+        assert_eq!(name, "agustin");
     }
 }

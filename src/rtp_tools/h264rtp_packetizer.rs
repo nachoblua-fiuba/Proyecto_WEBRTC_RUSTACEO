@@ -5,7 +5,7 @@ use crate::logging::logger::Logger;
 // re-export para backwards compatibility
 pub use super::rtp::parse_rtp_packet;
 
-/// H.264 RTP Packetizer
+/// empaquetador de video h264 en paquetes rtp
 pub struct H264RtpPacketizer {
     mtu: usize,
     payload_type: u8,
@@ -16,6 +16,7 @@ pub struct H264RtpPacketizer {
 }
 
 impl H264RtpPacketizer {
+    /// crea un nuevo packetizer con mtu, tipo de payload y ssrc
     pub fn new(mtu: usize, payload_type: u8, ssrc: u32) -> Self {
         let aggregation_threshold = load_usize_or_default("rtp", "aggregation_threshold", 500);
 
@@ -29,9 +30,8 @@ impl H264RtpPacketizer {
         }
     }
 
-    pub fn packetize(&mut self, encoded_data: &[u8], timestamp: u32) -> Vec<Vec<u8>> {
-        let mut packets = Vec::new();
-        let nal_units: Vec<&[u8]> = openh264::nal_units(encoded_data)
+    fn extract_nal_units(encoded_data: &[u8]) -> Vec<&[u8]> {
+        openh264::nal_units(encoded_data)
             .map(|nal| {
                 if nal.len() >= 3 && nal[0..3] == [0x00, 0x00, 0x01] {
                     &nal[3..]
@@ -39,7 +39,63 @@ impl H264RtpPacketizer {
                     nal
                 }
             })
-            .collect();
+            .collect()
+    }
+
+    fn aggregation_buffer_size(pending: &[&[u8]]) -> usize {
+        pending.iter().map(|n| n.len() + 2).sum::<usize>() + 1
+    }
+
+    fn should_aggregate(&self, nal_unit: &[u8], is_last_in_frame: bool) -> bool {
+        self.enable_aggregation && nal_unit.len() <= self.aggregation_threshold && !is_last_in_frame
+    }
+
+    fn process_nal_unit<'a>(
+        &mut self,
+        nal_unit: &'a [u8],
+        is_last_in_frame: bool,
+        pending_aggregation: &mut Vec<&'a [u8]>,
+        timestamp: u32,
+        packets: &mut Vec<Vec<u8>>,
+    ) {
+        if nal_unit.len() <= self.mtu {
+            if self.should_aggregate(nal_unit, is_last_in_frame) {
+                pending_aggregation.push(nal_unit);
+                if Self::aggregation_buffer_size(pending_aggregation) >= self.mtu {
+                    packets.extend(self.flush_aggregation(pending_aggregation, timestamp, false));
+                }
+            } else {
+                self.flush_pending_and_send_single(
+                    pending_aggregation,
+                    timestamp,
+                    nal_unit,
+                    is_last_in_frame,
+                    packets,
+                );
+            }
+        } else {
+            packets.extend(self.flush_aggregation(pending_aggregation, timestamp, false));
+            packets.extend(self.fragment_nal_unit(nal_unit, timestamp, is_last_in_frame));
+        }
+    }
+
+    fn flush_pending_and_send_single(
+        &mut self,
+        pending: &mut Vec<&[u8]>,
+        timestamp: u32,
+        nal_unit: &[u8],
+        is_last: bool,
+        packets: &mut Vec<Vec<u8>>,
+    ) {
+        packets.extend(self.flush_aggregation(pending, timestamp, false));
+        packets.push(self.create_single_nal_packet(nal_unit, timestamp, is_last));
+    }
+
+    /// empaqueta datos h264 codificados en paquetes rtp
+    pub fn packetize(&mut self, encoded_data: &[u8], timestamp: u32) -> Vec<Vec<u8>> {
+        let mut packets = Vec::new();
+        let nal_units = Self::extract_nal_units(encoded_data);
+
         let logger = Logger::new("PACKETIZER", "rtp.log");
         logger.info(&format!(
             "H264RtpPacketizer: encontró {} NAL units",
@@ -55,61 +111,17 @@ impl H264RtpPacketizer {
 
         for (idx, nal_unit) in nal_units.iter().enumerate() {
             let is_last_in_frame = idx == total_nals - 1;
-
-            if nal_unit.len() <= self.mtu {
-                if self.enable_aggregation
-                    && nal_unit.len() <= self.aggregation_threshold
-                    && !is_last_in_frame
-                {
-                    pending_aggregation.push(nal_unit);
-
-                    // Checkear si el aggregation buffer se esta llenando
-                    let total_size: usize = pending_aggregation
-                        .iter()
-                        .map(|n| n.len() + 2) // +2 para size field
-                        .sum();
-
-                    if total_size + 1 >= self.mtu {
-                        // +1 STAP-A header
-                        packets.extend(self.flush_aggregation(
-                            &mut pending_aggregation,
-                            timestamp,
-                            false,
-                        ));
-                    }
-                } else {
-                    // flushear cualquier agregacion pendiente
-                    if !pending_aggregation.is_empty() {
-                        packets.extend(self.flush_aggregation(
-                            &mut pending_aggregation,
-                            timestamp,
-                            false,
-                        ));
-                    }
-                    // unidad NAL individual
-                    packets.push(self.create_single_nal_packet(
-                        nal_unit,
-                        timestamp,
-                        is_last_in_frame,
-                    ));
-                }
-            } else {
-                // necesita fragmentacion
-                if !pending_aggregation.is_empty() {
-                    packets.extend(self.flush_aggregation(
-                        &mut pending_aggregation,
-                        timestamp,
-                        false,
-                    ));
-                }
-                packets.extend(self.fragment_nal_unit(nal_unit, timestamp, is_last_in_frame));
-            }
+            self.process_nal_unit(
+                nal_unit,
+                is_last_in_frame,
+                &mut pending_aggregation,
+                timestamp,
+                &mut packets,
+            );
         }
 
-        // flushear cualquier agregacion que haya quedado pendiente al final
         if !pending_aggregation.is_empty() {
-            let is_last = true;
-            packets.extend(self.flush_aggregation(&mut pending_aggregation, timestamp, is_last));
+            packets.extend(self.flush_aggregation(&mut pending_aggregation, timestamp, true));
         }
 
         packets
@@ -197,33 +209,34 @@ impl H264RtpPacketizer {
         packets
     }
 
-    fn flush_aggregation(
-        &mut self,
-        pending: &mut Vec<&[u8]>,
-        timestamp: u32,
-        is_last: bool,
-    ) -> Vec<Vec<u8>> {
-        if pending.is_empty() {
-            return Vec::new();
-        }
-
-        // si solamente contiene una unidad NAL, enviarla como paquete single
-        if pending.len() == 1 {
-            let nal = pending.remove(0);
-            return vec![self.create_single_nal_packet(nal, timestamp, is_last)];
-        }
-
-        // crear paquete STAP-A
+    fn compute_stap_header(pending: &[&[u8]]) -> u8 {
         let max_nri = pending
             .iter()
             .map(|n| (n[0] >> 5) & 0x03)
             .max()
             .unwrap_or(0);
+        (max_nri << 5) | 24
+    }
 
-        let stap_header = (max_nri << 5) | 24;
+    fn build_stap_a_payload(pending: &[&[u8]]) -> Vec<u8> {
+        let mut payload = Vec::new();
+        for nal in pending.iter() {
+            let size = nal.len() as u16;
+            payload.extend_from_slice(&size.to_be_bytes());
+            payload.extend_from_slice(nal);
+        }
+        payload
+    }
 
-        // tamano total
-        let payload_size: usize = 1 + pending.iter().map(|n| 2 + n.len()).sum::<usize>();
+    fn create_stap_a_packet(
+        &mut self,
+        pending: &[&[u8]],
+        timestamp: u32,
+        is_last: bool,
+    ) -> Vec<u8> {
+        let stap_header = Self::compute_stap_header(pending);
+        let stap_payload = Self::build_stap_a_payload(pending);
+        let payload_size = 1 + stap_payload.len();
 
         let header = RtpHeader {
             version: 2,
@@ -235,23 +248,32 @@ impl H264RtpPacketizer {
             timestamp,
             ssrc: self.ssrc,
         };
-
         self.sequence_number = self.sequence_number.wrapping_add(1);
 
-        let header_bytes = header.to_bytes();
         let mut packet = Vec::with_capacity(12 + payload_size);
-        packet.extend_from_slice(&header_bytes);
+        packet.extend_from_slice(&header.to_bytes());
         packet.push(stap_header);
+        packet.extend_from_slice(&stap_payload);
+        packet
+    }
 
-        // agregar a cada unidad NAL un prefijo de tamano de 2 bytes
-        for nal in pending.iter() {
-            let size = nal.len() as u16;
-            packet.extend_from_slice(&size.to_be_bytes());
-            packet.extend_from_slice(nal);
+    fn flush_aggregation(
+        &mut self,
+        pending: &mut Vec<&[u8]>,
+        timestamp: u32,
+        is_last: bool,
+    ) -> Vec<Vec<u8>> {
+        if pending.is_empty() {
+            return Vec::new();
         }
 
-        pending.clear();
+        if pending.len() == 1 {
+            let nal = pending.remove(0);
+            return vec![self.create_single_nal_packet(nal, timestamp, is_last)];
+        }
 
+        let packet = self.create_stap_a_packet(pending, timestamp, is_last);
+        pending.clear();
         vec![packet]
     }
 }

@@ -109,6 +109,7 @@ impl Default for ChatApp {
 }
 
 impl eframe::App for ChatApp {
+    /// Funcion que usa egui para repintar la pagina y cambiar de pantallas
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         update_logic::handle_call_timeout(self);
         update_logic::setup_call(self);
@@ -161,6 +162,7 @@ impl ChatApp {
         ui.label("Contraseña:");
         ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
     }
+
     /// retorna mensajes de error o éxito después de intentar login o registro
     fn return_messages(&mut self, ui: &mut egui::Ui) {
         if let Some(error) = &self.error_message {
@@ -174,7 +176,7 @@ impl ChatApp {
         }
     }
 
-    /// botones para login, registro y navegación entre ambos
+    /// Botones para login, registro y navegación entre ambos
     fn buttons(&mut self, ui: &mut egui::Ui) {
         if self.show_register {
             if ui.button("Registrar").clicked() {
@@ -199,7 +201,7 @@ impl ChatApp {
         }
     }
 
-    /// muestra la pantalla principal con la lista de usuarios y opciones para iniciar llamadas o cerrar sesión
+    /// Muestra la pantalla principal con la lista de usuarios y opciones para iniciar llamadas o cerrar sesión
     fn show_user_list_screen(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             ui.add_space(20.0);
@@ -306,7 +308,7 @@ impl ChatApp {
         }
     }
 
-    /// envia estadisticas
+    /// Envia estadisticas
     fn sent_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats) {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Sent").strong());
@@ -322,7 +324,7 @@ impl ChatApp {
         });
     }
 
-    /// estadisticas de calidad de la llamada (lost, jitter, rtt)
+    /// Estadisticas de calidad de la llamada (lost, jitter, rtt)
     fn quality_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats) {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Quality").strong());
@@ -334,7 +336,7 @@ impl ChatApp {
         });
     }
 
-    /// muestra la pantalla de llamada con video remoto, local y opciones para colgar, mutear, enviar archivos o ver transferencias
+    /// Muestra la pantalla de llamada con video remoto, local y opciones para colgar, mutear, enviar archivos o ver transferencias
     fn show_call_screen(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.vertical_centered(|ui| {
@@ -357,25 +359,27 @@ impl ChatApp {
                         let mute_text = if is_muted { "Unmute" } else { "Mute" };
 
                         if ui.button(mute_text).clicked() {
-                            // Invertir el estado
                             call_setup.is_muted.store(!is_muted, Ordering::Relaxed);
-                            // Actualizar también el campo local
                             self.is_muted = !is_muted;
                         }
                     }
-                    if ui.button("Enviar archivo").clicked()
-                        && let Some(path) = rfd::FileDialog::new()
-                            .set_title("Seleccionar archivo")
-                            .pick_file()
-                    {
-                        ui_logic::send_file(self, path);
-                    }
-                    if ui.button("Ver transferencias").clicked() {
-                        self.file_transfer_manager.show_window = true;
-                    }
+                    self.file_buttons(ui);
                 });
             });
         });
+    }
+
+    fn file_buttons(&mut self, ui: &mut egui::Ui) {
+        if ui.button("Enviar archivo").clicked()
+            && let Some(path) = rfd::FileDialog::new()
+                .set_title("Seleccionar archivo")
+                .pick_file()
+        {
+            ui_logic::send_file(self, path);
+        }
+        if ui.button("Ver transferencias").clicked() {
+            self.file_transfer_manager.show_window = true;
+        }
     }
 
     /// Muestra el video remoto si está disponible, o un mensaje de espera si no lo está.

@@ -1,19 +1,20 @@
-/// tamano del header RTP en bytes
+/// tamano del header rtp en bytes
 pub const RTP_HEADER_SIZE: usize = 12;
 
+/// header de un paquete rtp
 #[derive(Debug, Clone)]
 pub struct RtpHeader {
-    /// version RTP (siempre 2)
+    /// version rtp (siempre 2)
     pub version: u8,
     /// flag de padding
     pub padding: bool,
     /// flag de extension
     pub extension: bool,
-    /// bit marcador (limite de frame para video)
+    /// bit marcador
     pub marker: bool,
     /// tipo de payload
     pub payload_type: u8,
-    /// numero de secuencia (hace wrap around)
+    /// numero de secuencia
     pub sequence_number: u16,
     /// timestamp
     pub timestamp: u32,
@@ -22,6 +23,7 @@ pub struct RtpHeader {
 }
 
 impl RtpHeader {
+    /// crea un nuevo header rtp con los campos especificados
     pub fn new(
         payload_type: u8,
         sequence_number: u16,
@@ -41,6 +43,7 @@ impl RtpHeader {
         }
     }
 
+    /// serializa el header a bytes
     pub fn to_bytes(&self) -> [u8; RTP_HEADER_SIZE] {
         let mut header = [0u8; RTP_HEADER_SIZE];
 
@@ -63,7 +66,7 @@ impl RtpHeader {
         header
     }
 
-    /// parseo un header RTP a partir de bytes
+    /// parsea un header rtp desde bytes
     pub fn from_bytes(data: &[u8]) -> Option<Self> {
         if data.len() < RTP_HEADER_SIZE {
             return None;
@@ -87,6 +90,7 @@ impl RtpHeader {
     }
 }
 
+/// informacion parseada de un paquete rtp
 #[derive(Debug, Clone)]
 pub struct RtpPacketInfo {
     /// numero de secuencia
@@ -97,13 +101,13 @@ pub struct RtpPacketInfo {
     pub marker: bool,
     /// tipo de payload
     pub payload_type: u8,
-    /// SSRC
+    /// ssrc
     pub ssrc: u32,
-    /// datos del payload (sin header RTP)
+    /// datos del payload
     pub payload: Vec<u8>,
 }
 
-/// parsea un paquete RTP completo (header + payload)
+/// parsea un paquete rtp completo
 pub fn parse_rtp_packet(data: &[u8]) -> Option<RtpPacketInfo> {
     if data.len() < RTP_HEADER_SIZE {
         return None;

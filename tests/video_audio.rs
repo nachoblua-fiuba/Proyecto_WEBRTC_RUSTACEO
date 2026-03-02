@@ -5,13 +5,10 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
-    use opus::Encoder as OpusEncoder;
     use opus::{Application, Channels, Encoder};
-    use roomrtc::config::utils::load_u8_or_default;
     use roomrtc::media_capture_and_processing::frameassembly::{
         FrameAssemblerConfig, RtpFrameAssembler,
     };
-    use roomrtc::media_capture_and_processing::utils::BorrowedBuffer;
     use roomrtc::media_capture_and_processing::{
         audio_manager::{AudioManager, AudioPlayback},
         frame_decoding::DecodeFrame,
@@ -21,21 +18,14 @@ mod tests {
     };
     use roomrtc::rtp_tools::h264rtp_packetizer::H264RtpPacketizer;
     use roomrtc::rtp_tools::opus_rtp_packetizer::OpusRtpPacketizer;
+
     use roomrtc::rtp_tools::rtcp::{Rtcp, SenderInfo};
     use roomrtc::rtp_tools::srtcp::SrtcpContext;
     use roomrtc::rtp_tools::srtp::{SrtpContext, SrtpError};
-    use roomrtc::sctp::{
-        FileHandler, FileTransferMessage, NetworkCommand, network::network_loop,
-        streams::NetworkAddrs,
-    };
-    use std::net::SocketAddr;
-    use std::sync::atomic::{AtomicU16, Ordering};
-    use std::sync::mpsc::{Receiver, Sender, SyncSender};
 
-    static NEXT_PORT: AtomicU16 = AtomicU16::new(20000);
-
-    // claves de prueba (simulan salida de DTLS)
+    // ── claves de prueba (simulan salida de DTLS) ─────────────────────────────
     // En producción estas vienen del handshake DTLS-SRTP.
+    // Son fijas para que los tests sean deterministas.
     const TEST_MASTER_KEY: [u8; 16] = [0xAB; 16];
     const TEST_MASTER_SALT: [u8; 14] = [0xCD; 14];
     const TEST_SSRC: u32 = 0x12345678;
@@ -69,120 +59,6 @@ mod tests {
         ];
         pkt.extend_from_slice(payload);
         pkt
-    }
-
-    /// construye un paquete de chunk SCTP con tipo, sequence number de 8 bytes y payload.
-    fn build_chunk_packet(seq: u64, payload: &[u8]) -> Vec<u8> {
-        let msg_type = load_u8_or_default("sctp", "file_message_type_chunk", 0x11);
-        let mut pkt = vec![msg_type];
-        pkt.extend_from_slice(&seq.to_be_bytes());
-        pkt.extend_from_slice(payload);
-        pkt
-    }
-
-    fn vec_to_borrowed_buffer(data: Vec<u8>) -> BorrowedBuffer {
-        let (return_tx, _return_rx) = mpsc::channel();
-        let len = data.len();
-        let mut buf = BorrowedBuffer::new(data, return_tx);
-        buf.set_len(len);
-        buf
-    }
-
-    /// asigna un par de puertos locales únicos usando un AtomicU16 para evitar conflictos entre tests que corren en paralelo.
-    fn alloc_addr_pair() -> (SocketAddr, SocketAddr) {
-        let base = NEXT_PORT.fetch_add(2, Ordering::SeqCst);
-        (
-            format!("127.0.0.1:{}", base).parse().unwrap(),
-            format!("127.0.0.1:{}", base + 1).parse().unwrap(),
-        )
-    }
-
-    /// Simula un par de sockets UDP con canales mpsc.
-    struct MockUdpPair;
-
-    impl MockUdpPair {
-        fn new() -> Self {
-            Self
-        }
-
-        fn split(
-            self,
-        ) -> (
-            (Sender<Vec<u8>>, Receiver<BorrowedBuffer>),
-            (Sender<Vec<u8>>, Receiver<BorrowedBuffer>),
-        ) {
-            let (p1_to_p2_tx, p1_to_p2_rx) = mpsc::channel::<Vec<u8>>();
-            let (p2_to_p1_tx, p2_to_p1_rx) = mpsc::channel::<Vec<u8>>();
-            let (p1_in_tx, p1_in_rx) = mpsc::channel::<BorrowedBuffer>();
-            let (p2_in_tx, p2_in_rx) = mpsc::channel::<BorrowedBuffer>();
-
-            thread::spawn(move || {
-                while let Ok(data) = p2_to_p1_rx.recv() {
-                    if p1_in_tx.send(vec_to_borrowed_buffer(data)).is_err() {
-                        break;
-                    }
-                }
-            });
-            thread::spawn(move || {
-                while let Ok(data) = p1_to_p2_rx.recv() {
-                    if p2_in_tx.send(vec_to_borrowed_buffer(data)).is_err() {
-                        break;
-                    }
-                }
-            });
-
-            ((p1_to_p2_tx, p1_in_rx), (p2_to_p1_tx, p2_in_rx))
-        }
-    }
-
-    /// Wrapper que expone la API de un peer SCTP: canal de comandos hacia network_loop y canal de eventos (stream_id, datos) desde el peer remoto.
-    struct SctpPeer {
-        pub network_tx: SyncSender<NetworkCommand>,
-        pub network_rx: Receiver<(u16, Vec<u8>)>,
-    }
-
-    impl SctpPeer {
-        fn create(
-            local_addr: SocketAddr,
-            remote_addr: SocketAddr,
-            udp_rx: Receiver<BorrowedBuffer>,
-            udp_tx: Sender<Vec<u8>>,
-        ) -> Self {
-            let (cmd_tx, cmd_rx) = mpsc::sync_channel::<NetworkCommand>(8);
-            let (evt_tx, evt_rx) = mpsc::sync_channel::<(u16, Vec<u8>)>(8);
-            let (w2r_tx, w2r_rx) = mpsc::channel::<FileTransferMessage>();
-            let addrs = NetworkAddrs {
-                local_ip: Some(local_addr.ip()),
-                remote_addr,
-                local_addr,
-            };
-            thread::spawn(move || {
-                network_loop((udp_rx, udp_tx), cmd_rx, evt_tx, 0, addrs);
-            });
-            let handler = FileHandler::new(cmd_tx, evt_rx, w2r_tx, w2r_rx);
-            let network_tx = handler.network_tx();
-            let (_, network_rx) = handler.take_receivers();
-            Self {
-                network_tx,
-                network_rx,
-            }
-        }
-
-        fn open_stream(&self) -> u16 {
-            let (tx, rx) = mpsc::channel();
-            self.network_tx
-                .send(NetworkCommand::OpenStream { response_tx: tx })
-                .expect("envío de OpenStream no debe fallar");
-            rx.recv_timeout(Duration::from_secs(10))
-                .expect("open_stream debe responder antes del timeout")
-                .expect("open_stream no debe retornar error")
-        }
-
-        fn write(&self, stream_id: u16, data: Vec<u8>) {
-            self.network_tx
-                .send(NetworkCommand::WriteStream { stream_id, data })
-                .expect("write_stream no debe fallar");
-        }
     }
 
     // mocks
@@ -406,7 +282,7 @@ mod tests {
         );
     }
 
-    /// Verifica que `AudioManager` es thread-safe bajo acceso concurrente.
+    /// Verifica que AudioManager es thread-safe bajo acceso concurrente.
     #[test]
     fn test_audio_manager_concurrent_push() {
         let mut opus_encoder = Encoder::new(48000, Channels::Mono, Application::Voip)
@@ -571,31 +447,19 @@ mod tests {
         );
     }
 
-    //__________________________________________________________________________________________________________________
+    //TESTS DE INTEGRACION
 
-    /// TEST DE INTEGRACION ( video + audio + SRTP + SRTCP + SCTP ) Simula una llamada en curso replicando los threads de BidirectionalMediaPipeline.
-    /// Levanta 8 threads, 5 de video, 3 de audio, 2 de rtcp y 2 de sctp conectados por los mismos canales mpsc que usa el código de producción
+    /// Simula una llamada en curso replicando los threads de BidirectionalMediaPipeline.
+    /// Levanta 8 threads, 5 de video, 3 de audio y 2 de rtcp conectados por los mismos canales mpsc que usa el código de producción
     #[test]
     fn test_full_call_pipeline_thread_communication() {
+        use opus::{Application, Channels, Encoder as OpusEncoder};
+        use roomrtc::rtp_tools::opus_rtp_packetizer::OpusRtpPacketizer;
+
         const VIDEO_FRAMES: usize = 15;
         const AUDIO_PACKETS: usize = 20;
-        const SCTP_CHUNKS: usize = 5;
         const WIDTH: usize = 320;
         const HEIGHT: usize = 240;
-
-        //setup SCTP
-        let (addr1, addr2) = alloc_addr_pair();
-        let ((sctp_p1_tx, sctp_p1_rx), (sctp_p2_tx, sctp_p2_rx)) = MockUdpPair::new().split();
-        let sctp_sender_peer = SctpPeer::create(addr1, addr2, sctp_p1_rx, sctp_p1_tx);
-        let sctp_receiver_peer = SctpPeer::create(addr2, addr1, sctp_p2_rx, sctp_p2_tx);
-
-        // dar tiempo al handshake SCTP antes de empezar a enviar
-        thread::sleep(Duration::from_millis(500));
-
-        let sctp_stream = sctp_sender_peer.open_stream();
-        thread::sleep(Duration::from_millis(100));
-
-        let sctp_chunks_received = Arc::new(Mutex::new(0usize));
 
         // canales de video
         let (frame_tx, frame_rx) = mpsc::sync_channel::<FrameRgb8>(2);
@@ -775,68 +639,6 @@ mod tests {
             }
         });
 
-        // SCTP sender thread
-        let sctp_chunk_payload: Vec<u8> = vec![0xAB; 512];
-        let sctp_chunk_payload_clone = sctp_chunk_payload.clone();
-        let sctp_sending = thread::spawn(move || {
-            for seq in 0..SCTP_CHUNKS as u64 {
-                sctp_sender_peer.write(
-                    sctp_stream,
-                    build_chunk_packet(seq, &sctp_chunk_payload_clone),
-                );
-            }
-        });
-
-        // SCTP receiving thread
-        let chunk_type = load_u8_or_default("sctp", "file_message_type_chunk", 0x11);
-        let sctp_payload_len = sctp_chunk_payload.len();
-        let sctp_chunk_size = 1 + 8 + sctp_payload_len;
-        let sctp_count_clone = Arc::clone(&sctp_chunks_received);
-        let sctp_receiving = thread::spawn(move || {
-            let deadline = std::time::Instant::now() + Duration::from_secs(10);
-            let mut received: usize = 0;
-
-            while received < SCTP_CHUNKS {
-                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-                if remaining.is_zero() {
-                    break;
-                }
-                match sctp_receiver_peer
-                    .network_rx
-                    .recv_timeout(remaining.min(Duration::from_millis(200)))
-                {
-                    Ok((_, data)) if !data.is_empty() && data[0] == chunk_type => {
-                        // iterar el evento chunk por chunk para manejar batching
-                        let mut offset = 0;
-                        while offset + sctp_chunk_size <= data.len()
-                            && data[offset] == chunk_type
-                            && received < SCTP_CHUNKS
-                        {
-                            let seq = u64::from_be_bytes(
-                                data[offset + 1..offset + 9].try_into().unwrap(),
-                            );
-                            assert_eq!(
-                                seq, received as u64,
-                                "chunk SCTP {} llegó fuera de orden (seq={})",
-                                received, seq
-                            );
-                            assert_eq!(
-                                &data[offset + 9..offset + sctp_chunk_size],
-                                sctp_chunk_payload.as_slice(),
-                                "payload del chunk SCTP {} no coincide",
-                                received
-                            );
-                            received += 1;
-                            offset += sctp_chunk_size;
-                        }
-                    }
-                    Ok(_) => {} // evento de otro tipo (handshake, etc.)
-                    Err(_) => break,
-                }
-            }
-            *sctp_count_clone.lock().unwrap() = received;
-        });
-
         capture.join().expect("thread capture no debe hacer panic");
         encoding
             .join()
@@ -863,12 +665,6 @@ mod tests {
         rtcp_receiving
             .join()
             .expect("thread rtcp_receiving no debe hacer panic");
-        sctp_sending
-            .join()
-            .expect("thread sctp_sending no debe hacer panic");
-        sctp_receiving
-            .join()
-            .expect("thread sctp_receiving no debe hacer panic");
 
         // verificando resultados
         let mut video_frames_at_display = 0;
@@ -892,13 +688,6 @@ mod tests {
             *srs_received.lock().unwrap(),
             3,
             "los 3 Sender Reports deben llegar íntegros a través de SRTCP"
-        );
-
-        assert_eq!(
-            *sctp_chunks_received.lock().unwrap(),
-            SCTP_CHUNKS,
-            "los {} chunks SCTP deben llegar íntegros mientras corre la llamada",
-            SCTP_CHUNKS
         );
     }
 

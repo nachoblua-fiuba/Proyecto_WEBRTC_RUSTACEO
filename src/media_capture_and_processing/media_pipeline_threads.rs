@@ -1,6 +1,6 @@
 use super::frame_encoding::{EncodeFrame, EncodedFrame};
 use super::framergb8::{FrameRgb8, GenerateFrameRgb8};
-use crate::config::utils::{load_u8_or_default, load_usize_or_default};
+use crate::config::utils::{load_int_or_default, load_u8_or_default, load_usize_or_default};
 use crate::logging::logger::Logger;
 use crate::media_capture_and_processing::avsync::SharedAVSync;
 use crate::media_capture_and_processing::frameassembly::{FrameAssemblerConfig, RtpFrameAssembler};
@@ -35,7 +35,6 @@ impl BidirectionalMediaPipeline {
         let mut next_frame_time = Instant::now();
 
         let stream_start = Instant::now();
-        logger.info("Usando timestamps RTP basados en reloj 90kHz");
 
         loop {
             if utils::check_shutdown(&shutdown_lock) {
@@ -67,7 +66,6 @@ impl BidirectionalMediaPipeline {
                 if next_frame_time > now {
                     sleep(next_frame_time - now);
                 } else {
-                    // Catch-up si nos atrasamos
                     next_frame_time = now;
                 }
             }
@@ -192,7 +190,6 @@ impl BidirectionalMediaPipeline {
         let mut packets_processed = 0u64;
         let mut srtp_failures = 0u64;
         let mut decoder_send_failures = 0u64;
-        let mut last_log = Instant::now();
 
         loop {
             if utils::check_shutdown(&shutdown_lock) {
@@ -212,12 +209,7 @@ impl BidirectionalMediaPipeline {
                         Ok(p) => p,
                         Err(e) => {
                             srtp_failures += 1;
-                            if srtp_failures % 100 == 0 {
-                                logger.error(&format!(
-                                    "SRTP unprotect failed {} times! Last error: {:?}",
-                                    srtp_failures, e
-                                ));
-                            }
+                            logger.error(&format!("SRTP unprotect error: {:?}", e));
                             continue;
                         }
                     };
@@ -227,23 +219,9 @@ impl BidirectionalMediaPipeline {
                     if let Some((frame, ts)) = assembler.add_packet(&rtp_packet) {
                         // try_send en vez de send para no bloquear
                         if assembled_tx.try_send((frame, ts)).is_err() {
+                            logger.error("Failed to send frame to decoder");
                             decoder_send_failures += 1;
-                            if decoder_send_failures % 10 == 0 {
-                                logger.warn(&format!(
-                                    "Decoder channel full {} times, dropping frame",
-                                    decoder_send_failures
-                                ));
-                            }
                         }
-                    }
-
-                    // Log stats cada 5 segundos
-                    if last_log.elapsed().as_secs() >= 5 {
-                        logger.info(&format!(
-                            "VIDEO RECV: processed={} srtp_fails={} decoder_send_fails={}",
-                            packets_processed, srtp_failures, decoder_send_failures
-                        ));
-                        last_log = Instant::now();
                     }
                 }
                 Err(e) => {
@@ -367,6 +345,7 @@ impl BidirectionalMediaPipeline {
         let frame_interval = Duration::from_secs_f64(1.0 / target_fps as f64);
         let mut buffer =
             FrameJitterBuffer::with_avsync(Duration::from_millis(initial_buffer_delay_ms), avsync);
+        let no_frame_sleep_ms = load_int_or_default("media", "no_frame_sleep_ms", 5);
 
         let logger = Logger::new("BIDIR-JITTER-DISPLAY", "media_call.log");
         let mut next_display_time = Instant::now();
@@ -409,8 +388,58 @@ impl BidirectionalMediaPipeline {
                 next_display_time += frame_interval;
             } else {
                 // No frame available (buffering) - don't advance timing, just wait a bit
-                sleep(Duration::from_millis(5));
+                sleep(Duration::from_millis(no_frame_sleep_ms));
             }
+        }
+    }
+
+    /// Enviar BYE de despedida para video y audio
+    fn send_shutdown_bye(
+        socket_tx: &Sender<Vec<u8>>,
+        local_ssrc: u32,
+        local_audio_ssrc: u32,
+        srtcp_send: &mut crate::rtp_tools::srtcp::SrtcpContext,
+        srtcp_send_audio: &mut crate::rtp_tools::srtcp::SrtcpContext,
+    ) {
+        let logger = Logger::new("BIDIR-RTCP", "media_call.log");
+        logger.info("shutdown, enviando BYE (video y audio)");
+        Self::send_bye(socket_tx, local_ssrc, srtcp_send);
+        Self::send_bye(socket_tx, local_audio_ssrc, srtcp_send_audio);
+    }
+
+    /// Enviar SR periodico para video y audio si corresponde
+    fn send_periodic_sr(
+        socket_tx: &Sender<Vec<u8>>,
+        current_timestamp: u32,
+        stats_trackers: (&Arc<Mutex<RtcpStatsTracker>>, &Arc<Mutex<RtcpStatsTracker>>),
+        srtcp_send: &mut crate::rtp_tools::srtcp::SrtcpContext,
+        srtcp_send_audio: &mut crate::rtp_tools::srtcp::SrtcpContext,
+        last_sr_time: &mut Instant,
+        sr_interval: Duration,
+    ) {
+        let (video_stats, audio_stats) = stats_trackers;
+        if last_sr_time.elapsed() >= sr_interval {
+            // Video SR
+            Self::send_sr(socket_tx, current_timestamp, video_stats, srtcp_send);
+
+            // Audio SR (inmediatamente después del video SR)
+            Self::send_audio_sr(socket_tx, audio_stats, srtcp_send_audio);
+
+            *last_sr_time = Instant::now();
+        }
+    }
+
+    /// Log de estadisticas periodico para monitoreo
+    fn log_periodic_stats(
+        stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
+        audio_stats_tracker: &Arc<Mutex<RtcpStatsTracker>>,
+        last_stats_report: &mut Instant,
+        stats_report_interval: Duration,
+    ) {
+        if last_stats_report.elapsed() >= stats_report_interval {
+            Self::log_stats_report(stats_tracker);
+            Self::log_audio_stats_report(audio_stats_tracker);
+            *last_stats_report = Instant::now();
         }
     }
 
@@ -423,7 +452,7 @@ impl BidirectionalMediaPipeline {
         avsync: SharedAVSync,
         shutdown_lock: Arc<RwLock<bool>>,
     ) -> Result<(), MediaError> {
-        // Desempaquetar DTOs acceso mas facil
+        // Desempaquetar DTOs para acceso mas facil
         let SsrcConfig {
             local_video: local_ssrc,
             remote_video: remote_ssrc,
@@ -453,25 +482,29 @@ impl BidirectionalMediaPipeline {
             local_ssrc, remote_ssrc, local_audio_ssrc, remote_audio_ssrc
         ));
 
-        let sr_interval_secs = load_usize_or_default("rtcp", "sr_interval_secs", 5) as u64;
-        let stats_report_interval_secs =
-            load_usize_or_default("rtcp", "stats_report_interval_secs", 10) as u64;
+        // Inicializar intervalos y estado
+        let sr_interval =
+            Duration::from_secs(load_usize_or_default("rtcp", "sr_interval_secs", 5) as u64);
+        let stats_report_interval =
+            Duration::from_secs(
+                load_usize_or_default("rtcp", "stats_report_interval_secs", 10) as u64,
+            );
+        let rtcp_loop_sleep_ms = load_int_or_default("rtcp", "rtcp_loop_sleep_ms", 10);
 
         let mut last_sr_time = Instant::now();
         let mut last_stats_report = Instant::now();
-        let sr_interval = Duration::from_secs(sr_interval_secs);
-        let stats_report_interval = Duration::from_secs(stats_report_interval_secs);
         let mut current_timestamp: u32 = 0;
         let mut pending_pli = false;
 
-        let rtcp_buffer_size = load_usize_or_default("rtcp", "rtcp_recv_buffer_size", 1500);
-        let mut rtcp_buffer = vec![0u8; rtcp_buffer_size];
-
         loop {
             if utils::check_shutdown(&shutdown_lock) {
-                logger.info("shutdown, enviando BYE (video y audio)");
-                Self::send_bye(&socket_tx, local_ssrc, &mut srtcp_send);
-                Self::send_bye(&socket_tx, local_audio_ssrc, &mut srtcp_send_audio);
+                Self::send_shutdown_bye(
+                    &socket_tx,
+                    local_ssrc,
+                    local_audio_ssrc,
+                    &mut srtcp_send,
+                    &mut srtcp_send_audio,
+                );
                 break Ok(());
             }
 
@@ -484,28 +517,24 @@ impl BidirectionalMediaPipeline {
                 pending_pli = false;
             }
 
-            // enviar SR periodico con bloque RR (Video)
-            if last_sr_time.elapsed() >= sr_interval {
-                // Video SR
-                Self::send_sr(
-                    &socket_tx,
-                    current_timestamp,
-                    &stats_tracker,
-                    &mut srtcp_send,
-                );
-
-                // Audio SR (inmediatamente después del video SR)
-                Self::send_audio_sr(&socket_tx, &audio_stats_tracker, &mut srtcp_send_audio);
-
-                last_sr_time = Instant::now();
-            }
+            // enviar SR periodico con bloque RR
+            Self::send_periodic_sr(
+                &socket_tx,
+                current_timestamp,
+                (&stats_tracker, &audio_stats_tracker),
+                &mut srtcp_send,
+                &mut srtcp_send_audio,
+                &mut last_sr_time,
+                sr_interval,
+            );
 
             // snapshot de estadisticas periodico para monitoreo
-            if last_stats_report.elapsed() >= stats_report_interval {
-                Self::log_stats_report(&stats_tracker);
-                Self::log_audio_stats_report(&audio_stats_tracker);
-                last_stats_report = Instant::now();
-            }
+            Self::log_periodic_stats(
+                &stats_tracker,
+                &audio_stats_tracker,
+                &mut last_stats_report,
+                stats_report_interval,
+            );
 
             // recibir y manejar paquetes RTCP entrantes
             let handler_ctx = RtcpHandlerContext {
@@ -523,12 +552,11 @@ impl BidirectionalMediaPipeline {
                 &mut srtcp_recv,
                 &mut srtcp_recv_audio,
                 &handler_ctx,
-                &mut rtcp_buffer,
             ) {
                 break Ok(());
             }
 
-            sleep(Duration::from_millis(10));
+            sleep(Duration::from_millis(rtcp_loop_sleep_ms));
         }
     }
 }

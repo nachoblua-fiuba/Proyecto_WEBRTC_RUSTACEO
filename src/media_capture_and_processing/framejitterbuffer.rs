@@ -1,16 +1,17 @@
-use crate::config::utils::load_usize_or_default;
+use crate::config::utils::{load_int_or_default, load_usize_or_default};
 use crate::logging::logger::Logger;
 use crate::media_capture_and_processing::avsync::{SharedAVSync, SyncDecision};
 use crate::media_capture_and_processing::framergb8::FrameRgb8;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-/// Frame con su timestamp RTP correspondiente para sincronizacion A/V
+/// frame con su timestamp rtp para sincronizacion a/v
 pub struct TimestampedFrame {
     pub frame: FrameRgb8,
     pub rtp_timestamp: u32,
 }
 
+/// buffer de jitter para suavizar variaciones en la llegada de frames
 pub struct FrameJitterBuffer {
     buffer: VecDeque<TimestampedFrame>,
     min_frames: usize,
@@ -35,12 +36,23 @@ pub struct FrameJitterBuffer {
     buffering_grace_until: Option<Instant>,
     last_displayed_rtp: Option<u32>,
     last_display_time: Option<Instant>,
+    // configuracion cargada desde config
+    grace_period_ms: u64,
+    max_rtp_pacing_wait_ms: u64,
+    underrun_check_interval: Duration,
+    underrun_threshold: u32,
 }
 
 impl FrameJitterBuffer {
+    /// crea un nuevo jitter buffer con el delay inicial especificado
     pub fn new(initial_delay: Duration) -> Self {
         let max_capacity = load_usize_or_default("media", "jitter_buffer_capacity", 10);
         let min_frames = load_usize_or_default("media", "jitter_min_frames", 2);
+        let grace_period_ms = load_int_or_default("media", "grace_period_ms", 200);
+        let max_rtp_pacing_wait_ms = load_int_or_default("media", "max_rtp_pacing_wait_ms", 200);
+        let underrun_check_interval_secs =
+            load_int_or_default("media", "underrun_check_interval_secs", 10);
+        let underrun_threshold = load_usize_or_default("media", "underrun_threshold", 5) as u32;
 
         let logger = Logger::new("JITTER-BUFFER", "media_call.log");
         logger.info(&format!("Init: initial_delay={:?}", initial_delay));
@@ -62,6 +74,10 @@ impl FrameJitterBuffer {
             buffering_grace_until: None,
             last_displayed_rtp: None,
             last_display_time: None,
+            grace_period_ms,
+            max_rtp_pacing_wait_ms,
+            underrun_check_interval: Duration::from_secs(underrun_check_interval_secs),
+            underrun_threshold,
         }
     }
 
@@ -111,48 +127,44 @@ impl FrameJitterBuffer {
         self.push_with_timestamp(frame, 0);
     }
 
-    /// Obtener el siguiente frame si esta listo, considerando la sincronizacion A/V
-    /// Devuelve (frame, should_wait_ms) donde should_wait_ms es Some si debemos esperar
-    pub fn pop_with_sync(&mut self) -> (Option<FrameRgb8>, Option<u64>) {
-        let logger = Logger::new("JITTER-BUFFER", "media_call.log");
+    /// Intenta salir del modo buffering si se cumplen las condiciones
+    /// Devuelve true si debemos continuar (ya no estamos en buffering), false si debemos esperar
+    fn try_exit_buffering(&mut self, logger: &Logger) -> bool {
+        if !self.buffering {
+            return true;
+        }
 
-        // en fase de buffering?
-        if self.buffering {
-            if let Some(start) = self.buffering_start {
-                let elapsed = start.elapsed();
-                let have_enough = self.buffer.len() >= self.min_frames;
-                let delay_passed = elapsed >= self.initial_delay;
+        if let Some(start) = self.buffering_start {
+            let elapsed = start.elapsed();
+            let have_enough = self.buffer.len() >= self.min_frames;
+            let delay_passed = elapsed >= self.initial_delay;
 
-                if have_enough && delay_passed {
-                    self.buffering = false;
-                    // Establecer un periodo de gracia (200ms) donde no se descartarán frames por sincronización
-                    // Esto permite que la estabilizacion del buffer para no causar drops inmediates por decisiones de sync
-                    self.buffering_grace_until = Some(Instant::now() + Duration::from_millis(200));
-                    logger.info(&format!(
-                        "buffering completo: {} frames, {:?} transcurridos",
-                        self.buffer.len(),
-                        elapsed
-                    ));
-                } else {
-                    return (None, None);
-                }
-            } else {
-                return (None, None);
+            if have_enough && delay_passed {
+                self.buffering = false;
+                // Establecer un periodo de gracia donde no se descartarán frames por sincronización
+                self.buffering_grace_until =
+                    Some(Instant::now() + Duration::from_millis(self.grace_period_ms));
+                logger.info(&format!(
+                    "buffering completo: {} frames, {:?} transcurridos",
+                    self.buffer.len(),
+                    elapsed
+                ));
+                return true;
             }
         }
+        false
+    }
 
-        // tenemos un frame para mostrar?
-        if self.buffer.is_empty() {
-            return (None, None);
-        }
-
-        // estamos en el periodo de gracia?
-        let in_grace_period = self
-            .buffering_grace_until
+    /// Verifica si estamos en el periodo de gracia post-buffering
+    fn is_in_grace_period(&self) -> bool {
+        self.buffering_grace_until
             .map(|t| Instant::now() < t)
-            .unwrap_or(false);
+            .unwrap_or(false)
+    }
 
-        // checkeamos si es demasiado temprano para mostrar el siguiente frame
+    /// Chequea si es demasiado temprano para mostrar el siguiente frame basado en RTP timestamps
+    /// Devuelve Some(wait_ms) si debemos esperar, None si podemos continuar
+    fn check_rtp_pacing(&self) -> Option<u64> {
         if let (Some(last_rtp), Some(last_time)) = (self.last_displayed_rtp, self.last_display_time)
             && let Some(front) = self.buffer.front()
         {
@@ -165,37 +177,42 @@ impl FrameJitterBuffer {
 
                 if elapsed_ms < expected_delay_ms {
                     let wait_ms = expected_delay_ms - elapsed_ms;
-                    // Solo esperar si es razonable (< 200ms) para evitar frames atascados
-                    if wait_ms > 2 && wait_ms < 200 {
-                        return (None, Some(wait_ms));
+                    // Solo esperar si es razonable para evitar frames atascados
+                    if wait_ms > 2 && wait_ms < self.max_rtp_pacing_wait_ms {
+                        return Some(wait_ms);
                     }
                 }
             }
         }
+        None
+    }
 
-        // Checkeamos la decision de sync si avsync esta habilitado
-        // Usamos un loop para manejar decisiones de Drop sin problemas de borrow recursivo
+    /// Obtiene la decision de sync para el frame del frente del buffer
+    fn get_sync_decision_for_front(&self) -> Option<SyncDecision> {
+        if let Some(ref avsync) = self.avsync
+            && let Ok(sync_manager) = avsync.read()
+        {
+            let front_ts = self.buffer.front().map(|f| f.rtp_timestamp).unwrap_or(0);
+            return Some(sync_manager.get_sync_decision(front_ts));
+        }
+        None
+    }
+
+    /// Procesa el loop de decisiones de sync, descartando frames viejos segun sea necesario
+    /// Devuelve Some(wait_ms) si debemos esperar, None si tenemos un frame listo
+    fn process_sync_loop(&mut self, in_grace_period: bool, logger: &Logger) -> Option<u64> {
         loop {
             if self.buffer.is_empty() {
-                return (None, None);
+                return None;
             }
 
-            let sync_decision = if let Some(ref avsync) = self.avsync {
-                if let Ok(sync_manager) = avsync.read() {
-                    let front_ts = self.buffer.front().map(|f| f.rtp_timestamp).unwrap_or(0);
-                    Some(sync_manager.get_sync_decision(front_ts))
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
+            let sync_decision = self.get_sync_decision_for_front();
 
             match sync_decision {
                 Some(SyncDecision::Wait(ms)) => {
-                    // Durante el periodo de gracia, simplemente mostramos el proximo frame sin esperar para evitar retrasos iniciales
+                    // Durante el periodo de gracia, simplemente mostramos el proximo frame
                     if in_grace_period {
-                        break;
+                        return None;
                     }
                     self.total_sync_waits += 1;
                     if self.total_sync_waits % 100 == 1 {
@@ -204,12 +221,12 @@ impl FrameJitterBuffer {
                             ms, self.total_sync_waits
                         ));
                     }
-                    return (None, Some(ms));
+                    return Some(ms);
                 }
                 Some(SyncDecision::Drop) => {
                     // Durante el periodo de gracia, no descartamos, simplemente mostramos
                     if in_grace_period {
-                        break;
+                        return None;
                     }
                     // Descartamos este frame - es demasiado viejo
                     self.buffer.pop_front();
@@ -220,51 +237,80 @@ impl FrameJitterBuffer {
                             self.total_sync_drops
                         ));
                     }
-                    // Loop continua para intentar con el siguiente frame
                     continue;
                 }
                 Some(SyncDecision::Play) | None => {
-                    // Listo para mostrar (o no hay avsync configurado)
-                    break;
+                    return None;
                 }
             }
+        }
+    }
+
+    /// Maneja el underrun y el buffering adaptativo
+    fn handle_underrun(&mut self, logger: &Logger) {
+        logger.info("underrun, re-buffering");
+        self.buffering = true;
+        self.buffering_start = None;
+
+        self.recent_underruns += 1;
+        let now = Instant::now();
+
+        // Reseteamos el contador de underrun periodicamente
+        if let Some(last_check) = self.last_underrun_check {
+            if now.duration_since(last_check) > self.underrun_check_interval {
+                // Si tuvimos muchos underruns, aumentamos min_frames (hasta max_capacity/2)
+                if self.recent_underruns > self.underrun_threshold
+                    && self.min_frames < self.max_capacity / 2
+                {
+                    self.min_frames += 1;
+                    logger.info(&format!(
+                        "Adaptive buffer: increased min_frames to {} (had {} underruns)",
+                        self.min_frames, self.recent_underruns
+                    ));
+                }
+                self.recent_underruns = 0;
+                self.last_underrun_check = Some(now);
+            }
+        } else {
+            self.last_underrun_check = Some(now);
+        }
+    }
+
+    /// Obtener el siguiente frame si esta listo, considerando la sincronizacion A/V
+    /// Devuelve (frame, should_wait_ms) donde should_wait_ms es Some si debemos esperar
+    pub fn pop_with_sync(&mut self) -> (Option<FrameRgb8>, Option<u64>) {
+        let logger = Logger::new("JITTER-BUFFER", "media_call.log");
+
+        // en fase de buffering?
+        if !self.try_exit_buffering(&logger) {
+            return (None, None);
+        }
+
+        // tenemos un frame para mostrar?
+        if self.buffer.is_empty() {
+            return (None, None);
+        }
+
+        // checkeamos si es demasiado temprano para mostrar el siguiente frame
+        if let Some(wait_ms) = self.check_rtp_pacing() {
+            return (None, Some(wait_ms));
+        }
+
+        // Checkeamos la decision de sync si avsync esta habilitado
+        let in_grace_period = self.is_in_grace_period();
+        if let Some(wait_ms) = self.process_sync_loop(in_grace_period, &logger) {
+            return (None, Some(wait_ms));
         }
 
         // obtener frame
         if let Some(timestamped) = self.buffer.pop_front() {
             self.total_pops += 1;
-
-            // registramos este frame para el pacing basado en timestamps
             self.last_displayed_rtp = Some(timestamped.rtp_timestamp);
             self.last_display_time = Some(Instant::now());
 
             // underrun cuando el buffer está vacío
             if self.buffer.is_empty() {
-                logger.info("underrun, re-buffering");
-                self.buffering = true;
-                self.buffering_start = None;
-
-                // buffering adaptativo: registramos los underruns recientes
-                self.recent_underruns += 1;
-                let now = Instant::now();
-
-                // Reseteamos el contador de underrun cada 10 segundos
-                if let Some(last_check) = self.last_underrun_check {
-                    if now.duration_since(last_check) > Duration::from_secs(10) {
-                        // Si tuvimos muchos underruns, aumentamos min_frames (hasta max_capacity/2)
-                        if self.recent_underruns > 5 && self.min_frames < self.max_capacity / 2 {
-                            self.min_frames += 1;
-                            logger.info(&format!(
-                                "Adaptive buffer: increased min_frames to {} (had {} underruns)",
-                                self.min_frames, self.recent_underruns
-                            ));
-                        }
-                        self.recent_underruns = 0;
-                        self.last_underrun_check = Some(now);
-                    }
-                } else {
-                    self.last_underrun_check = Some(now);
-                }
+                self.handle_underrun(&logger);
             }
 
             return (Some(timestamped.frame), None);
@@ -306,6 +352,7 @@ impl FrameJitterBuffer {
         self.buffer.len()
     }
 
+    /// verifica si el buffer esta vacio
     pub fn is_empty(&self) -> bool {
         self.buffer.is_empty()
     }

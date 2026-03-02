@@ -81,8 +81,8 @@ fn handle_file_transfer_packet(
             handle_reject(stream_id, network_tx, active_streams, ui_tx);
         }
         t if t == msg_types.cancel => {
-            if let Ok(Some(path)) = file_writer.cancel_transfer(stream_id) {
-                let _ = ui_tx.send(UiEvent::TransferCanceled { path: path.clone() });
+            if let Ok(Some(_)) = file_writer.cancel_transfer(stream_id) {
+                let _ = ui_tx.send(UiEvent::TransferCanceled { stream_id });
             }
             cancel_transfer(stream_id, network_tx, active_streams, ui_tx);
         }
@@ -218,6 +218,8 @@ fn process_network_packets(
     }
 }
 
+/// Hilo principal de transferencia de archivos.
+/// Gestiona el ciclo de vida completo de las transferencias entrantes y salientes.
 pub fn file_transfers_thread_main(
     network_rx: Receiver<(u16, Vec<u8>)>,
     network_tx: SyncSender<NetworkCommand>,

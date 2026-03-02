@@ -18,17 +18,19 @@ fn finalize_transfer(
     path: &Path,
     ui_tx: &Sender<UiEvent>,
 ) {
-    if let Err(error) = &transfer_result {
-        eprintln!("File transfer failed: {:?}", error);
-
-        let _ = ui_tx.send(UiEvent::TransferFailed {
-            path: path.to_path_buf(),
-        });
-    } else {
-        let _ = ui_tx.send(UiEvent::TransferCompleted {
-            path: path.to_path_buf(),
-            stream_id,
-        });
+    match transfer_result {
+        Ok(_) => {
+            let _ = ui_tx.send(UiEvent::TransferCompleted {
+                path: path.to_path_buf(),
+                stream_id,
+            });
+        }
+        Err(FileTransferError::StopChannelClosed) => {
+            let _ = ui_tx.send(UiEvent::TransferCanceled { stream_id });
+        }
+        Err(_) => {
+            let _ = ui_tx.send(UiEvent::TransferSendingFailed { stream_id });
+        }
     }
     close_stream(network_tx, stream_id);
 }
@@ -49,6 +51,11 @@ fn process_file_transfer(
     Ok(())
 }
 
+/// Hilo lector de archivos para transferencias salientes.
+///
+/// Abre el archivo en `path`, lo fragmenta en chunks y los envía a través
+/// del stream SCTP identificado por `stream_id`. Al finalizar, notifica
+/// el resultado a la UI y cierra el stream.
 pub fn reader_file_thread(
     network_tx: SyncSender<NetworkCommand>,
     stop_rx: Receiver<u8>,
@@ -63,7 +70,7 @@ pub fn reader_file_thread(
         Err(_) => {
             close_stream(&network_tx, stream_id);
 
-            let _ = ui_tx.send(UiEvent::TransferFailed { path: path.clone() });
+            let _ = ui_tx.send(UiEvent::TransferSendingFailed { stream_id });
 
             return;
         }

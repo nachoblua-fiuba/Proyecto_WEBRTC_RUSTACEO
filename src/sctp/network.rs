@@ -22,7 +22,7 @@ type UdpChannels = (Receiver<BorrowedBuffer>, Sender<Vec<u8>>);
 use crate::logging::Logger;
 use crate::sctp::streams::NetworkAddrs;
 
-pub fn send_transmit_via_udp(association: &mut Option<Association>, udp_tx: &Sender<Vec<u8>>) {
+fn send_transmit_via_udp(association: &mut Option<Association>, udp_tx: &Sender<Vec<u8>>) {
     if let Some(assoc) = association.as_mut() {
         loop {
             let now = Instant::now();
@@ -79,7 +79,7 @@ fn process_timeouts(association: &mut Option<Association>, now: Instant) {
     }
 }
 
-pub fn process_commands(
+fn process_commands(
     cmd_rx: &Receiver<NetworkCommand>,
     association: &mut Option<Association>,
     next_stream_id: &mut u16,
@@ -170,6 +170,10 @@ fn process_association_tasks(association: &mut Option<Association>, udp_tx: &Sen
     send_transmit_via_udp(association, udp_tx);
 }
 
+/// Hilo principal de red SCTP sobre UDP.
+///
+/// Gestiona el endpoint SCTP, la asociación con el peer y el flujo
+/// bidireccional de datos.
 pub fn network_loop(
     udp: UdpChannels,
     cmd_rx: Receiver<NetworkCommand>,

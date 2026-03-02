@@ -5,7 +5,6 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 use crate::logging::logger::Logger;
 
-// Configuración igual a tu prueba
 const SAMPLE_RATE: u32 = 48000;
 const FRAME_SIZE: usize = 480; // 10ms a 48kHz (baja latencia)
 
@@ -56,7 +55,6 @@ impl AudioManager {
     /// crea un nuevo audio manager con encoder y decoder opus
     pub fn new() -> Result<Self, String> {
         let logger = Logger::new("AUDIO-MANAGER", "media_call.log");
-        // Inicializar Opus igual que en tu prueba
         let encoder = Encoder::new(SAMPLE_RATE, Channels::Mono, Application::Voip)
             .map_err(|e| {
                 let err_msg = format!("Error Opus Encoder: {}", e);
@@ -113,7 +111,7 @@ impl AudioManager {
 impl AudioDeviceProvider for AudioManager {
     type InputDevice = cpal::Device;
     type OutputDevice = cpal::Device;
-
+    /// get de dispositivos de audio por defecto, con logging de errores
     fn get_default_devices() -> Result<(Self::InputDevice, Self::OutputDevice), String> {
         AudioManager::get_default_devices()
     }
@@ -122,13 +120,12 @@ impl AudioDeviceProvider for AudioManager {
 impl AudioCapture for AudioManager {
     type InputDevice = cpal::Device;
     type CaptureStream = cpal::Stream;
-
+    /// inicia la captura en el dispositivo de entrada, codificando con opus y enviando por el canal
     fn start_capture(
         &self,
         device: Self::InputDevice,
         opus_sender: SyncSender<Vec<u8>>,
     ) -> Result<Self::CaptureStream, String> {
-        // Usar la config por defecto del dispositivo (esto soluciona el error de ALSA)
         let config: cpal::StreamConfig = device
             .default_input_config()
             .map_err(|e| e.to_string())?
@@ -136,7 +133,6 @@ impl AudioCapture for AudioManager {
         let channels = config.channels as usize;
         let encoder = self.encoder.clone();
 
-        // Buffer interno igual a tu prueba
         let mut pcm_buffer: Vec<i16> = Vec::with_capacity(FRAME_SIZE * channels);
         let logger = Logger::new("AUDIO-CAPTURE", "media_call.log");
         let stream = device
@@ -156,7 +152,6 @@ impl AudioCapture for AudioManager {
                             if pcm_buffer.len() == FRAME_SIZE {
                                 match enc.encode_vec(&pcm_buffer, 4000) {
                                     Ok(encoded) => {
-                                        // Enviar al hilo de red
                                         let _ = opus_sender.try_send(encoded);
                                     }
                                     Err(e) =>logger.error(&format!("Opus encode error: {}", e)),
@@ -182,7 +177,7 @@ impl AudioCapture for AudioManager {
 impl AudioPlayback for AudioManager {
     type OutputDevice = cpal::Device;
     type PlaybackStream = cpal::Stream;
-
+    /// inicia la reproducción en el dispositivo de salida, leyendo del buffer de salida y manejando underruns
     fn start_playback(&self, device: Self::OutputDevice) -> Result<Self::PlaybackStream, String> {
         let config: cpal::StreamConfig = device
             .default_output_config()
@@ -191,7 +186,6 @@ impl AudioPlayback for AudioManager {
         let channels = config.channels as usize;
         let output_buffer = self.output_buffer.clone();
 
-        // Lógica de reproducción igual a tu prueba (con Jitter Buffer simple)
         let stream = device
             .build_output_stream(
                 &config,
@@ -201,7 +195,7 @@ impl AudioPlayback for AudioManager {
                     for chunk in data.chunks_mut(channels) {
                         if let Some(sample) = buffer.pop_front() {
                             for out_sample in chunk.iter_mut() {
-                                *out_sample = sample; // Duplicar mono a estéreo si hace falta
+                                *out_sample = sample; 
                             }
                         } else {
                             // Silencio si no hay datos (Underrun)
@@ -227,11 +221,8 @@ impl AudioPlayback for AudioManager {
     fn push_opus_packet(&self, payload: &[u8]) {
         let logger = Logger::new("AUDIO-CAPTURE", "media_call.log");
         if let Ok(mut dec) = self.decoder.lock() {
-            let mut pcm_i16 = [0i16; 5760]; // Buffer grande
+            let mut pcm_i16 = [0i16; 5760]; 
 
-            // Decodificar igual a tu prueba
-            // Nota: Podrías implementar decode_plc aquí si payload.is_empty(),
-            // pero por ahora usemos decode normal para igualar tu prueba.
             match dec.decode(payload, &mut pcm_i16, false) {
                 Ok(len) => {
                     let mut buffer = self.output_buffer.lock().unwrap();
@@ -239,11 +230,9 @@ impl AudioPlayback for AudioManager {
                         buffer.push_back(s as f32 / 32768.0);
                     }
 
-                    // Limitar tamaño del buffer para no acumular latencia
-                    // Max ~150ms buffer (7200 samples at 48kHz) to match video latency
                     const MAX_AUDIO_BUFFER: usize = 7200;
                     while buffer.len() > MAX_AUDIO_BUFFER {
-                        buffer.pop_front(); // Drop oldest samples
+                        buffer.pop_front(); 
                     }
                 }
                 Err(e) => logger.error(&format!("Error decoding Opus: {}", e)),

@@ -123,6 +123,7 @@ impl LoggerBackend {
         }
     }
 
+    /// crea un archivo de logs, si ya existe realiza un get
     fn get_or_create_file(&mut self, file_name: &str) -> Option<&mut File> {
         if !self.files.contains_key(file_name) {
             let path = format!("{}/{}", self.config.log_dir, file_name);

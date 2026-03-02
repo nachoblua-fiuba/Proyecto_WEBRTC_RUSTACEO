@@ -175,6 +175,9 @@ fn state_for_event(event: &UiEvent) -> Option<(u16, FileTransferState)> {
         UiEvent::TransferSendingFailed { stream_id } => {
             Some((*stream_id, FileTransferState::Failed))
         }
+        UiEvent::TransferWaitingAccept { stream_id } => {
+            Some((*stream_id, FileTransferState::WaitingAccept))
+        }
         _ => None,
     }
 }

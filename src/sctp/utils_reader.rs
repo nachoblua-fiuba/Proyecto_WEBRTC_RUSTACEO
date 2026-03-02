@@ -149,7 +149,7 @@ pub fn handle_dcep_ack(
     }
     stream.change_state(SendState::WaitingAccept);
     let _ = ui_tx.send(UiEvent::TransferWaitingAccept {
-        path: stream.path().clone(),
+        stream_id,
     });
 }
 

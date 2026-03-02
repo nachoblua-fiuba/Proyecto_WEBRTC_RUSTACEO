@@ -125,7 +125,7 @@ pub enum UiEvent {
     /// La transferencia saliente está esperando que el peer la acepte.
     TransferWaitingAccept {
         /// Ruta del archivo en espera de confirmación.
-        path: PathBuf,
+        stream_id: u16,
     },
 }
 

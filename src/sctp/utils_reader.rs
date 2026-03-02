@@ -52,6 +52,7 @@ fn init_outgoing_stream(
     result
 }
 
+/// Solicita abrir un stream SCTP e inicia el proceso de transferencia saliente.
 pub fn send_file(
     path: PathBuf,
     network_tx: &SyncSender<NetworkCommand>,
@@ -67,6 +68,7 @@ pub fn send_file(
     Ok(stream_id)
 }
 
+/// Cancela una transferencia saliente en curso.
 pub fn cancel_transfer(
     stream_id: u16,
     network_tx: &SyncSender<NetworkCommand>,
@@ -92,6 +94,7 @@ pub fn cancel_transfer(
     });
 }
 
+/// Maneja el rechazo de una transferencia por parte del peer.
 pub fn handle_reject(
     stream_id: u16,
     network_tx: &SyncSender<NetworkCommand>,
@@ -106,6 +109,7 @@ pub fn handle_reject(
     let _ = network_tx.send(NetworkCommand::CloseStream { stream_id });
 }
 
+/// Notifica al hilo lector que el receptor está listo para recibir más chunks.
 pub fn handle_chunks_ready(stream_id: u16, active_streams: &mut HashMap<u16, OutgoingStream>) {
     let ready = load_u8_or_default("sctp", "chunks_ready", 0x15);
     if let Some(stream) = active_streams.get(&stream_id) {
@@ -113,6 +117,7 @@ pub fn handle_chunks_ready(stream_id: u16, active_streams: &mut HashMap<u16, Out
     }
 }
 
+/// Maneja la recepción de un DCEP ACK para un stream saliente.
 pub fn handle_dcep_ack(
     stream_id: u16,
     network_tx: &SyncSender<NetworkCommand>,
@@ -150,6 +155,7 @@ pub fn handle_dcep_ack(
     });
 }
 
+/// Maneja la aceptación de una transferencia por parte del peer.
 pub fn handle_accept(
     stream_id: u16,
     network_tx: &SyncSender<NetworkCommand>,

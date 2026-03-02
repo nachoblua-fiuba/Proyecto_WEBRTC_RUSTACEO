@@ -18,7 +18,7 @@ fn finalize_transfer(
     path: &Path,
     ui_tx: &Sender<UiEvent>,
 ) {
-    if let Err(_error) = &transfer_result {
+    if transfer_result.is_err() {
         let _ = ui_tx.send(UiEvent::TransferFailed {
             path: path.to_path_buf(),
         });
@@ -47,6 +47,11 @@ fn process_file_transfer(
     Ok(())
 }
 
+/// Hilo lector de archivos para transferencias salientes.
+///
+/// Abre el archivo en `path`, lo fragmenta en chunks y los envía a través
+/// del stream SCTP identificado por `stream_id`. Al finalizar, notifica
+/// el resultado a la UI y cierra el stream.
 pub fn reader_file_thread(
     network_tx: SyncSender<NetworkCommand>,
     stop_rx: Receiver<u8>,

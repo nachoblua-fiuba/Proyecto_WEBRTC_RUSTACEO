@@ -5,10 +5,13 @@ use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 use std::time::Instant;
 
+/// Se usan para comunicar la decisión de la UI sobre una transferencia entrante
 pub enum WriterInternalCommand {
     AcceptTransfer { stream_id: u16, path: PathBuf },
     RejectTransfer { stream_id: u16 },
 }
+
+/// Configuración de tamaños de buffer para escritura de archivos entrantes.
 pub struct SctpBufferConfig {
     pub small_file_max: u64,
     pub medium_file_max: u64,
@@ -19,6 +22,7 @@ pub struct SctpBufferConfig {
 }
 
 impl SctpBufferConfig {
+    /// Carga la configuración de buffers desde la sección `[sctp]`.
     pub fn load() -> Self {
         Self {
             small_file_max: load_int_or_default("sctp", "small_file_max_bytes", 1_000_000),
@@ -30,6 +34,8 @@ impl SctpBufferConfig {
         }
     }
 }
+
+/// Transferencia entrante pendiente de decisión por parte de la UI.
 pub struct PendingTransfer {
     filename: String,
     total_size: u64,
@@ -37,15 +43,18 @@ pub struct PendingTransfer {
 }
 
 impl PendingTransfer {
+    /// Devuelve el nombre del archivo ofrecido.
     pub fn filename(&self) -> &str {
         &self.filename
     }
 
+    /// Devuelve el instante en que se recibió la metadata.
     pub fn received_at(&self) -> Instant {
         self.received_at
     }
 }
 
+/// Archivo entrante aceptado y en proceso de recepción.
 pub struct IncomingFile {
     file: BufWriter<File>,
     filepath: PathBuf,
@@ -55,25 +64,30 @@ pub struct IncomingFile {
 }
 
 impl IncomingFile {
+    /// Devuelve el tamaño total esperado del archivo en bytes.
     pub fn total_size(&self) -> u64 {
         self.total_size
     }
 
+    /// Devuelve los bytes recibidos hasta el momento.
     pub fn received_size(&self) -> u64 {
         self.received_size
     }
 
+    /// Devuelve la ruta donde se está escribiendo el archivo.
     pub fn path(&self) -> &PathBuf {
         &self.filepath
     }
 }
 
+/// Gestiona las transferencias de archivos entrantes.
 pub struct FileWriter {
     active_files: HashMap<u16, IncomingFile>,
     pending_metadata: HashMap<u16, PendingTransfer>,
 }
 
 impl FileWriter {
+    /// Crea un `FileWriter` sin transferencias activas ni pendientes.
     pub fn new() -> Self {
         Self {
             active_files: HashMap::new(),
@@ -91,7 +105,7 @@ impl FileWriter {
         self.pending_metadata.insert(stream_id, pending);
     }
 
-    /// La UI llama esto cuando el usuario acepta y elige la ruta
+    /// Acepta una transferencia pendiente y abre el archivo de destino en disco.
     pub fn accept_transfer(&mut self, stream_id: u16, save_path: PathBuf) -> io::Result<()> {
         let pending = self.pending_metadata.remove(&stream_id).ok_or_else(|| {
             io::Error::new(
@@ -121,11 +135,15 @@ impl FileWriter {
         Ok(())
     }
 
-    /// La UI llama esto cuando el usuario rechaza
+    /// Rechaza una transferencia pendiente y elimina su metadata.
     pub fn reject_transfer(&mut self, stream_id: u16) -> bool {
         self.pending_metadata.remove(&stream_id).is_some()
     }
 
+    /// Escribe un chunk de datos en el archivo activo del stream.
+    ///
+    /// Devuelve `Ok(true)` si la transferencia está completa (bytes recibidos
+    /// >= tamaño total), `Ok(false)` si aún faltan chunks.
     pub fn handle_chunk(
         &mut self,
         stream_id: u16,
@@ -141,7 +159,6 @@ impl FileWriter {
 
             if is_complete {
                 incoming.file.flush()?;
-                // NO removemos el archivo aquí - se hará después de enviar el evento
             }
 
             Ok(is_complete)
@@ -156,6 +173,8 @@ impl FileWriter {
         }
     }
 
+    /// Cancela una transferencia activa, elimina el archivo parcial del disco
+    /// y devuelve su ruta si existía.
     pub fn cancel_transfer(&mut self, stream_id: u16) -> io::Result<Option<PathBuf>> {
         if let Some(incoming) = self.active_files.remove(&stream_id) {
             let filepath = incoming.filepath.clone();
@@ -167,28 +186,33 @@ impl FileWriter {
         }
     }
 
+    /// Devuelve `true` si la transferencia fue aceptada y hay un archivo activo.
     pub fn is_transfer_accepted(&self, stream_id: u16) -> bool {
         self.active_files.contains_key(&stream_id)
     }
 
+    /// Devuelve `true` si la transferencia está pendiente de decisión por la UI.
     pub fn is_transfer_pending(&self, stream_id: u16) -> bool {
         self.pending_metadata.contains_key(&stream_id)
     }
 
+    // Devuelve una referencia al archivo activo del stream, si existe.
     pub fn get_incoming(&self, stream_id: u16) -> Option<&IncomingFile> {
         self.active_files.get(&stream_id)
     }
 
+    /// Devuelve una referencia mutable al archivo activo del stream, si existe.
     pub fn get_incoming_mut(&mut self, stream_id: u16) -> Option<&mut IncomingFile> {
         self.active_files.get_mut(&stream_id)
     }
 
-    /// Limpia un archivo completado del HashMap
-    /// Se debe llamar DESPUÉS de enviar UiEvent::TransferCompleted
+    /// Elimina un archivo completado del mapa de activos.
     pub fn cleanup_completed(&mut self, stream_id: u16) {
         self.active_files.remove(&stream_id);
     }
 
+    /// Devuelve una ruta única para el archivo, añadiendo un contador
+    /// si ya existe un archivo con ese nombre.
     pub fn resolve_unique_path(path: PathBuf) -> PathBuf {
         if !path.exists() {
             return path;

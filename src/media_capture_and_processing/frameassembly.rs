@@ -121,6 +121,7 @@ pub struct AssemblerStats {
 }
 
 impl RtpFrameAssembler {
+    /// crea un nuevo ensamblador con la configuracion especificada
     pub fn new(config: FrameAssemblerConfig) -> Self {
         Self {
             config,
@@ -130,6 +131,7 @@ impl RtpFrameAssembler {
         }
     }
 
+    /// crea un nuevo ensamblador con configuracion por defecto
     pub fn with_defaults() -> Self {
         Self::new(FrameAssemblerConfig::default())
     }
@@ -379,10 +381,12 @@ impl RtpFrameAssembler {
         }
     }
 
+    /// retorna las estadisticas actuales del ensamblador
     pub fn get_stats(&self) -> &AssemblerStats {
         &self.stats
     }
 
+    /// reinicia las estadisticas del ensamblador
     pub fn reset_stats(&mut self) {
         self.stats = AssemblerStats::default();
     }

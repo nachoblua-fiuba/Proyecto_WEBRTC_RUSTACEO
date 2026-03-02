@@ -1,6 +1,6 @@
 use super::frame_encoding::{EncodeFrame, EncodedFrame};
 use super::framergb8::{FrameRgb8, GenerateFrameRgb8};
-use crate::config::utils::{load_u8_or_default, load_usize_or_default};
+use crate::config::utils::{load_int_or_default, load_u8_or_default, load_usize_or_default};
 use crate::logging::logger::Logger;
 use crate::media_capture_and_processing::avsync::SharedAVSync;
 use crate::media_capture_and_processing::frameassembly::{FrameAssemblerConfig, RtpFrameAssembler};
@@ -345,6 +345,7 @@ impl BidirectionalMediaPipeline {
         let frame_interval = Duration::from_secs_f64(1.0 / target_fps as f64);
         let mut buffer =
             FrameJitterBuffer::with_avsync(Duration::from_millis(initial_buffer_delay_ms), avsync);
+        let no_frame_sleep_ms = load_int_or_default("media", "no_frame_sleep_ms", 5);
 
         let logger = Logger::new("BIDIR-JITTER-DISPLAY", "media_call.log");
         let mut next_display_time = Instant::now();
@@ -387,7 +388,7 @@ impl BidirectionalMediaPipeline {
                 next_display_time += frame_interval;
             } else {
                 // No frame available (buffering) - don't advance timing, just wait a bit
-                sleep(Duration::from_millis(5));
+                sleep(Duration::from_millis(no_frame_sleep_ms));
             }
         }
     }
@@ -485,6 +486,7 @@ impl BidirectionalMediaPipeline {
         let sr_interval = Duration::from_secs(load_usize_or_default("rtcp", "sr_interval_secs", 5) as u64);
         let stats_report_interval = Duration::from_secs(load_usize_or_default("rtcp", "stats_report_interval_secs", 10) as u64);
         let rtcp_buffer_size = load_usize_or_default("rtcp", "rtcp_recv_buffer_size", 1500);
+        let rtcp_loop_sleep_ms = load_int_or_default("rtcp", "rtcp_loop_sleep_ms", 10);
 
         let mut last_sr_time = Instant::now();
         let mut last_stats_report = Instant::now();
@@ -528,7 +530,7 @@ impl BidirectionalMediaPipeline {
                 break Ok(());
             }
 
-            sleep(Duration::from_millis(10));
+            sleep(Duration::from_millis(rtcp_loop_sleep_ms));
         }
     }
 }

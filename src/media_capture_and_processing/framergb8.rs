@@ -1,15 +1,17 @@
+/// trait para generar frames rgb8 desde una fuente de video
 pub trait GenerateFrameRgb8 {
     type Error;
 
     fn next_frame(&mut self) -> Result<FrameRgb8, Self::Error>;
 }
 
-// errores especificos de frame
+/// errores especificos de frames
 #[derive(Debug)]
 pub enum FrameError {
     IncompatibleSizes { expected: usize, got: usize },
 }
 
+/// errores durante la captura de frames
 #[derive(Debug)]
 pub enum CaptureError<E> {
     FrameError(FrameError),
@@ -22,6 +24,7 @@ impl<E> From<FrameError> for CaptureError<E> {
     }
 }
 
+/// representa un frame de video en formato rgb8 (3 bytes por pixel)
 #[derive(Clone)]
 pub struct FrameRgb8 {
     data: Vec<u8>,
@@ -30,6 +33,7 @@ pub struct FrameRgb8 {
 }
 
 impl FrameRgb8 {
+    /// crea un nuevo frame rgb8 validando que los datos coincidan con las dimensiones
     pub fn new(data: Vec<u8>, width: usize, height: usize) -> Result<Self, FrameError> {
         let expected = width * height * 3;
         if data.len() == expected {
@@ -46,32 +50,39 @@ impl FrameRgb8 {
         }
     }
 
+    /// retorna una referencia a los datos del frame
     pub fn data(&self) -> &[u8] {
         &self.data
     }
 
+    /// retorna las dimensiones (ancho, alto) del frame
     pub fn dimensions(&self) -> (usize, usize) {
         (self.width, self.height)
     }
 
+    /// retorna el ancho del frame
     pub fn width(&self) -> usize {
         self.width
     }
+    /// retorna el alto del frame
     pub fn height(&self) -> usize {
         self.height
     }
+    /// retorna la cantidad de bytes del frame
     pub fn len(&self) -> usize {
         self.data.len()
     }
+    /// verifica si el frame esta vacio
     pub fn is_empty(&self) -> bool {
         self.data.len() == 0
     }
 
+    /// consume el frame y retorna los datos
     pub fn into_data(self) -> Vec<u8> {
         self.data
     }
 
-    // funcion temporal para facilitar demos sin involucrar la UI egui todavia
+    /// muestra el frame usando opencv (para demos)
     pub fn display_opencv(&self, window_name: &str) -> opencv::Result<()> {
         use opencv::{core, highgui, imgproc, prelude::*};
         let (w, h) = self.dimensions();
@@ -91,6 +102,7 @@ impl FrameRgb8 {
         Ok(())
     }
 
+    /// convierte el frame a formato colorimage de egui
     pub fn render_egui(&self) -> eframe::egui::ColorImage {
         let pixels: Vec<eframe::egui::Color32> = self
             .data

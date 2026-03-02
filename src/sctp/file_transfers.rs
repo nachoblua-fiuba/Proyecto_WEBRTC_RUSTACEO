@@ -218,6 +218,8 @@ fn process_network_packets(
     }
 }
 
+/// Hilo principal de transferencia de archivos.
+/// Gestiona el ciclo de vida completo de las transferencias entrantes y salientes.
 pub fn file_transfers_thread_main(
     network_rx: Receiver<(u16, Vec<u8>)>,
     network_tx: SyncSender<NetworkCommand>,

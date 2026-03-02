@@ -1,31 +1,37 @@
 use crate::logging::logger::Logger;
 use crate::media_capture_and_processing::framergb8::FrameRgb8;
 
+/// frame de video codificado con sus dimensiones
 pub struct EncodedFrame {
     pub data: Vec<u8>,
     pub dimensions: (usize, usize),
-    //pub sequence: usize,
 }
 
 impl EncodedFrame {
+    /// retorna la longitud de los datos codificados
     pub fn len(&self) -> usize {
         self.data.len()
     }
+    /// retorna una referencia a los datos codificados
     pub fn data(&self) -> &[u8] {
         &self.data
     }
+    /// consume el frame y retorna los datos
     pub fn into_data(self) -> Vec<u8> {
         self.data
     }
+    /// retorna las dimensiones (ancho, alto) del frame
     pub fn dimensions(&self) -> (usize, usize) {
         self.dimensions
     }
 
+    /// verifica si el frame esta vacio
     pub fn is_empty(&self) -> bool {
         self.data.len() == 0
     }
 }
 
+/// trait para codificar frames de video
 pub trait EncodeFrame {
     type Error;
 
@@ -33,6 +39,7 @@ pub trait EncodeFrame {
     fn force_intra_frame(&mut self);
 }
 
+/// errores posibles durante la codificacion
 #[derive(Debug)]
 pub enum EncodingError<E> {
     CantCreateEncoder(E),
@@ -42,11 +49,13 @@ pub enum EncodingError<E> {
 
 use openh264::{encoder, formats};
 
+/// codificador de video h264
 pub struct H264Encoder {
     encoder: encoder::Encoder,
 }
 
 impl H264Encoder {
+    /// crea un nuevo codificador h264
     pub fn new() -> Result<Self, EncodingError<openh264::Error>> {
         let encoder = encoder::Encoder::new().map_err(EncodingError::CantCreateEncoder)?;
         Ok(Self { encoder })

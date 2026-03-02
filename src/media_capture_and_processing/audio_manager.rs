@@ -9,6 +9,7 @@ use crate::logging::logger::Logger;
 const SAMPLE_RATE: u32 = 48000;
 const FRAME_SIZE: usize = 480; // 10ms a 48kHz (baja latencia)
 
+/// trait para captura de audio desde un dispositivo de entrada
 pub trait AudioCapture: Send + Sync {
     type InputDevice;
     type CaptureStream;
@@ -20,6 +21,7 @@ pub trait AudioCapture: Send + Sync {
     ) -> Result<Self::CaptureStream, String>;
 }
 
+/// trait para reproduccion de audio en un dispositivo de salida
 pub trait AudioPlayback: Send + Sync {
     type OutputDevice;
     type PlaybackStream;
@@ -29,6 +31,7 @@ pub trait AudioPlayback: Send + Sync {
     fn push_opus_packet(&self, payload: &[u8]);
 }
 
+/// trait para obtener dispositivos de audio del sistema
 pub trait AudioDeviceProvider {
     type InputDevice;
     type OutputDevice;
@@ -36,11 +39,13 @@ pub trait AudioDeviceProvider {
     fn get_default_devices() -> Result<(Self::InputDevice, Self::OutputDevice), String>;
 }
 
+/// contenedor de dispositivos de audio de entrada y salida
 pub struct AudioDevices {
     pub input: cpal::Device,
     pub output: cpal::Device,
 }
 
+/// administra la captura, codificacion y reproduccion de audio con opus
 pub struct AudioManager {
     encoder: Arc<Mutex<Encoder>>,
     decoder: Arc<Mutex<Decoder>>,
@@ -48,6 +53,7 @@ pub struct AudioManager {
 }
 
 impl AudioManager {
+    /// crea un nuevo audio manager con encoder y decoder opus
     pub fn new() -> Result<Self, String> {
         let logger = Logger::new("AUDIO-MANAGER", "media_call.log");
         // Inicializar Opus igual que en tu prueba
@@ -77,6 +83,7 @@ impl AudioManager {
         })
     }
 
+    /// obtiene los dispositivos de audio por defecto del sistema
     pub fn get_default_devices() -> Result<(cpal::Device, cpal::Device), String> {
 
         let logger = Logger::new("AUDIO-MANAGER", "media_call.log");

@@ -5,7 +5,7 @@ use crate::logging::logger::Logger;
 // re-export para backwards compatibility
 pub use super::rtp::parse_rtp_packet;
 
-/// H.264 RTP Packetizer
+/// empaquetador de video h264 en paquetes rtp
 pub struct H264RtpPacketizer {
     mtu: usize,
     payload_type: u8,
@@ -16,6 +16,7 @@ pub struct H264RtpPacketizer {
 }
 
 impl H264RtpPacketizer {
+    /// crea un nuevo packetizer con mtu, tipo de payload y ssrc
     pub fn new(mtu: usize, payload_type: u8, ssrc: u32) -> Self {
         let aggregation_threshold = load_usize_or_default("rtp", "aggregation_threshold", 500);
 
@@ -88,6 +89,7 @@ impl H264RtpPacketizer {
         packets.push(self.create_single_nal_packet(nal_unit, timestamp, is_last));
     }
 
+    /// empaqueta datos h264 codificados en paquetes rtp
     pub fn packetize(&mut self, encoded_data: &[u8], timestamp: u32) -> Vec<Vec<u8>> {
         let mut packets = Vec::new();
         let nal_units = Self::extract_nal_units(encoded_data);

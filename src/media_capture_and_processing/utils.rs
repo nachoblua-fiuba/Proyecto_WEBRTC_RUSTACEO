@@ -1,4 +1,6 @@
 use std::sync::{Arc, RwLock};
+
+/// buffer prestado de un pool con devolucion automatica
 pub struct BorrowedBuffer {
     buffer: Option<Vec<u8>>,
     len: usize,
@@ -6,6 +8,7 @@ pub struct BorrowedBuffer {
 }
 
 impl BorrowedBuffer {
+    /// crea un nuevo buffer prestado
     pub fn new(buffer: Vec<u8>, return_channel: std::sync::mpsc::Sender<Vec<u8>>) -> Self {
         Self {
             buffer: Some(buffer),
@@ -14,22 +17,27 @@ impl BorrowedBuffer {
         }
     }
 
+    /// retorna los datos validos del buffer
     pub fn get_data(&self) -> &[u8] {
         &self.buffer.as_ref().unwrap()[..self.len]
     }
 
+    /// retorna el buffer completo para escritura
     pub fn get_buffer_mut(&mut self) -> &mut [u8] {
         self.buffer.as_mut().unwrap().as_mut_slice()
     }
 
+    /// establece la longitud de datos validos
     pub fn set_len(&mut self, len: usize) {
         self.len = len;
     }
 
+    /// retorna la longitud de datos validos
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// verifica si el buffer esta vacio
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -41,6 +49,7 @@ impl Drop for BorrowedBuffer {
     }
 }
 
+/// pool de buffers concurrente para reutilizacion eficiente de memoria
 pub struct ConcurrentBufferPool {
     pool: Vec<Vec<u8>>,
     sender: std::sync::mpsc::Sender<Vec<u8>>,
@@ -51,6 +60,7 @@ pub struct ConcurrentBufferPool {
 }
 
 impl ConcurrentBufferPool {
+    /// crea un nuevo pool con el tamano de buffer y cantidad especificados
     pub fn new(buffer_size: usize, pool_size: usize) -> Self {
         let (sender, receiver) = std::sync::mpsc::channel();
         let mut pool = Vec::with_capacity(pool_size);
@@ -67,6 +77,7 @@ impl ConcurrentBufferPool {
         }
     }
 
+    /// toma prestado un buffer del pool
     pub fn borrow_buffer(&mut self) -> BorrowedBuffer {
         self.total_borrowed
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -93,6 +104,7 @@ impl ConcurrentBufferPool {
         }
     }
 
+    /// retorna estadisticas del pool (tamano inicial, exhaustiones, prestamos totales)
     pub fn get_stats(&self) -> (usize, usize, usize) {
         // returns: (initial_size, exhausted_count, total_borrowed)
         (

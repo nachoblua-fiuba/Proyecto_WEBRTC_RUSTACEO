@@ -27,6 +27,7 @@ pub struct SyncMapping {
 }
 
 impl SyncMapping {
+    /// crea un nuevo mapping de sincronizacion ntp/rtp
     pub fn new(ntp_timestamp: u64, rtp_timestamp: u32, clock_rate: u32) -> Self {
         Self {
             ntp_timestamp,
@@ -99,6 +100,7 @@ pub struct AVSyncManager {
 }
 
 impl AVSyncManager {
+    /// crea un nuevo administrador de sincronizacion a/v
     pub fn new() -> Self {
         Self {
             video_mapping: None,
@@ -338,10 +340,10 @@ pub enum SyncDecision {
     Drop,
 }
 
-/// Thread-safe wrapper
+/// tipo compartido para avsyncmanager con acceso concurrente
 pub type SharedAVSync = Arc<RwLock<AVSyncManager>>;
 
-/// Crear un nuevo AVSyncManager compartido
+/// crea un nuevo avsyncmanager compartido
 pub fn create_shared_avsync() -> SharedAVSync {
     Arc::new(RwLock::new(AVSyncManager::new()))
 }

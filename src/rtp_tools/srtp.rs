@@ -5,7 +5,7 @@ use openssl::symm::{Cipher, encrypt};
 
 use crate::logging::logger::Logger;
 
-/// Errores SRTP
+/// errores posibles en operaciones srtp
 #[derive(Debug, Clone, PartialEq)]
 pub enum SrtpError {
     PacketTooShort,
@@ -29,7 +29,7 @@ impl std::fmt::Display for SrtpError {
 
 impl std::error::Error for SrtpError {}
 
-/// contexto SRTP para cifrar/descifrar paquetes RTP
+/// contexto srtp para cifrar y descifrar paquetes rtp
 pub struct SrtpContext {
     // master keys (desde DTLS)
     master_key: [u8; 16],
@@ -43,12 +43,12 @@ pub struct SrtpContext {
     // estado
     roc: u32,
     last_seq: u16,
-    highest_seq: u16, // track highest seq seen for ROC estimation
+    highest_seq: u16,
     replay_window: u64,
 }
 
 impl SrtpContext {
-    /// crea nuevo contexto SRTP con las master keys de DTLS
+    /// crea un nuevo contexto srtp con las master keys de dtls
     pub fn new(master_key: [u8; 16], master_salt: [u8; 14], ssrc: u32) -> Self {
         let mut ctx = SrtpContext {
             master_key,
@@ -67,10 +67,7 @@ impl SrtpContext {
         ctx
     }
 
-    /// "protege" un paquete RTP convirtiendolo en SRTP
-    ///
-    /// input: paquete RTP (header + payload)
-    /// output: paquete SRTP (header + encrypted_payload + auth_tag)
+    /// protege un paquete rtp convirtiendolo en srtp
     pub fn protect(&mut self, rtp_packet: &[u8]) -> Result<Vec<u8>, SrtpError> {
         if rtp_packet.len() < 12 {
             return Err(SrtpError::PacketTooShort);
@@ -165,10 +162,7 @@ impl SrtpContext {
         self.update_replay_window(packet_index);
     }
 
-    /// desprotege un paquete SRTP convirtiendolo de vuelta a RTP
-    ///
-    /// input: paquete SRTP (header + encrypted_payload + auth_tag)
-    /// output: paquete RTP (header + payload)
+    /// desprotege un paquete srtp convirtiendolo en rtp
     pub fn unprotect(&mut self, srtp_packet: &[u8]) -> Result<Vec<u8>, SrtpError> {
         const AUTH_TAG_LEN: usize = 10;
 

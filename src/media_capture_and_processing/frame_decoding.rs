@@ -3,17 +3,20 @@ use openh264::{decoder, formats::YUVSource};
 
 use crate::media_capture_and_processing::{frame_encoding::EncodedFrame, framergb8::FrameRgb8};
 
+/// trait para decodificar frames de video
 pub trait DecodeFrame {
     type Error;
     fn decode(&mut self, frame: &EncodedFrame) -> Result<Option<FrameRgb8>, Self::Error>;
     fn reset_decoder(&mut self) -> Result<(), Self::Error>;
 }
 
+/// decodificador de video h264
 pub struct H264Decoder {
     decoder: decoder::Decoder,
 }
 
 impl H264Decoder {
+    /// crea un nuevo decodificador h264
     pub fn new() -> Result<Self, MediaError> {
         let decoder = decoder::Decoder::new().map_err(|e| {
             MediaError::DecodingError(format!("fallo al crear decoder H.264: {:?}", e))
@@ -21,6 +24,7 @@ impl H264Decoder {
         Ok(Self { decoder })
     }
 
+    /// reinicia el decodificador creando una nueva instancia
     pub fn reset_decoder(&mut self) -> Result<(), MediaError> {
         let new_decoder = decoder::Decoder::new().map_err(|e| {
             MediaError::DecodingError(format!("fallo al crear nuevo decoder H.264: {:?}", e))

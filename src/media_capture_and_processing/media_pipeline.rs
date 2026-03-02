@@ -24,14 +24,14 @@ use std::thread;
 /// Claves SRTP: (send_key, send_salt, recv_key, recv_salt)
 type SrtpKeys = ([u8; 16], [u8; 14], [u8; 16], [u8; 14]);
 
-/// comunicacion entre threads para RTCP
+/// mensaje de comunicacion entre threads para rtcp
 #[derive(Debug)]
 pub enum RtcpMessage {
     RequestPli,
     SentRtpPacket { timestamp: u32, payload_size: usize },
 }
 
-/// DTO: Agrupa los SSRCs de video y audio (local y remoto)
+/// configuracion de ssrcs para video y audio local y remoto
 #[derive(Clone, Copy)]
 pub struct SsrcConfig {
     pub local_video: u32,
@@ -40,7 +40,7 @@ pub struct SsrcConfig {
     pub remote_audio: u32,
 }
 
-/// DTO: Agrupa los contextos SRTCP para video y audio
+/// contextos srtcp para video y audio
 pub struct SrtcpContexts {
     pub send_video: SrtcpContext,
     pub recv_video: SrtcpContext,
@@ -48,13 +48,13 @@ pub struct SrtcpContexts {
     pub recv_audio: SrtcpContext,
 }
 
-/// DTO: Agrupa los trackers de estadisticas RTCP
+/// trackers de estadisticas rtcp
 pub struct RtcpStatsTrackers {
     pub video: Arc<Mutex<RtcpStatsTracker>>,
     pub audio: Arc<Mutex<RtcpStatsTracker>>,
 }
 
-/// DTO: Agrupa los canales de comunicacion RTCP
+/// canales de comunicacion rtcp
 pub struct RtcpChannels {
     pub socket_tx: Sender<Vec<u8>>,
     pub socket_rx: Receiver<BorrowedBuffer>,
@@ -62,7 +62,7 @@ pub struct RtcpChannels {
     pub pli_tx: Sender<()>,
 }
 
-/// DTO: Parametros para crear el pipeline bidireccional
+/// parametros para crear el pipeline bidireccional
 pub struct PipelineParams<'a> {
     pub ssrc_config: SsrcConfig,
     pub dtls_keying_material: &'a [u8],
@@ -79,7 +79,7 @@ pub struct PipelineParams<'a> {
     pub is_muted: Option<Arc<AtomicBool>>,
 }
 
-/// DTO: Agrupa los canales de media (envio y recepcion)
+/// canales de media para envio y recepcion
 pub struct MediaChannels {
     pub rtp_video_rx: Receiver<BorrowedBuffer>,
     pub rtp_audio_rx: Receiver<BorrowedBuffer>,
@@ -88,13 +88,13 @@ pub struct MediaChannels {
     pub rtcp_send_tx: Sender<Vec<u8>>,
 }
 
-/// DTO: Agrupa los feeds de frames locales y remotos
+/// feeds de frames locales y remotos
 pub struct FrameFeeds {
     pub local: Option<SyncSender<FrameRgb8>>,
     pub remote: SyncSender<FrameRgb8>,
 }
 
-/// DTO: Contexto para el handler de paquetes RTCP entrantes
+/// contexto para el handler de paquetes rtcp entrantes
 pub struct RtcpHandlerContext<'a> {
     pub stats_tracker: &'a Arc<Mutex<RtcpStatsTracker>>,
     pub audio_stats_tracker: &'a Arc<Mutex<RtcpStatsTracker>>,
@@ -106,6 +106,7 @@ pub struct RtcpHandlerContext<'a> {
     pub shutdown_lock: &'a Arc<RwLock<bool>>,
 }
 
+/// pipeline bidireccional de media que maneja video y audio
 pub struct BidirectionalMediaPipeline {
     local_ssrc: u32,
     remote_ssrc: u32,
@@ -136,6 +137,7 @@ pub struct BidirectionalMediaPipeline {
 
 // video pipeline bidireccional
 impl BidirectionalMediaPipeline {
+    /// crea un nuevo pipeline bidireccional con los ssrcs especificados
     pub fn new(
         local_ssrc: u32,
         remote_ssrc: u32,
@@ -162,6 +164,7 @@ impl BidirectionalMediaPipeline {
         }
     }
 
+    /// inicializa los contextos srtp/srtcp desde el material de claves dtls
     pub fn initialize_srtp(
         &mut self,
         dtls_keying_material: &[u8],
@@ -244,6 +247,7 @@ impl BidirectionalMediaPipeline {
         }
     }
 
+    /// inicia el pipeline con los feeds y canales especificados
     pub fn start(
         &mut self,
         feeds: FrameFeeds,

@@ -6,7 +6,7 @@ use openssl::symm::{Cipher, encrypt};
 use super::srtp::SrtpError;
 use crate::logging::logger::Logger;
 
-/// contexto SRTCP para cifrar/descifrar paquetes RTCP
+/// contexto srtcp para cifrar y descifrar paquetes rtcp
 pub struct SrtcpContext {
     // master keys
     master_key: [u8; 16],
@@ -24,6 +24,7 @@ pub struct SrtcpContext {
 }
 
 impl SrtcpContext {
+    /// crea un nuevo contexto srtcp con las claves y ssrc especificados
     pub fn new(master_key: [u8; 16], master_salt: [u8; 14], ssrc: u32) -> Self {
         let mut ctx = SrtcpContext {
             master_key,
@@ -40,7 +41,7 @@ impl SrtcpContext {
         ctx
     }
 
-    /// protege un paquete RTCP
+    /// protege un paquete rtcp convirtiendolo en srtcp
     pub fn protect(&mut self, rtcp_packet: &[u8]) -> Result<Vec<u8>, SrtpError> {
         if rtcp_packet.len() < 8 {
             return Err(SrtpError::PacketTooShort);

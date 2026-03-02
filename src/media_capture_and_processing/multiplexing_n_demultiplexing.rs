@@ -6,6 +6,7 @@ use std::{
 
 use crate::media_capture_and_processing::utils::{self, BorrowedBuffer, ConcurrentBufferPool};
 
+/// tipos de mensajes que pueden ser demultiplexados
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum MessageType {
     SRTP(u32),
@@ -14,12 +15,14 @@ pub enum MessageType {
     SCTP,
 }
 
+/// thread que demultiplexa paquetes udp segun su tipo
 pub struct UdpSocketDemultiplexerThread {
     handle: Option<std::thread::JoinHandle<()>>,
     shutdown_signal: Arc<RwLock<bool>>,
 }
 
 impl UdpSocketDemultiplexerThread {
+    /// crea un nuevo thread de demultiplexado con la configuracion especificada
     pub fn new(
         mut buffer_pool: ConcurrentBufferPool,
         map: std::collections::HashMap<MessageType, std::sync::mpsc::Sender<BorrowedBuffer>>,
@@ -115,6 +118,7 @@ impl UdpSocketDemultiplexerThread {
         }
     }
 
+    /// retorna una referencia a la senal de shutdown compartida
     pub fn get_shutdown_signal(&self) -> Arc<RwLock<bool>> {
         self.shutdown_signal.clone()
     }
@@ -130,6 +134,7 @@ impl Drop for UdpSocketDemultiplexerThread {
     }
 }
 
+/// determina el tipo de mensaje a partir de los datos del paquete
 pub fn demultiplexing_function(data: &[u8]) -> Option<MessageType> {
     if data.len() < 2 {
         return None;
@@ -159,6 +164,7 @@ pub fn demultiplexing_function(data: &[u8]) -> Option<MessageType> {
     }
 }
 
+/// thread que multiplexa paquetes hacia un socket udp
 pub struct UdpSocketMultiplexerThread {
     _handle: std::thread::JoinHandle<()>,
     sender: std::sync::mpsc::Sender<Vec<u8>>,
@@ -166,6 +172,7 @@ pub struct UdpSocketMultiplexerThread {
 }
 
 impl UdpSocketMultiplexerThread {
+    /// crea un nuevo thread de multiplexado hacia la direccion especificada
     pub fn new(
         socket: UdpSocket,
         target_addr: std::net::SocketAddr,
@@ -190,10 +197,12 @@ impl UdpSocketMultiplexerThread {
         }
     }
 
+    /// retorna un sender para enviar paquetes al socket
     pub fn request_sender(&self) -> std::sync::mpsc::Sender<Vec<u8>> {
         self.sender.clone()
     }
 
+    /// retorna una referencia a la senal de shutdown compartida
     pub fn get_shutdown_signal(&self) -> Arc<RwLock<bool>> {
         self.shutdown_signal.clone()
     }

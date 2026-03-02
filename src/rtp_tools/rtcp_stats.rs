@@ -4,7 +4,7 @@ use crate::logging::logger::Logger;
 use std::sync::mpsc::Sender;
 use std::time::Instant;
 
-/// snapshot de estadisticas para monitoreo/logging
+/// snapshot de estadisticas rtcp para monitoreo
 #[derive(Debug, Clone)]
 pub struct RtcpStats {
     pub timestamp: Instant,
@@ -54,7 +54,7 @@ impl std::fmt::Display for RtcpStats {
     }
 }
 
-/// seguimiento de estadisticas del sender para generacion de SR
+/// estadisticas del sender para generacion de sr
 #[derive(Debug, Clone)]
 pub struct SenderStats {
     pub ssrc: u32,
@@ -65,6 +65,7 @@ pub struct SenderStats {
 }
 
 impl SenderStats {
+    /// crea un nuevo tracker de estadisticas del sender
     pub fn new(ssrc: u32) -> Self {
         Self {
             ssrc,
@@ -75,12 +76,14 @@ impl SenderStats {
         }
     }
 
+    /// registra un paquete enviado
     pub fn record_packet(&mut self, rtp_timestamp: u32, payload_size: usize) {
         self.packet_count += 1;
         self.octet_count += payload_size as u32;
         self.last_rtp_timestamp = rtp_timestamp;
     }
 
+    /// crea la informacion del sender para un sr
     pub fn create_sender_info(&self, rtp_timestamp: u32) -> SenderInfo {
         SenderInfo {
             ntp_timestamp: get_ntp_timestamp(),
@@ -91,7 +94,7 @@ impl SenderStats {
     }
 }
 
-/// seguimiento de estadisticas del receiver para generacion de RR
+/// estadisticas del receiver para generacion de rr
 #[derive(Debug, Clone)]
 pub struct ReceiverStats {
     pub ssrc: u32,             // SSRC de la fuente que estamos recibiendo
@@ -113,6 +116,7 @@ pub struct ReceiverStats {
 }
 
 impl ReceiverStats {
+    /// crea un nuevo tracker de estadisticas del receiver
     pub fn new(ssrc: u32, clock_rate: u32) -> Self {
         Self {
             ssrc,
@@ -267,25 +271,20 @@ impl ReceiverStats {
     }
 }
 
-/// tracker de estadisticas combinado para comunicacion bidireccional
+/// tracker de estadisticas rtcp para comunicacion bidireccional
 #[derive(Debug)]
 pub struct RtcpStatsTracker {
     pub local_ssrc: u32,
     pub remote_ssrc: u32,
     pub sender_stats: SenderStats,
     pub receiver_stats: ReceiverStats,
-
-    // calculo de RTT desde RR recibido
     pub last_rtt_ms: Option<f32>,
-
-    // sender info del remoto (desde su SR)
     pub remote_sender_info: Option<SenderInfo>,
-
-    // canal para enviar stats para monitoreo
     stats_sender: Option<Sender<RtcpStats>>,
 }
 
 impl RtcpStatsTracker {
+    /// crea un nuevo tracker de estadisticas rtcp
     pub fn new(local_ssrc: u32, remote_ssrc: u32, stats_sender: Option<Sender<RtcpStats>>) -> Self {
         let video_clock_rate = load_u32_or_default("rtp", "video_clock_rate", 90000);
 

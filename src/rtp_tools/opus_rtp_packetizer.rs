@@ -1,5 +1,6 @@
 use crate::rtp_tools::rtp::RtpHeader;
 
+/// empaquetador de audio opus en paquetes rtp
 pub struct OpusRtpPacketizer {
     payload_type: u8,
     sequence_number: u16,
@@ -8,6 +9,7 @@ pub struct OpusRtpPacketizer {
 }
 
 impl OpusRtpPacketizer {
+    /// crea un nuevo packetizer con tipo de payload y ssrc
     pub fn new(payload_type: u8, ssrc: u32) -> Self {
         // Inicializamos secuencia y timestamp en 0 (o podrían ser aleatorios)
         Self {

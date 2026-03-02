@@ -7,6 +7,7 @@ use opencv::{
 
 use crate::media_capture_and_processing::framergb8::{CaptureError, FrameRgb8, GenerateFrameRgb8};
 
+/// errores posibles al usar opencv como fuente de video
 #[derive(Debug)]
 pub enum OpencvError {
     /// error de la libreria OpenCV
@@ -27,6 +28,7 @@ impl From<opencv::Error> for OpencvError {
     }
 }
 
+/// fuente de video usando opencv para capturar desde una camara
 pub struct OpencvSource {
     camera: VideoCapture,
     bgr_frame: Mat,
@@ -34,6 +36,7 @@ pub struct OpencvSource {
 }
 
 impl OpencvSource {
+    /// crea una nueva fuente opencv con el indice de camara especificado
     pub fn new(camera_index: i32) -> Result<Self, OpencvError> {
         let camera = VideoCapture::new(camera_index, videoio::CAP_ANY)?;
 
@@ -48,6 +51,7 @@ impl OpencvSource {
         })
     }
 
+    /// crea una nueva fuente opencv con resolucion especifica
     pub fn with_resolution(
         camera_index: i32,
         width: i32,
@@ -59,6 +63,7 @@ impl OpencvSource {
         Ok(source)
     }
 
+    /// retorna la resolucion actual de la camara
     pub fn get_resolution(&self) -> Result<(usize, usize), OpencvError> {
         let width = self.camera.get(CAP_PROP_FRAME_WIDTH)? as usize;
         let height = self.camera.get(CAP_PROP_FRAME_HEIGHT)? as usize;

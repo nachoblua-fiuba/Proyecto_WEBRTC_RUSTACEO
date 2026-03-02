@@ -5,12 +5,13 @@ use crate::media_capture_and_processing::framergb8::FrameRgb8;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-/// Frame con su timestamp RTP correspondiente para sincronizacion A/V
+/// frame con su timestamp rtp para sincronizacion a/v
 pub struct TimestampedFrame {
     pub frame: FrameRgb8,
     pub rtp_timestamp: u32,
 }
 
+/// buffer de jitter para suavizar variaciones en la llegada de frames
 pub struct FrameJitterBuffer {
     buffer: VecDeque<TimestampedFrame>,
     min_frames: usize,
@@ -43,6 +44,7 @@ pub struct FrameJitterBuffer {
 }
 
 impl FrameJitterBuffer {
+    /// crea un nuevo jitter buffer con el delay inicial especificado
     pub fn new(initial_delay: Duration) -> Self {
         let max_capacity = load_usize_or_default("media", "jitter_buffer_capacity", 10);
         let min_frames = load_usize_or_default("media", "jitter_min_frames", 2);
@@ -345,6 +347,7 @@ impl FrameJitterBuffer {
         self.buffer.len()
     }
 
+    /// verifica si el buffer esta vacio
     pub fn is_empty(&self) -> bool {
         self.buffer.is_empty()
     }

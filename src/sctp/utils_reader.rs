@@ -90,7 +90,7 @@ pub fn cancel_transfer(
 
     let _ = network_tx.send(NetworkCommand::CloseStream { stream_id });
     let _ = ui_tx.send(UiEvent::TransferCanceled {
-        path: stream.path().clone(),
+        stream_id,
     });
 }
 
@@ -101,10 +101,8 @@ pub fn handle_reject(
     active_streams: &mut HashMap<u16, OutgoingStream>,
     ui_tx: &Sender<UiEvent>,
 ) {
-    if let Some(stream) = active_streams.remove(&stream_id) {
-        let _ = ui_tx.send(UiEvent::TransferRejected {
-            path: stream.path().clone(),
-        });
+    if active_streams.remove(&stream_id).is_some() {
+        let _ = ui_tx.send(UiEvent::TransferRejected { stream_id });
     }
     let _ = network_tx.send(NetworkCommand::CloseStream { stream_id });
 }

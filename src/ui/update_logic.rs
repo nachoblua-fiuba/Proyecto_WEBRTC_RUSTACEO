@@ -193,11 +193,11 @@ fn process_writer_event(app: &mut ChatApp, event: UiEvent) {
         UiEvent::TransferFailed { path } => {
             handle_transfer_state_by_path(app, path, FileTransferState::Failed)
         }
-        UiEvent::TransferCanceled { path } => {
-            handle_transfer_state_by_path(app, path, FileTransferState::Canceled)
+        UiEvent::TransferCanceled { stream_id } => {
+            app.file_transfer_manager.set_state(stream_id, FileTransferState::Canceled)
         }
-        UiEvent::TransferRejected { path } => {
-            handle_transfer_state_by_path(app, path, FileTransferState::Rejected)
+        UiEvent::TransferRejected { stream_id } => {
+            app.file_transfer_manager.set_state(stream_id, FileTransferState::Rejected)
         }
         _ => {}
     }

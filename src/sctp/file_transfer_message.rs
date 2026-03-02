@@ -77,7 +77,7 @@ pub enum UiEvent {
     },
     /// Una transferencia fue cancelada por alguna de las partes.
     TransferCanceled {
-        path: PathBuf,
+        stream_id: u16,
     },
     /// Una transferencia saliente completó con éxito.
     TransferCompleted {
@@ -94,7 +94,7 @@ pub enum UiEvent {
     },
     /// El peer rechazó una transferencia saliente.
     TransferRejected {
-        path: PathBuf,
+        stream_id: u16,
     },
     /// Se recibió una solicitud de transferencia entrante del peer.
     TransferReceived {

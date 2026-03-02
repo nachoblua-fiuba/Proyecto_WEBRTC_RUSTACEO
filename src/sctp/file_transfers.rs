@@ -81,8 +81,8 @@ fn handle_file_transfer_packet(
             handle_reject(stream_id, network_tx, active_streams, ui_tx);
         }
         t if t == msg_types.cancel => {
-            if let Ok(Some(path)) = file_writer.cancel_transfer(stream_id) {
-                let _ = ui_tx.send(UiEvent::TransferCanceled { path: path.clone() });
+            if let Ok(Some(_)) = file_writer.cancel_transfer(stream_id) {
+                let _ = ui_tx.send(UiEvent::TransferCanceled { stream_id });
             }
             cancel_transfer(stream_id, network_tx, active_streams, ui_tx);
         }

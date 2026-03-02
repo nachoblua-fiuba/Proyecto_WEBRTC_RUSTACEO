@@ -1,4 +1,4 @@
-use crate::config::utils::load_usize_or_default;
+use crate::config::utils::{load_int_or_default, load_usize_or_default};
 use crate::logging::logger::Logger;
 use crate::media_capture_and_processing::avsync::{SharedAVSync, SyncDecision};
 use crate::media_capture_and_processing::framergb8::FrameRgb8;
@@ -35,12 +35,21 @@ pub struct FrameJitterBuffer {
     buffering_grace_until: Option<Instant>,
     last_displayed_rtp: Option<u32>,
     last_display_time: Option<Instant>,
+    // configuracion cargada desde config
+    grace_period_ms: u64,
+    max_rtp_pacing_wait_ms: u64,
+    underrun_check_interval: Duration,
+    underrun_threshold: u32,
 }
 
 impl FrameJitterBuffer {
     pub fn new(initial_delay: Duration) -> Self {
         let max_capacity = load_usize_or_default("media", "jitter_buffer_capacity", 10);
         let min_frames = load_usize_or_default("media", "jitter_min_frames", 2);
+        let grace_period_ms = load_int_or_default("media", "grace_period_ms", 200);
+        let max_rtp_pacing_wait_ms = load_int_or_default("media", "max_rtp_pacing_wait_ms", 200);
+        let underrun_check_interval_secs = load_int_or_default("media", "underrun_check_interval_secs", 10);
+        let underrun_threshold = load_usize_or_default("media", "underrun_threshold", 5) as u32;
 
         let logger = Logger::new("JITTER-BUFFER", "media_call.log");
         logger.info(&format!("Init: initial_delay={:?}", initial_delay));
@@ -62,6 +71,10 @@ impl FrameJitterBuffer {
             buffering_grace_until: None,
             last_displayed_rtp: None,
             last_display_time: None,
+            grace_period_ms,
+            max_rtp_pacing_wait_ms,
+            underrun_check_interval: Duration::from_secs(underrun_check_interval_secs),
+            underrun_threshold,
         }
     }
 
@@ -125,8 +138,8 @@ impl FrameJitterBuffer {
 
             if have_enough && delay_passed {
                 self.buffering = false;
-                // Establecer un periodo de gracia (200ms) donde no se descartarán frames por sincronización
-                self.buffering_grace_until = Some(Instant::now() + Duration::from_millis(200));
+                // Establecer un periodo de gracia donde no se descartarán frames por sincronización
+                self.buffering_grace_until = Some(Instant::now() + Duration::from_millis(self.grace_period_ms));
                 logger.info(&format!(
                     "buffering completo: {} frames, {:?} transcurridos",
                     self.buffer.len(),
@@ -160,8 +173,8 @@ impl FrameJitterBuffer {
 
                 if elapsed_ms < expected_delay_ms {
                     let wait_ms = expected_delay_ms - elapsed_ms;
-                    // Solo esperar si es razonable (< 200ms) para evitar frames atascados
-                    if wait_ms > 2 && wait_ms < 200 {
+                    // Solo esperar si es razonable para evitar frames atascados
+                    if wait_ms > 2 && wait_ms < self.max_rtp_pacing_wait_ms {
                         return Some(wait_ms);
                     }
                 }
@@ -237,11 +250,11 @@ impl FrameJitterBuffer {
         self.recent_underruns += 1;
         let now = Instant::now();
 
-        // Reseteamos el contador de underrun cada 10 segundos
+        // Reseteamos el contador de underrun periodicamente
         if let Some(last_check) = self.last_underrun_check {
-            if now.duration_since(last_check) > Duration::from_secs(10) {
+            if now.duration_since(last_check) > self.underrun_check_interval {
                 // Si tuvimos muchos underruns, aumentamos min_frames (hasta max_capacity/2)
-                if self.recent_underruns > 5 && self.min_frames < self.max_capacity / 2 {
+                if self.recent_underruns > self.underrun_threshold && self.min_frames < self.max_capacity / 2 {
                     self.min_frames += 1;
                     logger.info(&format!(
                         "Adaptive buffer: increased min_frames to {} (had {} underruns)",

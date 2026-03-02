@@ -144,3 +144,18 @@ pub fn load_bool_or_default(section: &str, key: &str, default: bool) -> bool {
         Err(_) => default,
     }
 }
+
+/// carga un f64 desde la config, o devuelve el valor por defecto si no esta
+pub fn load_f64_or_default(section: &str, key: &str, default: f64) -> f64 {
+    let cfg = match config() {
+        Ok(c) => c,
+        Err(_) => return default,
+    };
+
+    let val_str = match cfg.get(section, key) {
+        Some(v) => v,
+        None => return default,
+    };
+
+    val_str.parse::<f64>().unwrap_or(default)
+}

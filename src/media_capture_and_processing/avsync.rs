@@ -4,6 +4,7 @@
 //! Convierte timestamps RTP de diferentes tasas de reloj (90kHz para video,
 //! 48kHz para audio) a una referencia de tiempo NTP común para la sync.
 
+use crate::config::utils::{load_f64_or_default, load_int_or_default};
 use crate::logging::logger::Logger;
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
@@ -73,8 +74,6 @@ pub struct AVSyncManager {
     sync_ready: bool,
     /// Tiempo maximo de los mappings antes de considerarlos obsoletos (segundos)
     max_mapping_age_secs: u64,
-    /// Posicion actual de reproduccion de audio en tiempo NTP
-    audio_playout_ntp: Option<f64>,
     /// Tiempo de inicio de reproduccion de audio (local)
     audio_start_time: Option<Instant>,
     /// Primer timestamp NTP de audio recibido
@@ -87,8 +86,16 @@ pub struct AVSyncManager {
     debug_only: bool,
     /// Correccion acumulada de drift (actualizada cuando recibimos un SR fresco)
     drift_correction_secs: f64,
-    /// Ultima actualizacion de SR para tracking de drift
+    /// Ultima actualizacion de SR
     last_sr_time: Option<Instant>,
+    /// Drift minimo en segundos para considerar como significativo (configurable)
+    min_drift_secs: f64,
+    /// Drift maximo en segundos antes de ignorar el SR (configurable)
+    max_drift_secs: f64,
+    /// Video puede estar adelantado hasta este valor en ms antes de esperar (configurable)
+    max_ahead_ms: f64,
+    /// Video puede estar atrasado hasta este valor en ms antes de dropear (configurable)
+    max_behind_ms: f64,
 }
 
 impl AVSyncManager {
@@ -97,8 +104,7 @@ impl AVSyncManager {
             video_mapping: None,
             audio_mapping: None,
             sync_ready: false,
-            max_mapping_age_secs: 30, // Mappings validos por 30 segundos
-            audio_playout_ntp: None,
+            max_mapping_age_secs: load_int_or_default("avsync", "max_mapping_age_secs", 30),
             audio_start_time: None,
             first_audio_ntp: None,
             _last_audio_rtp: None,
@@ -106,6 +112,10 @@ impl AVSyncManager {
             debug_only: false, // SYNC ACTIVADO - Toma decisiones, no solo log
             drift_correction_secs: 0.0,
             last_sr_time: None,
+            min_drift_secs: load_f64_or_default("avsync", "min_drift_ms", 10.0) / 1000.0,
+            max_drift_secs: load_f64_or_default("avsync", "max_drift_ms", 500.0) / 1000.0,
+            max_ahead_ms: load_f64_or_default("avsync", "max_ahead_ms", 80.0),
+            max_behind_ms: load_f64_or_default("avsync", "max_behind_ms", 150.0),
         }
     }
 
@@ -176,8 +186,8 @@ impl AVSyncManager {
             let actual_ntp = ntp_secs;
             let drift = actual_ntp - expected_ntp;
 
-            // Solamente aplicar correccion si el drift es significativo (> 10ms) pero no enorme (< 500ms)
-            if drift.abs() > 0.010 && drift.abs() < 0.500 {
+            // Solamente aplicar correccion si el drift es significativo pero no enorme
+            if drift.abs() > self.min_drift_secs && drift.abs() < self.max_drift_secs {
                 self.drift_correction_secs += drift;
             }
         }
@@ -221,18 +231,6 @@ impl AVSyncManager {
             .map(|m| m.rtp_to_ntp_seconds(rtp_timestamp))
     }
 
-    /// Actualizar la posicion de reproduccion de audio actual
-    /// Llamado cuando el audio comienza a reproducirse o periodicamente para actualizar la posicion
-    pub fn update_audio_playout_position(&mut self, audio_rtp_timestamp: u32) {
-        if let Some(ntp) = self.audio_rtp_to_ntp(audio_rtp_timestamp) {
-            if self.first_audio_ntp.is_none() {
-                self.first_audio_ntp = Some(ntp);
-                self.audio_start_time = Some(Instant::now());
-            }
-            self.audio_playout_ntp = Some(ntp);
-        }
-    }
-
     /// Obtener el tiempo NTP actual de reproduccion de audio (interpolado desde el reloj local con correccion de drift)
     pub fn get_current_audio_ntp(&self) -> Option<f64> {
         match (self.first_audio_ntp, self.audio_start_time) {
@@ -240,7 +238,7 @@ impl AVSyncManager {
                 let elapsed = start_time.elapsed().as_secs_f64();
                 Some(first_ntp + elapsed + self.drift_correction_secs)
             }
-            _ => self.audio_playout_ntp,
+            _ => None,
         }
     }
 
@@ -276,12 +274,12 @@ impl AVSyncManager {
                 let offset_ms = offset * 1000.0;
 
                 // Limites para mostrar o dropear frames - mas tolerante para reducir la perdida de frames
-                const MAX_AHEAD_MS: f64 = 80.0; // Si el video esta >80ms adelantado, esperar
-                const MAX_BEHIND_MS: f64 = -150.0; // Si el video esta >150ms atrasado, dropear
+                let max_ahead = self.max_ahead_ms;
+                let max_behind = -self.max_behind_ms; // Negativo porque atrasado es offset negativo
 
-                let decision = if offset_ms > MAX_AHEAD_MS {
-                    SyncDecision::Wait((offset_ms - MAX_AHEAD_MS) as u64)
-                } else if offset_ms < MAX_BEHIND_MS {
+                let decision = if offset_ms > max_ahead {
+                    SyncDecision::Wait((offset_ms - max_ahead) as u64)
+                } else if offset_ms < max_behind {
                     SyncDecision::Drop
                 } else {
                     SyncDecision::Play

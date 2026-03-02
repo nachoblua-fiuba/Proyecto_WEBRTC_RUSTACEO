@@ -199,6 +199,9 @@ fn process_writer_event(app: &mut ChatApp, event: UiEvent) {
         UiEvent::TransferRejected { stream_id } => {
             app.file_transfer_manager.set_state(stream_id, FileTransferState::Rejected)
         }
+        UiEvent::TransferSendingFailed { stream_id } => {
+            app.file_transfer_manager.set_state(stream_id, FileTransferState::Failed)
+        }
         _ => {}
     }
 }

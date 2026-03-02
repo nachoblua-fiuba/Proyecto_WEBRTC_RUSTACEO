@@ -84,6 +84,12 @@ pub enum UiEvent {
         path: PathBuf,
         stream_id: u16,
     },
+
+    ///Una transferencia falla mientras está enviando
+    TransferSendingFailed {
+        stream_id: u16,
+    },
+
     /// La UI solicita enviar un archivo.
     SendFile {
         path: PathBuf,

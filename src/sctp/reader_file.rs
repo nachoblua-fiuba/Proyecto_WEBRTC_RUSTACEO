@@ -19,8 +19,8 @@ fn finalize_transfer(
     ui_tx: &Sender<UiEvent>,
 ) {
     if transfer_result.is_err() {
-        let _ = ui_tx.send(UiEvent::TransferFailed {
-            path: path.to_path_buf(),
+        let _ = ui_tx.send(UiEvent::TransferSendingFailed {
+            stream_id,
         });
     } else {
         let _ = ui_tx.send(UiEvent::TransferCompleted {
@@ -66,7 +66,7 @@ pub fn reader_file_thread(
         Err(_) => {
             close_stream(&network_tx, stream_id);
 
-            let _ = ui_tx.send(UiEvent::TransferFailed { path: path.clone() });
+            let _ = ui_tx.send(UiEvent::TransferSendingFailed {stream_id });
 
             return;
         }

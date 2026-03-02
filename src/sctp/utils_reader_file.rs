@@ -78,7 +78,6 @@ pub fn wait_for_window_acknowledgment(
     *window_bytes = 0;
     *pending_chunks = pending_chunks.saturating_sub(window_size);
 
-    // Este error lo ignorabas antes, lo mantenemos así
     let _ = ctx.ui_tx.send(UiEvent::TransferSending {
         path: ctx.path.to_path_buf(),
         stream_id: ctx.stream_id,

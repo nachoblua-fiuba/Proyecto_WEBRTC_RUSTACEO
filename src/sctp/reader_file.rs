@@ -18,15 +18,19 @@ fn finalize_transfer(
     path: &Path,
     ui_tx: &Sender<UiEvent>,
 ) {
-    if transfer_result.is_err() {
-        let _ = ui_tx.send(UiEvent::TransferSendingFailed {
-            stream_id,
-        });
-    } else {
-        let _ = ui_tx.send(UiEvent::TransferCompleted {
-            path: path.to_path_buf(),
-            stream_id,
-        });
+    match transfer_result {
+        Ok(_) => {
+            let _ = ui_tx.send(UiEvent::TransferCompleted {
+                path: path.to_path_buf(),
+                stream_id,
+            });
+        }
+        Err(FileTransferError::StopChannelClosed) => {
+            let _ = ui_tx.send(UiEvent::TransferCanceled { stream_id });
+        }
+        Err(_) => {
+            let _ = ui_tx.send(UiEvent::TransferSendingFailed { stream_id });
+        }
     }
     close_stream(network_tx, stream_id);
 }

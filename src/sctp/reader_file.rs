@@ -18,7 +18,7 @@ fn finalize_transfer(
     path: &Path,
     ui_tx: &Sender<UiEvent>,
 ) {
-    if let Err(error) = &transfer_result {
+    if let Err(_error) = &transfer_result {
         let _ = ui_tx.send(UiEvent::TransferFailed {
             path: path.to_path_buf(),
         });

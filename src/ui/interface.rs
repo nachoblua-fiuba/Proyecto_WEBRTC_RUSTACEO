@@ -109,6 +109,7 @@ impl Default for ChatApp {
 }
 
 impl eframe::App for ChatApp {
+    /// Funcion que usa egui para repintar la pagina y cambiar de pantallas
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         update_logic::handle_call_timeout(self);
         update_logic::setup_call(self);
@@ -175,7 +176,7 @@ impl ChatApp {
         }
     }
 
-    /// botones para login, registro y navegación entre ambos
+    /// Botones para login, registro y navegación entre ambos
     fn buttons(&mut self, ui: &mut egui::Ui) {
         if self.show_register {
             if ui.button("Registrar").clicked() {
@@ -200,7 +201,7 @@ impl ChatApp {
         }
     }
 
-    /// muestra la pantalla principal con la lista de usuarios y opciones para iniciar llamadas o cerrar sesión
+    /// Muestra la pantalla principal con la lista de usuarios y opciones para iniciar llamadas o cerrar sesión
     fn show_user_list_screen(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             ui.add_space(20.0);
@@ -307,7 +308,7 @@ impl ChatApp {
         }
     }
 
-    /// envia estadisticas
+    /// Envia estadisticas
     fn sent_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats) {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Sent").strong());
@@ -323,7 +324,7 @@ impl ChatApp {
         });
     }
 
-    /// estadisticas de calidad de la llamada (lost, jitter, rtt)
+    /// Estadisticas de calidad de la llamada (lost, jitter, rtt)
     fn quality_statistics(&self, ui: &mut egui::Ui, stats: &RtcpStats) {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("Quality").strong());
@@ -335,7 +336,7 @@ impl ChatApp {
         });
     }
 
-    /// muestra la pantalla de llamada con video remoto, local y opciones para colgar, mutear, enviar archivos o ver transferencias
+    /// Muestra la pantalla de llamada con video remoto, local y opciones para colgar, mutear, enviar archivos o ver transferencias
     fn show_call_screen(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.vertical_centered(|ui| {

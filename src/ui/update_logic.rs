@@ -243,6 +243,7 @@ fn handle_cancel(app: &mut ChatApp, stream_id: u16) {
     }
 }
 
+/// Procesa la accion de un usuario sobre un archivo
 pub fn handle_file_transfer_action(app: &mut ChatApp, action: FileTransferAction) {
     match action {
         FileTransferAction::Accept(stream_id) => handle_accept(app, stream_id),

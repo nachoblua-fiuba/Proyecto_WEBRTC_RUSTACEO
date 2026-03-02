@@ -6,6 +6,7 @@ use std::time::Instant;
 use crate::sctp::file_transfer_message::UiEvent;
 
 #[derive(Clone, PartialEq, Debug)]
+/// Estado de transferencia de un archivo
 pub enum FileTransferState {
     WaitingAccept,
     Sending,
@@ -16,6 +17,7 @@ pub enum FileTransferState {
     Canceled,
 }
 
+/// Archivo que se esta enviando
 pub struct FileTransferItem {
     pub filename: String,
     pub path: Option<PathBuf>,
@@ -29,6 +31,7 @@ pub struct FileTransferItem {
 }
 
 impl FileTransferItem {
+    /// Crea un nuevo archivo saliente
     pub fn new_outgoing(path: PathBuf, size: u64, stream_id: u16) -> Self {
         let filename = path
             .file_name()
@@ -49,6 +52,7 @@ impl FileTransferItem {
         }
     }
 
+    /// Crea un nuevo archivo entrante
     pub fn new_incoming(
         filename: String,
         size: u64,
@@ -68,6 +72,7 @@ impl FileTransferItem {
         }
     }
 
+    /// Calcula el procentaje
     pub fn progress_percentage(&self) -> f32 {
         if self.size == 0 {
             return 0.0;
@@ -75,14 +80,17 @@ impl FileTransferItem {
         ((self.bytes_transferred as f64 / self.size as f64) * 100.0) as f32
     }
 
+    /// Retorna el tamano del archivo
     pub fn formatted_size(&self) -> String {
         format_bytes(self.size)
     }
 
+    /// Retorna los bytes transferidos
     pub fn formatted_transferred(&self) -> String {
         format_bytes(self.bytes_transferred)
     }
 
+    /// Retorna la descripcion de estado
     pub fn state_text(&self) -> &str {
         match self.state {
             FileTransferState::WaitingAccept => "Esperando aceptación",
@@ -95,6 +103,7 @@ impl FileTransferItem {
         }
     }
 
+    /// Retrorna el color del estado
     pub fn state_color(&self) -> egui::Color32 {
         match self.state {
             FileTransferState::WaitingAccept => egui::Color32::YELLOW,
@@ -107,17 +116,20 @@ impl FileTransferItem {
 }
 
 #[derive(Default)]
+/// Administrador de transferencias
 pub struct FileTransferManager {
     pub transfers: Vec<FileTransferItem>,
     pub show_window: bool,
 }
 
 impl FileTransferManager {
+    /// Agrega transferencia
     pub fn add_transfer(&mut self, transfer: FileTransferItem) {
         self.transfers.push(transfer);
         self.show_window = true;
     }
 
+    /// Actualiza el progreso
     pub fn update_progress(&mut self, stream_id: u16, bytes_transferred: u64) {
         if let Some(transfer) = self.find_by_stream_id_mut(stream_id) {
             transfer.bytes_transferred = bytes_transferred;
@@ -132,20 +144,24 @@ impl FileTransferManager {
         }
     }
 
+    /// Setea el estado de la transferencia
     pub fn set_state(&mut self, stream_id: u16, state: FileTransferState) {
         if let Some(transfer) = self.find_by_stream_id_mut(stream_id) {
             transfer.state = state;
         }
     }
 
+    /// Busca un stream por su id, retiorna un inmutable
     pub fn find_by_stream_id(&self, stream_id: u16) -> Option<&FileTransferItem> {
         self.transfers.iter().find(|t| t.stream_id == stream_id)
     }
 
+    /// Busca un stream por su id, retiorna un mutable
     pub fn find_by_stream_id_mut(&mut self, stream_id: u16) -> Option<&mut FileTransferItem> {
         self.transfers.iter_mut().find(|t| t.stream_id == stream_id)
     }
 
+    /// Extrae el canal de una transferencia entrante
     pub fn take_response_tx(&mut self, stream_id: u16) -> Option<Sender<UiEvent>> {
         if let Some(transfer) = self.find_by_stream_id_mut(stream_id) {
             transfer.response_tx.take()
@@ -154,6 +170,7 @@ impl FileTransferManager {
         }
     }
 
+    /// Muestra la pestana de archivos
     pub fn show_ui(&mut self, ctx: &egui::Context) -> Option<FileTransferAction> {
         let mut action = None;
         let mut is_open = self.show_window;
@@ -178,6 +195,7 @@ impl FileTransferManager {
         action
     }
 
+    /// Muestra la informacion del archivo transferido
     fn show_transfer_info(ui: &mut egui::Ui, transfer: &FileTransferItem) {
         ui.label(egui::RichText::new(&transfer.filename).strong().size(16.0));
         ui.horizontal(|ui| {
@@ -201,6 +219,7 @@ impl FileTransferManager {
         }
     }
 
+    /// Muestra los botones para aceptar, rechazar o cancelar el envio de un archivo
     fn show_transfer_buttons(
         ui: &mut egui::Ui,
         transfer: &FileTransferItem,
@@ -227,6 +246,7 @@ impl FileTransferManager {
         action
     }
 
+    /// Muestra todas las transferencias
     fn show_transfers_list(&mut self, ui: &mut egui::Ui) -> Option<FileTransferAction> {
         let mut action = None;
         egui::ScrollArea::vertical()
@@ -249,7 +269,7 @@ impl FileTransferManager {
         action
     }
 
-    // Busca una transferencia por su path y devuelve el stram id
+    /// Busca una transferencia por su path y devuelve el stram id
     pub fn find_by_path(&self, path: &std::path::Path) -> Option<u16> {
         let filename = path.file_name()?.to_str()?;
         self.transfers
@@ -259,6 +279,7 @@ impl FileTransferManager {
     }
 }
 
+/// Accion del usuario para la transferencia
 pub enum FileTransferAction {
     Accept(u16),
     Reject(u16),

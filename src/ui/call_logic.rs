@@ -64,6 +64,14 @@ struct FrameRxChannels {
     stat_rx: Receiver<RtcpStats>,
 }
 
+type DemuxMuxType = (
+    UdpSocketDemultiplexerThread,
+    UdpSocketMultiplexerThread,
+    Sender<Vec<u8>>,
+    Sender<Vec<u8>>,
+    Sender<Vec<u8>>,
+);
+
 /// Conectar y hacer login
 pub fn login(
     server_ip: &str,
@@ -373,16 +381,7 @@ fn create_demux_mux(
     ssrc_receiver: u32,
     audio_ssrc_receiver: u32,
     shutdown: Arc<RwLock<bool>>,
-) -> Result<
-    (
-        UdpSocketDemultiplexerThread,
-        UdpSocketMultiplexerThread,
-        Sender<Vec<u8>>,
-        Sender<Vec<u8>>,
-        Sender<Vec<u8>>,
-    ),
-    String,
-> {
+) -> Result<DemuxMuxType, String> {
     let map = build_demux_map(tx, ssrc_receiver, audio_ssrc_receiver);
     let rtp_send_socket = rtp_transport
         .socket()
@@ -516,6 +515,7 @@ fn init_pipeline(
     Ok(())
 }
 
+/// Hace el seteo de todos los pipelines y sockets multimedia
 fn setup_pipelines(
     rtp_transport: IceTransport,
     ssrc_sender: u32,

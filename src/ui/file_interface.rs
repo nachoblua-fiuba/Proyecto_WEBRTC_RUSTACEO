@@ -237,7 +237,6 @@ impl FileTransferManager {
                 transfer.state,
                 FileTransferState::Sending
                     | FileTransferState::Receiving
-                    | FileTransferState::WaitingAccept
             ) && ui.button("Cancelar").clicked()
             {
                 action = Some(FileTransferAction::Cancel(transfer.stream_id));
